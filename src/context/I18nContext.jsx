@@ -13,7 +13,7 @@ export function readCachedLocale() {
   return 'vi';
 }
 
-const I18nContext = createContext({ t: vi, locale: 'vi', setLocale: () => {} });
+export const I18nContext = createContext({ t: vi, locale: 'vi', setLocale: () => {} });
 
 export function I18nProvider({ children }) {
   const [locale, setLocaleState] = useState(readCachedLocale);

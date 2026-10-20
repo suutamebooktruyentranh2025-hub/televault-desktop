@@ -27,6 +27,48 @@ function createWindow() {
     return { action: 'deny' };
   });
 
+  // Resilience: Auto-retry loading when Vite/localhost or network drops (e.g. after OS sleep/wake)
+  let retryTimer = null;
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    console.warn(`[Window] did-fail-load: code ${errorCode} (${errorDescription}) for ${validatedURL}`);
+    if (isDev && validatedURL.includes('localhost:5173')) {
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        if (!win.isDestroyed()) {
+          console.log('[Window] Retrying to load dev server URL...');
+          win.loadURL('http://localhost:5173').catch(() => {});
+        }
+      }, 1500);
+    }
+  });
+
+  // Resilience: Handle renderer crash, V8 heap exhaustion, or OS killed process
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[Window] render-process-gone:', details);
+    if (!win.isDestroyed()) {
+      if (details.reason !== 'clean-exit') {
+        console.warn(`[Window] Renderer crashed (${details.reason}), reloading in 1s...`);
+        setTimeout(() => {
+          if (!win.isDestroyed()) {
+            if (isDev) {
+              win.loadURL('http://localhost:5173').catch(() => {});
+            } else {
+              win.loadFile(path.join(__dirname, '..', 'dist', 'index.html')).catch(() => {});
+            }
+          }
+        }, 1000);
+      }
+    }
+  });
+
+  win.webContents.on('unresponsive', () => {
+    console.warn('[Window] WebContents became unresponsive (long-running synchronous task).');
+  });
+
+  win.webContents.on('responsive', () => {
+    console.log('[Window] WebContents became responsive again.');
+  });
+
   if (isDev) {
     win.loadURL('http://localhost:5173');
     win.webContents.openDevTools({ mode: 'detach' });

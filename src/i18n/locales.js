@@ -1005,6 +1005,14 @@ export const vi = {
   updateTypeImprove: 'Cải tiến',
   updateCheckFailed: 'Không thể kiểm tra cập nhật',
   updateDownloadFailed: 'Tải bản cập nhật thất bại',
+
+  // Error boundary & crash recovery
+  errorBoundaryTitle: 'Đã xảy ra sự cố ngoài ý muốn',
+  errorBoundarySubtitle: 'Ứng dụng gặp lỗi giao diện hoặc mất kết nối sau thời gian chờ dài.',
+  errorBoundaryReload: 'Tải lại ứng dụng',
+  errorBoundaryDetails: 'Chi tiết lỗi kỹ thuật',
+  errorBoundaryCopy: 'Sao chép lỗi',
+  errorBoundaryCopied: 'Đã sao chép lỗi',
 };
 
 export const en = {
@@ -2011,4 +2019,12 @@ export const en = {
   updateTypeImprove: 'Improvement',
   updateCheckFailed: 'Failed to check for updates',
   updateDownloadFailed: 'Failed to download update',
+
+  // Error boundary & crash recovery
+  errorBoundaryTitle: 'An unexpected issue occurred',
+  errorBoundarySubtitle: 'The application encountered a UI render fault or timed out after extended sleep.',
+  errorBoundaryReload: 'Reload Application',
+  errorBoundaryDetails: 'Technical Details',
+  errorBoundaryCopy: 'Copy Error',
+  errorBoundaryCopied: 'Error Copied',
 };
