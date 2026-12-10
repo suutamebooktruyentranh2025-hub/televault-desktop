@@ -12,6 +12,14 @@ export class ErrorBoundary extends React.Component {
       errorInfo: null,
       copied: false,
     };
+    this._copyTimer = null;
+  }
+
+  componentWillUnmount() {
+    if (this._copyTimer) {
+      clearTimeout(this._copyTimer);
+      this._copyTimer = null;
+    }
   }
 
   static getDerivedStateFromError(error) {
@@ -29,10 +37,14 @@ export class ErrorBoundary extends React.Component {
 
   handleCopy = () => {
     const errorDetails = `${this.state.error?.toString() || ''}\n\nStack:\n${this.state.error?.stack || ''}\n\nComponent Stack:\n${this.state.errorInfo?.componentStack || ''}`;
-    navigator.clipboard.writeText(errorDetails).then(() => {
+    navigator.clipboard?.writeText(errorDetails).then(() => {
+      if (this._copyTimer) clearTimeout(this._copyTimer);
       this.setState({ copied: true });
-      setTimeout(() => this.setState({ copied: false }), 2000);
-    });
+      this._copyTimer = setTimeout(() => {
+        this._copyTimer = null;
+        this.setState({ copied: false });
+      }, 2000);
+    }).catch(() => {});
   };
 
   render() {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../context/I18nContext';
+import { toTvLocalUrl } from '../utils/localMediaUrl';
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']);
 const TEXT_EXT = new Set(['txt', 'md', 'json', 'xml', 'csv', 'log', 'js', 'ts', 'jsx', 'tsx', 'html', 'css']);
@@ -13,6 +14,9 @@ export function PreviewScreen({ file, onClose }) {
 
   useEffect(() => {
     let cancelled = false;
+    setLocalPath(null);
+    setText('');
+    setError(null);
     (async () => {
       try {
         const result = await window.televault?.vault?.getLocalPath(file.messageId);
@@ -24,7 +28,9 @@ export function PreviewScreen({ file, onClose }) {
         setLocalPath(result.localPath);
         if (TEXT_EXT.has(ext || '')) {
           const textResult = await window.televault?.vault?.readFileText(file.messageId);
+          if (cancelled) return;
           if (textResult?.ok) setText(textResult.text);
+          else setError(textResult?.error || t('errorGeneric'));
         }
       } catch (e) {
         if (!cancelled) setError(String(e.message || e));
@@ -48,7 +54,7 @@ export function PreviewScreen({ file, onClose }) {
           {error && <p className="text-sm text-[var(--gd-danger)]">{error}</p>}
           {!error && !localPath && <p className="text-sm text-[var(--gd-text-secondary)]">{t('loading')}</p>}
           {localPath && IMAGE_EXT.has(ext || '') && (
-            <img src={`tv-local://${localPath}`} alt={file.name} className="mx-auto max-h-[70vh] max-w-full object-contain" />
+            <img src={toTvLocalUrl(localPath)} alt={file.name} className="mx-auto max-h-[70vh] max-w-full object-contain" />
           )}
           {localPath && TEXT_EXT.has(ext || '') && (
             <pre className="whitespace-pre-wrap text-sm text-[var(--gd-text)]">{text}</pre>

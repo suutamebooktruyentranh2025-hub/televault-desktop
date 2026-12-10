@@ -1,5 +1,7 @@
 const { app, BrowserWindow, ipcMain, shell, protocol, net, nativeImage } = require('electron');
+const os = require('os');
 const path = require('path');
+const { resolveTvLocalFilePath } = require('./lib/protocol/tvLocalProtocol');
 
 const isDev = !app.isPackaged;
 
@@ -69,6 +71,13 @@ function createWindow() {
     console.log('[Window] WebContents became responsive again.');
   });
 
+  win.on('closed', () => {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  });
+
   if (isDev) {
     win.loadURL('http://localhost:5173');
     win.webContents.openDevTools({ mode: 'detach' });
@@ -88,8 +97,11 @@ app.whenReady().then(async () => {
   }
 
   protocol.handle('tv-local', (request) => {
-    const filePath = request.url.slice('tv-local://'.length);
-    return net.fetch('file://' + filePath);
+    const result = resolveTvLocalFilePath(request.url, [app.getPath('userData'), os.tmpdir()]);
+    if (!result.ok) {
+      return new Response(result.status === 403 ? 'Forbidden' : 'Bad Request', { status: result.status });
+    }
+    return net.fetch(result.fileUrl);
   });
 
   // Register IPC handlers once, outside createWindow to prevent duplicate registration on macOS activate
@@ -120,8 +132,18 @@ app.whenReady().then(async () => {
   });
 
   const { registerSessionHandlers } = require('./lib/ipc/sessionHandlers');
-  registerSessionHandlers({ userDataPath: app.getPath('userData') });
+  const sessionController = registerSessionHandlers({ userDataPath: app.getPath('userData') });
   createWindow();
+
+  let isQuitting = false;
+  app.on('before-quit', (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    isQuitting = true;
+    Promise.resolve(sessionController.shutdown())
+      .catch((e) => console.error('[Shutdown error]', e))
+      .finally(() => app.quit());
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

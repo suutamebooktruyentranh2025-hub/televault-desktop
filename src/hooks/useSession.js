@@ -47,8 +47,18 @@ export function useSession() {
 
     let cancelled = false;
     (async () => {
-      const next = await api.hydrate();
-      if (!cancelled) applyState(next);
+      try {
+        const next = await api.hydrate();
+        if (!cancelled) applyState(next);
+      } catch (err) {
+        if (!cancelled) {
+          setState((prev) => ({
+            ...prev,
+            loading: false,
+            authError: String(err?.message || err),
+          }));
+        }
+      }
     })();
 
     const unsub = api.onChanged?.((next) => {

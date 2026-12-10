@@ -588,7 +588,9 @@ class TelegramCoordinator {
           const fs = require('fs');
           const path = require('path');
           const indexPath = path.join(this.userDataPath, 'index.db');
-          if (fs.existsSync(indexPath)) fs.unlinkSync(indexPath);
+          for (const target of [indexPath, `${indexPath}-wal`, `${indexPath}-shm`]) {
+            if (fs.existsSync(target)) fs.unlinkSync(target);
+          }
         } catch (e) {
           console.error('[TeleVault] failed to delete index.db', e);
         }
@@ -599,7 +601,7 @@ class TelegramCoordinator {
         await this._bootInternal(creds);
         return;
       }
-      await this.shutdown();
+      await this._shutdownInternal();
     });
   }
 }

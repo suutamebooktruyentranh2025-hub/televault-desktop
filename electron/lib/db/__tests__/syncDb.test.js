@@ -83,8 +83,8 @@ test('syncManifestClear removes all entries', () => {
   }
 });
 
-if (process.versions.electron) {
+if (process.versions.electron && !process.env.ELECTRON_RUN_AS_NODE) {
   setTimeout(() => {
-    require('electron').app.quit();
+    require('electron')?.app?.quit?.();
   }, 500);
 }

@@ -4,9 +4,7 @@ contextBridge.exposeInMainWorld('televault', {
   session: {
     hydrate: () => ipcRenderer.invoke('session:hydrate'),
     getState: () => ipcRenderer.invoke('session:getState'),
-    signInGoogle: () => ipcRenderer.invoke('session:signInGoogle'),
     signOut: () => ipcRenderer.invoke('session:signOut'),
-    forceLogoutExpiredTrial: () => ipcRenderer.invoke('session:forceLogoutExpiredTrial'),
     saveTelegramApi: (apiId, apiHash) =>
       ipcRenderer.invoke('session:saveTelegramApi', { apiId, apiHash }),
     submitPhone: (phone) => ipcRenderer.invoke('session:submitPhone', { phone }),

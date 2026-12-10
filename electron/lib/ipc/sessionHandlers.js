@@ -53,6 +53,47 @@ function registerSessionHandlers(ctx) {
 
   let syncService = null;
   let gdriveSyncService = null;
+  let lifecycleChain = Promise.resolve();
+
+  function runLifecycle(fn) {
+    const next = lifecycleChain.then(fn, fn);
+    lifecycleChain = next.catch(() => {});
+    return next;
+  }
+
+  async function stopBackgroundServices({ keepGDriveIfDb = false } = {}) {
+    if (syncService) {
+      const svc = syncService;
+      syncService = null;
+      await svc.stop().catch(() => {});
+      if (typeof broadcastSyncChanged === 'function') broadcastSyncChanged();
+    }
+    if (!keepGDriveIfDb && gdriveSyncService) {
+      const gsvc = gdriveSyncService;
+      gdriveSyncService = null;
+      gsvc.stopPolling();
+      if (typeof broadcastGDriveChanged === 'function') broadcastGDriveChanged();
+    }
+  }
+
+  async function ensureBackgroundServicesStarted() {
+    if (telegram.db && telegram.vault && !syncService) {
+      const svc = new SyncService({
+        db: telegram.db,
+        vault: telegram.vault,
+        onChange: () => {
+          if (typeof broadcastSyncChanged === 'function') broadcastSyncChanged();
+        },
+      });
+      syncService = svc;
+      await svc.start().catch((err) => console.error('[SyncService start failed]', err));
+    }
+    if (telegram.db && telegram.vault && !gdriveSyncService) {
+      const gsvc = createGDriveSyncService();
+      gdriveSyncService = gsvc;
+      await gsvc.startPolling().catch((err) => console.error('[gdrive startPolling failed]', err));
+    }
+  }
 
   /** @type {TelegramCoordinator} */
   let telegram;
@@ -110,55 +151,19 @@ function registerSessionHandlers(ctx) {
       void onUploadSucceeded(destPath);
     },
     onSyncReady: async () => {
-      if (telegram.db && telegram.vault && !syncService) {
-        syncService = new SyncService({
-          db: telegram.db,
-          vault: telegram.vault,
-          onChange: () => {
-            if (typeof broadcastSyncChanged === 'function') broadcastSyncChanged();
-          },
-        });
-        await syncService.start().catch((err) => console.error('[SyncService start failed]', err));
-      }
-      if (telegram.db && telegram.vault && !gdriveSyncService) {
-        gdriveSyncService = createGDriveSyncService();
-        await gdriveSyncService.startPolling().catch((err) => console.error('[gdrive startPolling failed]', err));
-      }
+      await runLifecycle(() => ensureBackgroundServicesStarted());
     },
     onChange: () => {
       if (telegram.getSnapshot().authState === 'ready') {
         telegramRestartRecommended = false;
       }
-      void recomputePhase().then(async () => {
+      void runLifecycle(async () => {
+        await recomputePhase();
         broadcastState();
-        const mode = telegramApi?.mode || 'personal';
         if (phase === 'ready' && telegram.db && telegram.vault) {
-          if (!syncService) {
-            syncService = new SyncService({
-              db: telegram.db,
-              vault: telegram.vault,
-              onChange: () => {
-                if (typeof broadcastSyncChanged === 'function') broadcastSyncChanged();
-              },
-            });
-            await syncService.start().catch((err) => console.error('[SyncService start failed]', err));
-          }
-          if (!gdriveSyncService) {
-            gdriveSyncService = createGDriveSyncService();
-            await gdriveSyncService.startPolling().catch((err) => console.error('[gdrive startPolling failed]', err));
-          }
+          await ensureBackgroundServicesStarted();
         } else {
-          if (syncService) {
-            await syncService.stop();
-            syncService = null;
-            if (typeof broadcastSyncChanged === 'function') broadcastSyncChanged();
-          }
-          // Keep gdriveSyncService active as long as telegram.db exists
-          if (!telegram.db && gdriveSyncService) {
-            gdriveSyncService.stopPolling();
-            gdriveSyncService = null;
-            if (typeof broadcastGDriveChanged === 'function') broadcastGDriveChanged();
-          }
+          await stopBackgroundServices({ keepGDriveIfDb: Boolean(telegram.db) });
         }
       });
     },
@@ -330,14 +335,7 @@ function registerSessionHandlers(ctx) {
 
   ipcMain.handle('session:signOut', async () => {
     // Close TDLib client without logOut — Telegram auth stays in userData/td for next sign-in.
-    if (syncService) {
-      await syncService.stop().catch(() => {});
-      syncService = null;
-    }
-    if (gdriveSyncService) {
-      gdriveSyncService.stopPolling();
-      gdriveSyncService = null;
-    }
+    await runLifecycle(() => stopBackgroundServices());
     await telegram.shutdown();
     telegramApi = null;
     phase = 'telegramApiSetup';
@@ -425,14 +423,7 @@ function registerSessionHandlers(ctx) {
 
   ipcMain.handle('session:switchAccount', async (_evt, accountId) => {
     if (accountManager.setActiveAccount(accountId)) {
-      if (syncService) {
-        await syncService.stop().catch(() => {});
-        syncService = null;
-      }
-      if (gdriveSyncService) {
-        gdriveSyncService.stopPolling();
-        gdriveSyncService = null;
-      }
+      await runLifecycle(() => stopBackgroundServices());
       await telegram.shutdown();
       telegram.userDataPath = getActiveUserDataPath();
       telegramApi = null;
@@ -448,14 +439,7 @@ function registerSessionHandlers(ctx) {
   });
 
   ipcMain.handle('session:addAccount', async () => {
-    if (syncService) {
-      await syncService.stop().catch(() => {});
-      syncService = null;
-    }
-    if (gdriveSyncService) {
-      gdriveSyncService.stopPolling();
-      gdriveSyncService = null;
-    }
+    await runLifecycle(() => stopBackgroundServices());
     await telegram.shutdown();
     const acc = accountManager.addOrUpdateAccount(null, { name: 'Mới' });
     accountManager.setActiveAccount(acc.id);
@@ -468,6 +452,7 @@ function registerSessionHandlers(ctx) {
   });
 
   ipcMain.handle('session:resetTelegramApi', async () => {
+    await runLifecycle(() => stopBackgroundServices());
     const activeId = accountManager.getActiveAccountId();
     if (activeId) {
       tgApiStore.clear({ userDataPath: ctx.userDataPath, userId: activeId });
@@ -483,12 +468,7 @@ function registerSessionHandlers(ctx) {
   ipcMain.handle('session:factoryReset', async () => {
     const { app } = require('electron');
     const fs = require('fs');
-    if (syncService) {
-      await syncService.stop().catch(() => {});
-    }
-    if (gdriveSyncService) {
-      gdriveSyncService.stopPolling();
-    }
+    await runLifecycle(() => stopBackgroundServices());
     await telegram.shutdown();
     try {
       fs.rmSync(ctx.userDataPath, { recursive: true, force: true });
@@ -564,14 +544,7 @@ function registerSessionHandlers(ctx) {
     const account_dir = getActiveUserDataPath();
 
     try {
-      if (syncService) {
-        await syncService.stop().catch(() => {});
-        syncService = null;
-      }
-      if (gdriveSyncService) {
-        gdriveSyncService.stopPolling();
-        gdriveSyncService = null;
-      }
+      await runLifecycle(() => stopBackgroundServices());
       await telegram.shutdown();
 
       // Ensure parent dirs exist after wipe/fresh install.
@@ -599,7 +572,12 @@ function registerSessionHandlers(ctx) {
     }
   });
 
-  return { hydrate, getState: buildState, broadcastState };
+  async function shutdown() {
+    await runLifecycle(() => stopBackgroundServices());
+    await telegram.shutdown();
+  }
+
+  return { hydrate, getState: buildState, broadcastState, shutdown };
 }
 
 module.exports = { registerSessionHandlers };

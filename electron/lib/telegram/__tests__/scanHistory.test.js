@@ -53,8 +53,9 @@ function createMockClient(pages) {
   return {
     calls,
     invoke: async (request) => {
-      calls.push(request);
+      if (request._ === 'openChat') return { _: 'ok' };
       if (request._ !== 'getChatHistory') throw new Error(`unexpected ${request._}`);
+      calls.push(request);
       const page = pages[callIndex] || { messages: [] };
       callIndex += 1;
       return page;

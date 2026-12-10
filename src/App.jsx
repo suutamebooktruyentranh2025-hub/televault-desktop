@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ErrorBoundary } from './ErrorBoundary';
 import { useSession } from './hooks/useSession';
 import { BootScreen } from './screens/BootScreen';
 import { TelegramAuthScreen } from './screens/TelegramAuthScreen';
@@ -51,9 +50,5 @@ export default function App() {
     );
   }
 
-  return (
-    <ErrorBoundary>
-      {content}
-    </ErrorBoundary>
-  );
+  return content;
 }
