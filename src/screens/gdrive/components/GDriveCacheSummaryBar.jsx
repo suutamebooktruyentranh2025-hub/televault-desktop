@@ -10,9 +10,9 @@ function formatSize(bytes) {
 export function GDriveCacheSummaryBar({ summary = {}, t, onRescanVault, onCancelRescanVault, rescanBusy, rescanProgress = 0, onSyncAllPending, syncAllBusy, scanPhase }) {
   const [collapsed, setCollapsed] = useState(() => {
     try {
-      return localStorage.getItem('televault_gdrive_summary_collapsed') === 'true';
+      return localStorage.getItem('televault_gdrive_summary_collapsed') !== 'false';
     } catch {
-      return false;
+      return true;
     }
   });
 
@@ -40,31 +40,31 @@ export function GDriveCacheSummaryBar({ summary = {}, t, onRescanVault, onCancel
 
   if (collapsed) {
     return (
-      <div className="shrink-0 mb-2.5 px-3 py-1.5 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-2xs flex items-center justify-between gap-3 text-xs">
+      <div className="shrink-0 mb-2.5 px-3 py-1.5 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-2xs flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
           {/* Total Badge */}
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--gd-surface-elevated)] border border-[var(--gd-border)]/60 text-[11px] font-medium text-[var(--gd-text)]">
-            <span className="opacity-70">📦</span>
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--gd-surface-elevated)] border border-[var(--gd-border)]/60 text-xs font-medium text-[var(--gd-text)]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--gd-text-secondary)]" />
             <span>{t('gdriveCacheStatTotal')}:</span>
-            <strong className="font-semibold">{totalItems.toLocaleString()}</strong>
-            <span className="text-[10px] text-[var(--gd-text-secondary)]">({formatSize(summary.totalSizeBytes)})</span>
+            <strong className="font-semibold tabular-nums">{totalItems.toLocaleString()}</strong>
+            <span className="text-[11px] text-[var(--gd-text-secondary)] tabular-nums">({formatSize(summary.totalSizeBytes)})</span>
           </span>
 
           {/* Synced Badge */}
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-xs font-medium text-emerald-600 dark:text-emerald-400">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
             <span>{t('gdriveCacheStatSynced')}:</span>
-            <strong className="font-semibold">{syncedCount.toLocaleString()}</strong>
-            <span className="text-[10px] font-bold text-emerald-500">({pct}%)</span>
+            <strong className="font-semibold tabular-nums">{syncedCount.toLocaleString()}</strong>
+            <span className="text-[11px] font-bold text-emerald-500 tabular-nums">({pct}%)</span>
           </span>
 
           {/* Pending Badge */}
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/20 text-[11px] font-medium text-sky-600 dark:text-sky-400">
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/20 text-xs font-medium text-sky-600 dark:text-sky-400">
             <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
             <span>{t('gdriveCacheStatPending')}:</span>
-            <strong className="font-semibold">{pendingCount.toLocaleString()}</strong>
+            <strong className="font-semibold tabular-nums">{pendingCount.toLocaleString()}</strong>
             {queuedCount > 0 && (
-              <span className="text-[10px] text-amber-600 dark:text-amber-400 animate-pulse font-semibold">
+              <span className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold tabular-nums">
                 ({queuedCount} {t('gdriveCacheStatusQueued')})
               </span>
             )}
@@ -72,25 +72,92 @@ export function GDriveCacheSummaryBar({ summary = {}, t, onRescanVault, onCancel
 
           {/* Errors Badge */}
           {errorCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-red-500/10 border border-red-500/20 text-[11px] font-medium text-red-600 dark:text-red-400">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-red-500/10 border border-red-500/20 text-xs font-medium text-red-600 dark:text-red-400">
               <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
               <span>{t('gdriveCacheStatErrors')}:</span>
-              <strong className="font-semibold">{errorCount}</strong>
+              <strong className="font-semibold tabular-nums">{errorCount}</strong>
             </span>
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          title={t('gdriveSummaryToggleExpand')}
-          className="shrink-0 text-xs px-2 py-1 rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] flex items-center gap-1 cursor-pointer transition-colors"
-        >
-          <span>{t('gdriveSummaryToggleExpand')}</span>
-          <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-          </svg>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {typeof onRescanVault === 'function' && (
+            rescanBusy ? (
+              <div className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-medium">
+                <svg className="h-3.5 w-3.5 shrink-0 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                <span className="truncate max-w-[140px]">
+                  {rescanProgress > 0 ? t('gdriveRescanVaultScanning', { n: rescanProgress.toLocaleString() }) : t('gdriveRescanVaultBusy')}
+                </span>
+                {typeof onCancelRescanVault === 'function' && (
+                  <button
+                    type="button"
+                    onClick={onCancelRescanVault}
+                    aria-label={t('rescanVaultCancel')}
+                    className="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onRescanVault}
+                className="h-7 px-2.5 rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <svg className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                <span className="hidden sm:inline">{t('gdriveRescanVault')}</span>
+              </button>
+            )
+          )}
+
+          {pendingCount > 0 && typeof onSyncAllPending === 'function' && (
+            <button
+              type="button"
+              onClick={onSyncAllPending}
+              disabled={syncAllBusy}
+              className="h-7 px-2.5 rounded-lg border border-[var(--gd-primary)]/30 bg-[var(--gd-primary-light)] text-[var(--gd-primary)] hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-opacity disabled:opacity-50"
+            >
+              {syncAllBusy ? (
+                <svg className="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24" fill="none">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth={4} />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                </svg>
+              ) : (
+                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+              )}
+              <span>{syncAllBusy ? t('gdriveCacheBtnSyncingAll') : t('gdriveCacheBtnSyncAllPending')}</span>
+            </button>
+          )}
+
+          <div className="relative group/summary-expand">
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              aria-label={t('gdriveSummaryToggleExpand')}
+              className="h-7 px-2 rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+            <div
+              role="tooltip"
+              className="pointer-events-none absolute right-0 top-full mt-1.5 z-40 hidden group-hover/summary-expand:flex flex-col items-center whitespace-nowrap rounded-md bg-zinc-900/95 dark:bg-zinc-800/95 px-2.5 py-1 text-xs font-medium text-white shadow-lg border border-white/10 backdrop-blur-xs"
+            >
+              <span className="absolute -top-1 right-2.5 h-2 w-2 rotate-45 bg-zinc-900/95 dark:bg-zinc-800/95 border-t border-l border-white/10" />
+              <span className="relative z-10">{t('gdriveSummaryToggleExpand')}</span>
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
