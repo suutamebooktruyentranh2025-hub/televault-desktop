@@ -561,11 +561,21 @@ export function BrowserScreen({
           {t('loading')}
         </div>
       ) : empty ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[var(--gd-text-secondary)]">
-          <IconFolder className="h-16 w-16 opacity-80" />
-          <p className="text-base">{emptyText || (isTrash ? t('emptyTrash') : t('emptyFolder'))}</p>
-          {!isTrash && !emptyText && <p className="max-w-sm text-center text-sm">{readonly ? t('emptyFolderReadonlyHint') : t('emptyFolderHint')}</p>}
-        </div>
+        isTrash && !emptyText ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[var(--gd-text-secondary)] p-8">
+            <div className="h-14 w-14 rounded-2xl bg-[var(--gd-surface-elevated)] border border-[var(--gd-border)] flex items-center justify-center">
+              <IconTrash className="h-7 w-7 opacity-75" />
+            </div>
+            <p className="text-base font-medium text-[var(--gd-text)]">{t('emptyTrash')}</p>
+            <p className="max-w-sm text-center text-xs text-[var(--gd-text-secondary)]">{t('emptyTrashHint')}</p>
+          </div>
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[var(--gd-text-secondary)]">
+            <IconFolder className="h-16 w-16 opacity-80" />
+            <p className="text-base">{emptyText || t('emptyFolder')}</p>
+            {!emptyText && <p className="max-w-sm text-center text-sm">{readonly ? t('emptyFolderReadonlyHint') : t('emptyFolderHint')}</p>}
+          </div>
+        )
       ) : (
         <>
           {loading && (

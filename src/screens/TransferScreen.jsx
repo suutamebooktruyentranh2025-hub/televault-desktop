@@ -4,27 +4,52 @@ import { useTransfers } from '../hooks/useTransfers';
 import { TransferProgressRing } from '../components/TransferProgressRing';
 import { IconClose, IconFolder } from '../components/DriveIcons';
 import { formatEta, formatSpeed } from '../utils/format';
+import { summarizeTransferTasks } from '../utils/transferViewState';
 
-const STATUS_ORDER = { running: 0, queued: 1, paused: 2, failed: 3, done: 4 };
-
-function sortTasks(tasks) {
-  return [...tasks]
-    .filter((task) => task.status !== 'cancelled')
-    .sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9));
+function FloatingTooltip({ label }) {
+  return (
+    <div
+      role="tooltip"
+      className="pointer-events-none absolute right-0 top-full mt-1.5 z-40 hidden group-hover/tip:flex flex-col items-center whitespace-nowrap rounded-md bg-zinc-900/95 dark:bg-zinc-800/95 px-2.5 py-1 text-xs font-medium text-white shadow-lg border border-white/10 backdrop-blur-xs"
+    >
+      <span className="absolute -top-1 right-2.5 h-2 w-2 rotate-45 bg-zinc-900/95 dark:bg-zinc-800/95 border-t border-l border-white/10" />
+      <span className="relative z-10">{label}</span>
+    </div>
+  );
 }
 
-function statusBadge(status, t) {
+function renderStatusPill(status, t) {
   switch (status) {
     case 'running':
-      return <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--gd-primary)]">{t('transfersStatusRunningBadge')}</span>;
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border border-[var(--gd-primary)]/25">
+          {t('transfersStatusRunningBadge')}
+        </span>
+      );
     case 'queued':
-      return <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--gd-text-secondary)]">{t('transfersStatusQueuedBadge')}</span>;
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)] border border-[var(--gd-border)]/70">
+          {t('transfersStatusQueuedBadge')}
+        </span>
+      );
     case 'paused':
-      return <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-500">{t('transfersStatusPausedBadge')}</span>;
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+          {t('transfersStatusPausedBadge')}
+        </span>
+      );
     case 'done':
-      return <span className="inline-flex items-center gap-1 text-[11px] font-medium text-green-500">{t('transfersStatusDoneBadge')}</span>;
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+          {t('transfersStatusDoneBadge')}
+        </span>
+      );
     case 'failed':
-      return <span className="inline-flex items-center gap-1 text-[11px] font-medium text-red-500">{t('transfersStatusFailedBadge')}</span>;
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/25">
+          {t('transfersStatusFailedBadge')}
+        </span>
+      );
     default:
       return null;
   }
@@ -33,207 +58,335 @@ function statusBadge(status, t) {
 export function TransferScreen() {
   const { t } = useI18n();
   const transfers = useTransfers({ enabled: true });
-  const displayed = useMemo(() => sortTasks(transfers.tasks), [transfers.tasks]);
-
   const [activeTab, setActiveTab] = useState('active');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [retryingAll, setRetryingAll] = useState(false);
 
-  const active = displayed.filter((task) => task.status === 'queued' || task.status === 'running' || task.status === 'paused');
-  const finished = displayed.filter((task) => task.status === 'done' || task.status === 'failed');
+  const summary = useMemo(
+    () => summarizeTransferTasks(transfers.tasks, searchQuery),
+    [transfers.tasks, searchQuery],
+  );
 
-  const activeProgress = useMemo(() => {
-    const running = displayed.filter((task) => task.status === 'running');
-    if (running.length === 0) return 0;
-    const total = running.reduce((sum, task) => sum + (task.progress || 0), 0);
-    return total / running.length;
-  }, [displayed]);
+  const {
+    active,
+    finished,
+    filteredActive,
+    filteredFinished,
+    runningCount,
+    failedCount,
+    totalSpeedBps,
+    averageProgressPct,
+  } = summary;
 
-  const currentList = activeTab === 'active' ? active : finished;
+  const currentList = activeTab === 'active' ? filteredActive : filteredFinished;
+  const rawTabCount = activeTab === 'active' ? active.length : finished.length;
 
-  const doneCount = finished.filter((x) => x.status === 'done').length;
-  const failedCount = finished.filter((x) => x.status === 'failed').length;
-  const doneCountText = doneCount > 0 ? t('transfersDoneCount', { n: doneCount }) : '';
-  const failedCountText = failedCount > 0 ? t('transfersFailedCount', { n: failedCount }) : '';
-
-  let subtitle = t('transfersEmptySubtitle');
-  if (active.length > 0) {
-    subtitle = t('transfersActiveCount', { n: active.length }) + (doneCountText ? ` · ${doneCountText}` : '');
-  } else if (finished.length > 0) {
-    subtitle = (doneCountText || '') + (failedCountText ? (doneCountText ? ` · ${failedCountText}` : failedCountText) : '');
-  }
+  const handleRetryAllFailed = async () => {
+    const failed = finished.filter((task) => task.status === 'failed');
+    if (failed.length === 0 || retryingAll) return;
+    setRetryingAll(true);
+    try {
+      for (const task of failed) {
+        await transfers.retry(task.id);
+      }
+      setActiveTab('active');
+    } finally {
+      setRetryingAll(false);
+    }
+  };
 
   return (
-    <div className="gd-settings flex min-h-0 flex-1 flex-col overflow-auto p-4">
-      {/* Summary card */}
-      <section className="gd-settings-group">
-        <div className="gd-settings-card">
-          <div className="flex items-center gap-4 p-4">
-            <div className="flex items-center justify-center w-12 h-12 rounded-full bg-[var(--gd-primary)]/10">
-              <TransferProgressRing
-                progress={activeProgress}
-                status={active.some((t) => t.status === 'running') ? 'running' : active.length > 0 ? 'queued' : 'done'}
-                size={32}
-              />
-            </div>
-            <div className="flex-1">
-              <h2 className="text-base font-semibold text-[var(--gd-text)]">{t('transfersManageTitle')}</h2>
-              <p className="text-xs text-[var(--gd-text-secondary)] mt-0.5">
-                {subtitle}
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)]">
+      {/* Unified h-9 Header matching Google Drive tab */}
+      <div className="shrink-0 border-b border-[var(--gd-border)] bg-[var(--gd-surface)] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
+        {/* Left: 2 Soft Primary Tabs */}
+        <div className="flex items-center gap-1.5 text-xs shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveTab('active')}
+            className={`h-9 px-3.5 rounded-xl border transition-all cursor-pointer inline-flex items-center gap-2 ${
+              activeTab === 'active'
+                ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
+                : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
+            }`}
+          >
+            <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4" />
+            </svg>
+            <span>{t('transfersTabActiveLabel')}</span>
+            {active.length > 0 && (
+              <span
+                className={`text-xs px-1.5 py-0.5 rounded-full font-semibold tabular-nums ${
+                  activeTab === 'active'
+                    ? 'bg-[var(--gd-primary)]/15 text-[var(--gd-primary)]'
+                    : 'bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)]'
+                }`}
+              >
+                {active.length.toLocaleString()}
+              </span>
+            )}
+          </button>
 
-      {/* Tab bar + table */}
-      <section className="gd-settings-group mt-4">
-        <div className="flex items-center justify-between mb-2">
-          <div className="flex gap-6 items-center">
-            <button
-              type="button"
-              className={`pb-2 text-sm font-semibold cursor-pointer border-b-2 transition-all ${
-                activeTab === 'active'
-                  ? 'border-[var(--gd-primary)] text-[var(--gd-primary)]'
-                  : 'border-transparent opacity-60 hover:opacity-100 text-[var(--gd-text)]'
-              }`}
-              onClick={() => setActiveTab('active')}
+          <button
+            type="button"
+            onClick={() => setActiveTab('finished')}
+            className={`h-9 px-3.5 rounded-xl border transition-all cursor-pointer inline-flex items-center gap-2 ${
+              activeTab === 'finished'
+                ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
+                : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
+            }`}
+          >
+            <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>{t('transfersTabFinishedLabel')}</span>
+            {finished.length > 0 && (
+              <span
+                className={`text-xs px-1.5 py-0.5 rounded-full font-semibold tabular-nums ${
+                  failedCount > 0
+                    ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                    : activeTab === 'finished'
+                      ? 'bg-[var(--gd-primary)]/15 text-[var(--gd-primary)]'
+                      : 'bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)]'
+                }`}
+              >
+                {finished.length.toLocaleString()}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Right: Search + Contextual Actions */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="relative">
+            <svg
+              className="h-4 w-4 text-[var(--gd-text-secondary)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={1.8}
             >
-              {t('transfersTabActive', { n: active.length })}
-            </button>
-            <button
-              type="button"
-              className={`pb-2 text-sm font-semibold cursor-pointer border-b-2 transition-all ${
-                activeTab === 'finished'
-                  ? 'border-[var(--gd-primary)] text-[var(--gd-primary)]'
-                  : 'border-transparent opacity-60 hover:opacity-100 text-[var(--gd-text)]'
-              }`}
-              onClick={() => setActiveTab('finished')}
-            >
-              {t('transfersTabFinished', { n: finished.length })}
-            </button>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z" />
+            </svg>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t('transfersSearchPlaceholder')}
+              className="h-9 pl-8 pr-3 rounded-xl bg-[var(--gd-bg)] border border-[var(--gd-border)] text-xs text-[var(--gd-text)] placeholder:text-[var(--gd-text-secondary)]/70 w-44 sm:w-56 focus:border-[var(--gd-primary)] focus:outline-none"
+            />
           </div>
+
+          {activeTab === 'finished' && failedCount > 0 && (
+            <button
+              type="button"
+              disabled={retryingAll}
+              onClick={handleRetryAllFailed}
+              className="h-9 px-3 rounded-xl bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border border-[var(--gd-primary)]/30 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
+            >
+              {t('transfersRetryAllFailed')}
+            </button>
+          )}
+
           {activeTab === 'finished' && finished.length > 0 && (
             <button
               type="button"
-              className="text-xs text-red-500 hover:underline font-semibold cursor-pointer pb-2"
               onClick={() => transfers.clearFinished()}
+              className="h-9 px-3 rounded-xl hover:bg-red-500/10 text-red-500 text-xs font-semibold transition-colors cursor-pointer"
             >
-              {t('transfersClearAll')}
+              {t('transfersClear')}
             </button>
           )}
         </div>
+      </div>
 
-        <div className="gd-settings-card h-[320px] flex flex-col overflow-hidden">
+      {/* Slim Live Speed & Progress Strip */}
+      {runningCount > 0 && (
+        <div className="shrink-0 px-4 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <svg className="animate-spin h-4 w-4 text-[var(--gd-primary)] shrink-0" viewBox="0 0 24 24" fill="none">
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+              <path className="opacity-80" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+            </svg>
+            <span className="font-semibold text-[var(--gd-text)]">
+              {t('transfersActiveCount', { n: runningCount })}
+            </span>
+            {totalSpeedBps > 0 && (
+              <span className="font-mono text-[var(--gd-text-secondary)]">
+                · {formatSpeed(totalSpeedBps)}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="w-28 h-1.5 rounded-full bg-[var(--gd-border)] overflow-hidden">
+              <div
+                className="h-full bg-[var(--gd-primary)] rounded-full transition-all duration-300"
+                style={{ width: `${averageProgressPct}%` }}
+              />
+            </div>
+            <span className="font-mono font-semibold text-[var(--gd-primary)] tabular-nums">
+              {averageProgressPct}%
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Full-height Transfer Table */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-3">
+        <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
           {currentList.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-sm opacity-60">
-              {activeTab === 'active' ? t('transfersEmptyActive') : t('transfersEmptyFinished')}
+            <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-[var(--gd-text-secondary)] p-8">
+              <svg className="h-8 w-8 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4" />
+              </svg>
+              <span>
+                {rawTabCount > 0 && searchQuery.trim()
+                  ? t('transfersNoSearchMatches')
+                  : activeTab === 'active'
+                    ? t('transfersEmptyActive')
+                    : t('transfersEmptyFinished')}
+              </span>
             </div>
           ) : (
-            <div className="flex-1 overflow-y-auto">
-              <table className="w-full border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--gd-border)] text-left text-xs font-medium text-[var(--gd-text-secondary)]">
-                    <th className="w-12 px-3 py-2" />
-                    <th className="px-3 py-2">{t('transfersColFile')}</th>
-                    <th className="hidden px-3 py-2 sm:table-cell w-28 text-right">{t('transfersColProgress')}</th>
-                    <th className="px-3 py-2 w-24 text-center">{t('transfersColStatus')}</th>
-                    <th className="w-16 px-2 py-2" aria-hidden />
+            <div className="flex-1 overflow-y-auto overflow-x-auto">
+              <table className="w-full border-collapse text-xs">
+                <thead className="sticky top-0 z-10 bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)] text-left text-[var(--gd-text-secondary)]">
+                  <tr>
+                    <th className="w-12 px-3 py-2.5" aria-hidden />
+                    <th className="px-3 py-2.5 font-medium">{t('transfersColFile')}</th>
+                    <th className="hidden px-3 py-2.5 sm:table-cell w-48 font-medium">{t('transfersColProgress')}</th>
+                    <th className="px-3 py-2.5 w-32 text-center font-medium">{t('transfersColStatus')}</th>
+                    <th className="px-3 py-2.5 w-24 text-right font-medium">{t('transfersColActions')}</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {currentList.map((task) => (
-                    <tr key={task.id} className="gd-row border-b border-[var(--gd-border)] hover:bg-[var(--gd-hover)] transition-colors">
-                      <td className="px-3 py-3 text-center">
-                        <TransferProgressRing progress={task.progress} status={task.status} />
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="flex items-center gap-3">
-                          <span className="break-all whitespace-normal font-medium text-[var(--gd-text)]">
+                <tbody className="divide-y divide-[var(--gd-border)]">
+                  {currentList.map((task) => {
+                    const pct = Math.min(100, Math.max(0, Math.round((task.progress || 0) * 100)));
+                    const speedText = formatSpeed(task.speedBps);
+                    const etaText = formatEta(task.etaSeconds);
+                    const metaText = [speedText, etaText ? `ETA ${etaText}` : null].filter(Boolean).join(' · ');
+
+                    return (
+                      <tr key={task.id} className="hover:bg-[var(--gd-surface-hover)] transition-colors">
+                        <td className="px-3 py-2.5 text-center">
+                          <TransferProgressRing progress={task.progress} status={task.status} />
+                        </td>
+                        <td className="px-3 py-2.5 min-w-0">
+                          <div className="font-medium text-[var(--gd-text)] break-all whitespace-normal">
                             {task.label}
-                          </span>
-                        </div>
-                        {task.error && (
-                          <div className="text-[11px] text-red-500 mt-0.5">
-                            {task.error}
                           </div>
-                        )}
-                      </td>
-                      <td className="hidden px-3 py-3 text-[var(--gd-text-secondary)] sm:table-cell text-right">
-                        {task.status === 'running' && (
-                          <div className="flex flex-col items-end gap-0.5">
-                            <span className="text-[var(--gd-primary)] font-medium">
-                              {Math.round((task.progress || 0) * 100)}%
-                            </span>
-                            {(formatSpeed(task.speedBps) || formatEta(task.etaSeconds)) && (
-                              <span className="text-[10px] text-[var(--gd-text-secondary)]">
-                                {[formatSpeed(task.speedBps), formatEta(task.etaSeconds) ? `ETA ${formatEta(task.etaSeconds)}` : null]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </span>
+                          {task.metadata?.vaultPath && (
+                            <div className="text-[11px] text-[var(--gd-text-secondary)] truncate mt-0.5">
+                              {task.metadata.vaultPath}
+                            </div>
+                          )}
+                          {task.error && (
+                            <div className="text-[11px] text-red-500 mt-0.5">
+                              {task.error}
+                            </div>
+                          )}
+                        </td>
+                        <td className="hidden px-3 py-2.5 sm:table-cell">
+                          {task.status === 'running' ? (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2 font-mono">
+                                <span className="text-[var(--gd-primary)] font-semibold tabular-nums">{pct}%</span>
+                                {metaText && (
+                                  <span className="text-[11px] text-[var(--gd-text-secondary)] truncate">{metaText}</span>
+                                )}
+                              </div>
+                              <div className="h-1.5 rounded-full bg-[var(--gd-border)] overflow-hidden">
+                                <div
+                                  className="h-full bg-[var(--gd-primary)] rounded-full transition-all duration-300"
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          ) : task.status === 'done' ? (
+                            <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">100%</span>
+                          ) : task.status === 'paused' ? (
+                            <span className="font-mono text-[var(--gd-text-secondary)] tabular-nums">{pct}%</span>
+                          ) : (
+                            <span className="text-[var(--gd-text-secondary)]">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-center">
+                          {renderStatusPill(task.status, t)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {task.status === 'failed' && (
+                              <div className="relative group/tip">
+                                <button
+                                  type="button"
+                                  aria-label={t('transferRetry')}
+                                  onClick={() => transfers.retry(task.id)}
+                                  className="h-7 px-2.5 rounded-lg bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                                >
+                                  {t('transferRetry')}
+                                </button>
+                                <FloatingTooltip label={t('transferRetry')} />
+                              </div>
+                            )}
+
+                            {task.status === 'paused' && (
+                              <div className="relative group/tip">
+                                <button
+                                  type="button"
+                                  aria-label={t('transferResume')}
+                                  onClick={() => transfers.resume(task.id)}
+                                  className="h-7 px-2.5 rounded-lg bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                                >
+                                  {t('transferResume')}
+                                </button>
+                                <FloatingTooltip label={t('transferResume')} />
+                              </div>
+                            )}
+
+                            {(task.status === 'queued' || task.status === 'running') && (
+                              <div className="relative group/tip">
+                                <button
+                                  type="button"
+                                  aria-label={t('transfersActionCancel')}
+                                  onClick={() => transfers.cancel(task.id)}
+                                  className="h-7 w-7 rounded-lg hover:bg-red-500/10 text-[var(--gd-text-secondary)] hover:text-red-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                >
+                                  <IconClose className="h-4 w-4" />
+                                </button>
+                                <FloatingTooltip label={t('transfersActionCancel')} />
+                              </div>
+                            )}
+
+                            {task.status === 'done' && task.metadata?.vaultPath && (
+                              <div className="relative group/tip">
+                                <button
+                                  type="button"
+                                  aria-label={t('openFolder')}
+                                  onClick={() => {
+                                    const vaultDir = task.metadata.vaultPath.substring(
+                                      0,
+                                      task.metadata.vaultPath.lastIndexOf('/'),
+                                    );
+                                    window.dispatchEvent(new CustomEvent('gd-navigate', { detail: `${vaultDir}/` }));
+                                  }}
+                                  className="h-7 w-7 rounded-lg hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] inline-flex items-center justify-center transition-colors cursor-pointer"
+                                >
+                                  <IconFolder className="h-4 w-4" />
+                                </button>
+                                <FloatingTooltip label={t('openFolder')} />
+                              </div>
                             )}
                           </div>
-                        )}
-                        {task.status === 'done' && (
-                          <span className="text-green-500 font-medium">100%</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 text-center">
-                        {statusBadge(task.status, t)}
-                      </td>
-                      <td className="px-2 py-2">
-                        <div className="gd-row-actions justify-end shrink-0">
-                          {task.status === 'failed' && (
-                            <button
-                              type="button"
-                              className="gd-row-action text-[var(--gd-primary)] text-[11px] font-medium px-1"
-                              onClick={() => transfers.retry(task.id)}
-                              title={t('transferRetry')}
-                            >
-                              {t('transferRetry')}
-                            </button>
-                          )}
-                          {task.status === 'paused' && (
-                            <button
-                              type="button"
-                              className="gd-row-action text-[var(--gd-primary)] text-[11px] font-medium px-1"
-                              onClick={() => transfers.resume(task.id)}
-                              title={t('transferResume')}
-                            >
-                              {t('transferResume')}
-                            </button>
-                          )}
-                          {(task.status === 'queued' || task.status === 'running') && (
-                            <button
-                              type="button"
-                              className="gd-row-action text-[var(--gd-text-secondary)] hover:text-red-500"
-                              onClick={() => transfers.cancel(task.id)}
-                              title={t('transfersActionCancel')}
-                            >
-                              <IconClose className="h-4 w-4" />
-                            </button>
-                          )}
-                          {task.status === 'done' && task.metadata?.vaultPath && (
-                            <button
-                              type="button"
-                              className="gd-row-action"
-                              onClick={() => {
-                                const vaultDir = task.metadata.vaultPath.substring(0, task.metadata.vaultPath.lastIndexOf('/'));
-                                window.dispatchEvent(new CustomEvent('gd-navigate', { detail: vaultDir + '/' }));
-                              }}
-                              title={t('openFolder')}
-                            >
-                              <IconFolder className="h-4 w-4" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </div>
-      </section>
+      </div>
     </div>
   );
 }

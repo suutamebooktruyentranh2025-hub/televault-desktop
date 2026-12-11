@@ -391,13 +391,22 @@ export function VaultContentArea({
         }
       >
         {/* Breadcrumb Bar at the top of Vault content */}
-        <div className="flex items-center justify-between px-4 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-bg)] min-h-[40px] shrink-0">
+        <div
+          className={`flex items-center justify-between px-4 py-2 border-b border-[var(--gd-border)] min-h-[40px] shrink-0 ${
+            isTrash ? 'bg-[var(--gd-surface)]' : 'bg-[var(--gd-bg)]'
+          }`}
+        >
           <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             <DriveBreadcrumb
               crumbs={isTrash ? navigation.trash_breadcrumbs : vault.breadcrumbs}
               onNavigate={vault.goTo}
               showSingle={true}
             />
+            {isTrash && (vault.files?.length || 0) + (vault.folders?.length || 0) > 0 && (
+              <span className="px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)] border border-[var(--gd-border)]/70 shrink-0">
+                {((vault.files?.length || 0) + (vault.folders?.length || 0)).toLocaleString()}
+              </span>
+            )}
             {!isTrash && folderSummary?.text && (
               <span
                 className="text-xs text-[var(--gd-text-secondary)] whitespace-nowrap select-none opacity-75 hidden sm:inline shrink-0"
@@ -413,7 +422,7 @@ export function VaultContentArea({
                 type="button"
                 onClick={() => void actions.handleEmptyTrash?.()}
                 disabled={actions.delete_forever_busy}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-950/60 border border-red-200 dark:border-red-900/50 rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-red-600 dark:text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 aria-label={t('emptyTrashButton')}
               >
                 {actions.delete_forever_busy ? (
@@ -436,6 +445,14 @@ export function VaultContentArea({
             </div>
           )}
         </div>
+        {isTrash && ((vault.files?.length || 0) + (vault.folders?.length || 0) > 0) && (
+          <div className="shrink-0 px-4 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-xs text-[var(--gd-text-secondary)] flex items-center gap-2">
+            <svg className="h-4 w-4 shrink-0 text-[var(--gd-text-secondary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>{t('trashInfoBanner')}</span>
+          </div>
+        )}
         {isTagFiltered && (
           <div className="flex items-center justify-between px-4 pt-2.5 pb-2 text-xs text-[var(--gd-text-secondary)] border-b border-[var(--gd-border)] bg-[var(--gd-bg)]">
             <div className="flex items-center gap-1.5 flex-wrap">
