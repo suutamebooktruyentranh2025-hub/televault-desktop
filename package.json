@@ -1,7 +1,12 @@
 {
   "name": "televault-desktop",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "TeleVault — kho file cá nhân trên Telegram (desktop)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/suutamebooktruyentranh2025-hub/televault-desktop.git"
+  },
   "main": "electron/main.js",
   "private": true,
   "workspaces": [

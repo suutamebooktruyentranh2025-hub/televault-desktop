@@ -1,3 +1,30 @@
+# Release Notes - TeleVault Desktop v0.6.0
+
+**Ngày phát hành / Release Date:** 2026-12-11  
+**Phiên bản / Version:** `v0.6.0` (So sánh với `v0.5.0`)  
+**Mục tiêu chính / Milestone:** Tái cấu trúc đồng bộ giao diện toàn ứng dụng (Google Drive, Bảng điều khiển, Truyền tải, Thùng rác, Cài đặt), Củng cố độ ổn định & bảo mật lõi, Mở rộng bộ kiểm thử tự động toàn diện và Cập nhật tài liệu với giấy phép MIT.
+
+---
+
+## 🌟 Điểm nổi bật v0.6.0 (Release Highlights)
+
+- ✨ **Tái cấu trúc đồng bộ Giao diện (Unified Workspace UI)**:
+  - **Google Drive (`Workspace + Activity Drawer`)**: Gộp 5 tab thành 2 không gian chính (*Tệp & Thư mục* và *Hoạt động*), dải tiến trình gọn 1 dòng và ngăn Cài đặt trượt ngang (`Escape`/backdrop để đóng).
+  - **Truyền tải (`Unified Workspace`)**: Bố cục toàn màn hình với 2 tab Soft Primary, ô tìm kiếm nhanh, dải tốc độ trực tiếp và nút thử lại tất cả lỗi.
+  - **Thùng rác & Cài đặt**: Đồng bộ header `h-9`, dải thông tin & empty state cho Thùng rác; tách Cài đặt thành 4 tab gọn gàng với lưới 2 cột và tooltip Floating Dark Bubble.
+- ⚡ **Thu gọn Biểu đồ Xu hướng Bảng điều khiển (Compact Bento Hero)**:
+  - Khóa chiều cao biểu đồ `128px` theo chiều rộng thực bằng `ResizeObserver`, gom 2 thẻ KPI sang cột trái giúp tiết kiệm ~65% chiều cao và hiển thị ngay bảng xếp hạng bên dưới.
+- 🔧 **Củng cố Độ ổn định & Bảo mật (Stability & Security Hardening)**:
+  - Sửa deadlock khi đăng xuất Telegram trong `TelegramCoordinator.logOutTelegram` và dọn sạch file SQLite WAL/SHM.
+  - Bảo mật giao thức `tv-local://` (kiểm tra giới hạn thư mục gốc + mã hóa đường dẫn có dấu/ký tự đặc biệt) và sửa lỗi `ErrorBoundary` bị che khuất / treo `BootScreen`.
+  - Tuần tự hóa vòng đời dịch vụ đồng bộ trong `sessionHandlers.js` và đảm bảo graceful shutdown khi thoát ứng dụng.
+- 🧪 **Mở rộng Bộ Kiểm thử Toàn diện (`npm run test:all`)**:
+  - Tích hợp toàn bộ 424 test (`@televault/core` + `electron` + `src`) chạy thống nhất qua Electron Node runtime.
+- 📝 **Tài liệu & Giấy phép MIT**:
+  - Làm mới `README.md` / `README.en.md` với logo, badge phiên bản và đồng bộ URL repository `televault-desktop` kèm file `LICENSE` (MIT).
+
+---
+
 # Release Notes - TeleVault Desktop v0.5.0
 
 **Ngày phát hành / Release Date:** 2026-10-20  
