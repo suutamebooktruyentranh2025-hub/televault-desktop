@@ -1,6 +1,7 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useI18n } from '../context/I18nContext';
 import { formatSize } from '../utils/format';
+import { computeChartLayout } from '../utils/dashboardChartLayout';
 
 function formatAxisValue(value, mode) {
   if (mode === 'bytes') {
@@ -42,32 +43,42 @@ export function DashboardUploadChart({
 }) {
   const { t } = useI18n();
   const [hoveredIndex, setHoveredIndex] = useState(null);
+  const [chartWidth, setChartWidth] = useState(640);
   const containerRef = useRef(null);
 
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const updateWidth = () => {
+      const next = Math.round(el.clientWidth || 0);
+      if (next > 0) setChartWidth(next);
+    };
+    updateWidth();
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const points = data || [];
-  const values = points.map((d) => (mode === 'bytes' ? d.bytes : d.fileCount));
-  const max = Math.max(1, ...values);
-  const hasData = values.some((v) => v > 0);
-
-  const width = 640;
-  const height = 220;
-  const padLeft = 48;
-  const padRight = 16;
-  const padTop = 20;
-  const padBottom = 32;
-  const chartW = width - padLeft - padRight;
-  const chartH = height - padTop - padBottom;
-
-  const coords = values.map((v, i) => {
-    const x = padLeft + (i / Math.max(1, values.length - 1)) * chartW;
-    const y = padTop + chartH - (v / max) * chartH;
-    return { x, y, v, data: points[i] };
+  const {
+    width,
+    height,
+    padLeft,
+    padRight,
+    padTop,
+    chartW,
+    chartH,
+    max,
+    hasData,
+    coords,
+    polyline,
+    areaPolygon,
+  } = computeChartLayout({
+    points,
+    mode,
+    containerWidth: chartWidth,
+    height: 128,
   });
-
-  const polyline = coords.map((c) => `${c.x},${c.y}`).join(' ');
-  const areaPolygon = coords.length > 0
-    ? `${padLeft},${padTop + chartH} ${polyline} ${width - padRight},${padTop + chartH}`
-    : '';
 
   const yAxisLabel = mode === 'bytes' ? bytesLabel : countLabel;
   const firstDate = points[0]?.date;
@@ -89,6 +100,7 @@ export function DashboardUploadChart({
         <div className="gd-dashboard-chart-wrap">
           <svg
             viewBox={`0 0 ${width} ${height}`}
+            style={{ height: `${height}px` }}
             className="gd-dashboard-chart-svg"
             role="img"
             aria-label={yAxisLabel}
@@ -179,12 +191,12 @@ export function DashboardUploadChart({
 
             {/* X-axis date labels */}
             {firstDate && (
-              <text x={padLeft} y={height - 8} className="gd-dashboard-chart-axis">
+              <text x={padLeft} y={height - 4} className="gd-dashboard-chart-axis">
                 {formatShortDate(firstDate)}
               </text>
             )}
             {lastDate && lastDate !== firstDate && (
-              <text x={width - padRight} y={height - 8} textAnchor="end" className="gd-dashboard-chart-axis">
+              <text x={width - padRight} y={height - 4} textAnchor="end" className="gd-dashboard-chart-axis">
                 {formatShortDate(lastDate)}
               </text>
             )}

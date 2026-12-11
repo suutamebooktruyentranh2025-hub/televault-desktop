@@ -173,32 +173,33 @@ export function DashboardScreen({ onOpenFolder, onOpenFile }) {
 
   return (
     <div className="gd-dashboard">
-      <div className="gd-dashboard-kpi-row">
-        <div className="gd-dashboard-kpi">
-          <div className="gd-dashboard-kpi-icon bg-blue-500/10 text-blue-600 dark:text-blue-400">
-            <svg className="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-            </svg>
+      <div className="gd-dashboard-hero">
+        <div className="gd-dashboard-kpi-stack">
+          <div className="gd-dashboard-kpi">
+            <div className="gd-dashboard-kpi-icon bg-blue-500/10 text-blue-600 dark:text-blue-400">
+              <svg className="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <div className="gd-dashboard-kpi-info">
+              <span className="gd-dashboard-kpi-label">{t('dashboardTotalFiles')}</span>
+              <span className="gd-dashboard-kpi-value">{Number(stats?.totalFiles ?? 0).toLocaleString()}</span>
+            </div>
           </div>
-          <div className="gd-dashboard-kpi-info">
-            <span className="gd-dashboard-kpi-label">{t('dashboardTotalFiles')}</span>
-            <span className="gd-dashboard-kpi-value">{Number(stats?.totalFiles ?? 0).toLocaleString()}</span>
+          <div className="gd-dashboard-kpi">
+            <div className="gd-dashboard-kpi-icon bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <svg className="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
+              </svg>
+            </div>
+            <div className="gd-dashboard-kpi-info">
+              <span className="gd-dashboard-kpi-label">{t('dashboardTotalSize')}</span>
+              <span className="gd-dashboard-kpi-value">{formatSize(stats?.totalBytes ?? 0)}</span>
+            </div>
           </div>
         </div>
-        <div className="gd-dashboard-kpi">
-          <div className="gd-dashboard-kpi-icon bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-            <svg className="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
-            </svg>
-          </div>
-          <div className="gd-dashboard-kpi-info">
-            <span className="gd-dashboard-kpi-label">{t('dashboardTotalSize')}</span>
-            <span className="gd-dashboard-kpi-value">{formatSize(stats?.totalBytes ?? 0)}</span>
-          </div>
-        </div>
-      </div>
 
-      <div className="gd-dashboard-card gd-dashboard-card--chart">
+        <div className="gd-dashboard-card gd-dashboard-card--chart">
         <div className="gd-dashboard-card-header">
           <h3 className="gd-dashboard-card-title">{t('dashboardUploadTrend')}</h3>
           <div className="gd-dashboard-toggles">
@@ -251,6 +252,7 @@ export function DashboardScreen({ onOpenFolder, onOpenFile }) {
           selectedDate={selectedDate}
           onSelectDate={handleSelectDate}
         />
+        </div>
       </div>
 
       {selectedDayData && (

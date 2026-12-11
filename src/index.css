@@ -2466,6 +2466,35 @@ body,
 }
 
 
+.gd-dashboard-hero {
+  display: grid;
+  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+  align-items: stretch;
+}
+
+.gd-dashboard-kpi-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gd-dashboard-kpi-stack .gd-dashboard-kpi {
+  flex: 1;
+}
+
+@media (max-width: 1023px) {
+  .gd-dashboard-hero {
+    grid-template-columns: 1fr;
+  }
+  .gd-dashboard-kpi-stack {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
 .gd-dashboard-kpi-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2524,7 +2553,14 @@ body,
 }
 
 .gd-dashboard-card--chart {
-  padding-bottom: 12px;
+  padding: 12px 14px 10px;
+}
+
+.gd-dashboard-hero .gd-dashboard-card--chart {
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 
 .gd-dashboard-card-header {
@@ -2532,8 +2568,8 @@ body,
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .gd-dashboard-card-title {
@@ -2559,7 +2595,7 @@ body,
 .gd-dashboard-toggle {
   border: 0;
   background: transparent;
-  padding: 6px 12px;
+  padding: 4px 10px;
   font-size: 12px;
   font-weight: 500;
   color: var(--gd-text-secondary);
