@@ -85,6 +85,13 @@ export function GDriveSyncScreen() {
     removeSub,
     disconnectGDrive,
     gdriveDisconnecting,
+    progressSources,
+    progressSourceId,
+    setProgressSourceId,
+    progressBusy,
+    handleImportProgressFromAccount,
+    handleExportProgress,
+    handleImportProgressZip,
     activeSyncTab,
     setActiveSyncTab,
     gdriveQueue,
@@ -699,6 +706,13 @@ export function GDriveSyncScreen() {
             removeSub={removeSub}
             disconnectGDrive={disconnectGDrive}
             gdriveDisconnecting={gdriveDisconnecting}
+            progressSources={progressSources}
+            progressSourceId={progressSourceId}
+            setProgressSourceId={setProgressSourceId}
+            progressBusy={progressBusy}
+            handleImportProgressFromAccount={handleImportProgressFromAccount}
+            handleExportProgress={handleExportProgress}
+            handleImportProgressZip={handleImportProgressZip}
           />
         </>
       )}
