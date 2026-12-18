@@ -1,4 +1,5 @@
 const { decodeCaption } = require('@televault/core');
+const { isWritableSupergroupStatus } = require('../vault/sharedVaultPermissions');
 
 const VAULT_MARKER = '#televault-v1';
 
@@ -561,8 +562,15 @@ class ChannelService {
         const title = String(chat.title || '');
         console.log(`[TeleVault] Checking channel: ${title} (${chatId}) - Description: ${description}`);
         if (description.includes(VAULT_MARKER) || title.includes(VAULT_MARKER)) {
-          console.log(`[TeleVault] Found Shared Vault: ${title} (${chatId})`);
-          results.push({ chatId, title: chat.title || `Vault ${chatId}` });
+          let canWrite = true;
+          try {
+            const sg = await client.invoke({ _: 'getSupergroup', supergroup_id: type.supergroup_id });
+            if (sg?.status) canWrite = isWritableSupergroupStatus(sg.status);
+          } catch {
+            // Preserve default writable=true if getSupergroup is unavailable
+          }
+          console.log(`[TeleVault] Found Shared Vault: ${title} (${chatId}) [canWrite=${canWrite}]`);
+          results.push({ chatId, title: chat.title || `Vault ${chatId}`, canWrite });
         }
       } catch (err) {
         // skip inaccessible chats

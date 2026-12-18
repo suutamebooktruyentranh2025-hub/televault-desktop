@@ -587,6 +587,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
           titleKey: null,
           isPersonal: false,
           personalChatId: null,
+          canWrite: vault_item.canWrite !== false,
         });
       }
     }

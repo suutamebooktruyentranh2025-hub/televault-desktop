@@ -43,6 +43,7 @@ export function useGDriveSyncState() {
   const [gdriveConflictPolicy, setGdriveConflictPolicy] = useState('skip');
   const [autoSyncAfterScan, setAutoSyncAfterScan] = useState(true);
   const [syncTargetChatId, setSyncTargetChatId] = useState('');
+  const [isSharedSyncStore, setIsSharedSyncStore] = useState(false);
   const [syncTargets, setSyncTargets] = useState([]);
   const [vaultRescanBusy, setVaultRescanBusy] = useState(false);
   const [rescanProgress, setRescanProgress] = useState(0);
@@ -118,6 +119,7 @@ export function useGDriveSyncState() {
         setGdriveConflictPolicy(gdStatus.conflictPolicy || 'skip');
         setAutoSyncAfterScan(gdStatus.autoSyncAfterScan !== false);
         setSyncTargetChatId(gdStatus.syncTargetChatId || '');
+        setIsSharedSyncStore(Boolean(gdStatus.isSharedSyncStore));
         setGdriveErrors(gdStatus.syncErrors || []);
         setCurrentThrottle(gdStatus.throttleInfo || null);
         setTelegramFloodWaitSec(Number(gdStatus.telegramFloodWaitSec) || 0);
@@ -193,6 +195,7 @@ export function useGDriveSyncState() {
         setGdriveConflictPolicy(snapshot.conflictPolicy || 'skip');
         if (snapshot.autoSyncAfterScan !== undefined) setAutoSyncAfterScan(snapshot.autoSyncAfterScan !== false);
         setSyncTargetChatId(snapshot.syncTargetChatId || '');
+        setIsSharedSyncStore(Boolean(snapshot.isSharedSyncStore));
         setGdriveErrors(snapshot.syncErrors || []);
         setCurrentThrottle(snapshot.throttleInfo || null);
         setTelegramFloodWaitSec(Number(snapshot.telegramFloodWaitSec) || 0);
@@ -732,6 +735,7 @@ export function useGDriveSyncState() {
     gdriveConflictPolicy,
     autoSyncAfterScan,
     syncTargetChatId,
+    isSharedSyncStore,
     syncTargets,
     vaultRescanBusy,
     progressSources,

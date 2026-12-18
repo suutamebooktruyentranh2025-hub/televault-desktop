@@ -3,7 +3,8 @@ const assert = require('node:assert');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { SharedVaultManager } = require('../sharedVaultManager');
+const { SharedVaultManager, isWritableSupergroupStatus } = require('../sharedVaultManager');
+const { openIndexDb } = require('../../db/indexDb');
 
 describe('SharedVaultManager', () => {
   let tmpDir;
@@ -199,6 +200,97 @@ describe('SharedVaultManager', () => {
     assert.equal(vault.chatId, 300);
     assert.equal(mgr.getDiscoveredVaults().length, 1);
     assert.equal(mgr.getDiscoveredVaults()[0].title, 'Direct Vault');
+
+    mgr.dispose();
+  });
+
+  test('isWritableSupergroupStatus evaluates creator and post-capable admin accurately', () => {
+    assert.equal(isWritableSupergroupStatus({ _: 'chatMemberStatusCreator' }), true);
+    assert.equal(
+      isWritableSupergroupStatus({
+        _: 'chatMemberStatusAdministrator',
+        rights: { can_post_messages: true },
+      }),
+      true,
+    );
+    assert.equal(
+      isWritableSupergroupStatus({
+        _: 'chatMemberStatusAdministrator',
+        rights: { can_post_messages: false },
+      }),
+      false,
+    );
+    assert.equal(isWritableSupergroupStatus({ _: 'chatMemberStatusMember' }), false);
+    assert.equal(isWritableSupergroupStatus({ _: 'chatMemberStatusRestricted' }), false);
+    assert.equal(isWritableSupergroupStatus({ _: 'chatMemberStatusLeft' }), false);
+    assert.equal(isWritableSupergroupStatus({ _: 'chatMemberStatusBanned' }), false);
+    assert.equal(isWritableSupergroupStatus(null), false);
+  });
+
+  test('canWriteVault reflects supergroup member status from getSupergroup', async () => {
+    const client = {
+      invoke: async (req) => {
+        if (req._ === 'getChats') return { chat_ids: [201, 202] };
+        if (req._ === 'getChat') {
+          if (req.chat_id === 201) {
+            return { id: 201, title: 'Admin Vault', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 21 } };
+          }
+          if (req.chat_id === 202) {
+            return { id: 202, title: 'ReadOnly Vault', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 22 } };
+          }
+        }
+        if (req._ === 'getSupergroupFullInfo') {
+          return { description: '#televault-v1' };
+        }
+        if (req._ === 'getSupergroup') {
+          if (req.supergroup_id === 21) return { id: 21, status: { _: 'chatMemberStatusAdministrator', rights: { can_post_messages: true } } };
+          if (req.supergroup_id === 22) return { id: 22, status: { _: 'chatMemberStatusMember' } };
+        }
+        return {};
+      },
+    };
+
+    const mgr = new SharedVaultManager({
+      client,
+      ownChatId: 100,
+      userDataPath: tmpDir,
+      onChange: () => {},
+    });
+
+    await mgr.discover();
+    assert.equal(mgr.canWriteVault(201), true);
+    assert.equal(mgr.canWriteVault(202), false);
+    mgr.dispose();
+  });
+
+  test('uses sharedRootPath for shared-vaults index.db and migrates legacy account index.db once', () => {
+    const accountDir = path.join(tmpDir, 'accounts', 'acc-1');
+    const sharedRoot = tmpDir;
+    const legacyDir = path.join(accountDir, 'shared-vaults', '-100777');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const legacyDb = openIndexDb(path.join(legacyDir, 'index.db'));
+    legacyDb.upsert({
+      messageId: 42,
+      path: '/Shared/book.cbz',
+      size: 1234,
+      sha256: 'abc',
+      mtime: new Date(),
+    });
+    legacyDb.close();
+
+    const mgr = new SharedVaultManager({
+      client: makeMockClient([], {}, {}),
+      ownChatId: 100,
+      userDataPath: accountDir,
+      sharedRootPath: sharedRoot,
+      onChange: () => {},
+    });
+
+    const inst = mgr._ensureInstance(-100777);
+    const sharedDbPath = path.join(sharedRoot, 'shared-vaults', '-100777', 'index.db');
+    assert.equal(fs.existsSync(sharedDbPath), true);
+    assert.equal(inst.db.getAll().length, 1);
+    assert.equal(inst.db.getAll()[0].path, '/Shared/book.cbz');
 
     mgr.dispose();
   });

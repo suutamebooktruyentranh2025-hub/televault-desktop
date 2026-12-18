@@ -71,7 +71,8 @@ function registerSessionHandlers(ctx) {
     if (!keepGDriveIfDb && gdriveSyncService) {
       const gsvc = gdriveSyncService;
       gdriveSyncService = null;
-      gsvc.stopPolling();
+      if (typeof gsvc.dispose === 'function') gsvc.dispose();
+      else gsvc.stopPolling();
       if (typeof broadcastGDriveChanged === 'function') broadcastGDriveChanged();
     }
   }
@@ -102,6 +103,12 @@ function registerSessionHandlers(ctx) {
     return new GDriveSyncService({
       db: telegram.db,
       vault: telegram.vault,
+      rootUserDataPath: ctx.userDataPath,
+      canWriteVault: (chatId) => telegram.sharedVaults?.canWriteVault?.(Number(chatId)) ?? true,
+      listWritableSharedVaultIds: () =>
+        (telegram.sharedVaults?.getDiscoveredVaults?.() || [])
+          .filter((v) => v.canWrite !== false)
+          .map((v) => v.chatId),
       getPersonalVault: () => telegram.vault,
       resolveVault: async (chatId) => {
         if (chatId == null || chatId === '') {
@@ -140,6 +147,7 @@ function registerSessionHandlers(ctx) {
 
   telegram = new TelegramCoordinator({
     userDataPath: getActiveUserDataPath(),
+    rootUserDataPath: ctx.userDataPath,
     onAccountInfo: (info) => {
       const activeId = accountManager.getActiveAccountId();
       if (activeId) {

@@ -581,6 +581,9 @@ export const vi = {
   gdriveProgressExport: 'Xuất tiến trình ra ZIP',
   gdriveProgressImportZip: 'Import từ ZIP',
   gdriveProgressNoSources: 'Không có account nguồn khác trên máy này.',
+  gdriveSharedProgressBadge: 'Tiến trình chung',
+  gdriveSharedProgressTooltip: 'Đang dùng chung tiến trình đồng bộ với các tài khoản có quyền ghi trên Vault này',
+  gdriveSyncTargetReadOnly: 'Chỉ đọc',
 
   // Navigation sections
   tagsSection: 'Phân loại',
@@ -1618,6 +1621,9 @@ export const en = {
   gdriveProgressExport: 'Export progress ZIP',
   gdriveProgressImportZip: 'Import from ZIP',
   gdriveProgressNoSources: 'No other accounts on this device.',
+  gdriveSharedProgressBadge: 'Shared progress',
+  gdriveSharedProgressTooltip: 'Sharing sync progress with writable accounts on this Vault',
+  gdriveSyncTargetReadOnly: 'Read-only',
   tagsSection: 'Tags',
   dashboardSection: 'Dashboard',
   taskSection: 'Transfers',

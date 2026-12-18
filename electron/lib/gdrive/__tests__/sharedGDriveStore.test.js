@@ -1,0 +1,181 @@
+const { test, describe, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { openIndexDb } = require('../../db/indexDb');
+const { GDriveSyncService } = require('../gdriveSyncService');
+const {
+  getSharedGDriveDbPath,
+  hasSharedGDriveData,
+  migrateAccountGDriveToSharedDb,
+  findActiveSharedGDriveVaultId,
+} = require('../sharedGDriveStore');
+
+describe('SharedGDriveStore & GDriveSyncService handoff', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shared-gdrive-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('migrateAccountGDriveToSharedDb copies tokens, manifest, queue (releasing running), cache nodes, and state without sync_target_chat_id', () => {
+    const accDb = openIndexDb(path.join(tmpDir, 'acc1.db'));
+    const sharedDb = openIndexDb(path.join(tmpDir, 'shared.db'));
+
+    accDb.gdriveTokenSet('refresh_token', 'rt-1');
+    accDb.gdriveTokenSet('email', 'user@gmail.com');
+    accDb.gdriveSubscriptionAdd({ driveId: 'f1', drivePath: '/Comics', vaultPath: '/Comics', isFolder: true });
+    accDb.gdriveManifestUpsert({
+      driveFileId: 'd1',
+      drivePath: '/Comics/01.cbz',
+      vaultPath: '/Comics/01.cbz',
+      md5: 'm1',
+      sha256: 's1',
+      size: 100,
+      driveModifiedTime: '2026-01-01T00:00:00Z',
+    });
+    accDb.gdriveSyncQueueAdd({
+      driveFileId: 'd2',
+      fileName: '02.cbz',
+      drivePath: '/Comics/02.cbz',
+      vaultPath: '/Comics/02.cbz',
+      size: 200,
+      modifiedTime: '2026-01-01T00:00:00Z',
+    });
+    const claimed = accDb.gdriveSyncQueueClaimNext('worker-1');
+    assert.equal(claimed.driveFileId, 'd2');
+
+    accDb.gdriveCacheNodesUpsertBatch([{
+      id: 'd2',
+      parentId: 'f1',
+      name: '02.cbz',
+      mimeType: 'application/octet-stream',
+      isFolder: false,
+      size: 200,
+      drivePath: '/Comics/02.cbz',
+    }]);
+    accDb.gdriveStateSet('sync_target_chat_id', '-100500');
+    accDb.gdriveStateSet('conflict_policy', 'overwrite');
+
+    assert.equal(hasSharedGDriveData(accDb), true);
+    assert.equal(hasSharedGDriveData(sharedDb), false);
+
+    migrateAccountGDriveToSharedDb(accDb, sharedDb);
+
+    assert.equal(sharedDb.gdriveTokenGet('refresh_token'), 'rt-1');
+    assert.equal(sharedDb.gdriveTokenGet('email'), 'user@gmail.com');
+    assert.equal(sharedDb.gdriveSubscriptionsAll().length, 1);
+    assert.equal(sharedDb.gdriveManifestAll().length, 1);
+    assert.equal(sharedDb.gdriveCacheNodesCount(), 1);
+    assert.equal(sharedDb.gdriveStateGet('conflict_policy'), 'overwrite');
+    assert.equal(sharedDb.gdriveStateGet('sync_target_chat_id', ''), '');
+
+    // Running row must be released back to queued for the next account
+    const nextClaim = sharedDb.gdriveSyncQueueClaimNext('worker-2');
+    assert.equal(nextClaim?.driveFileId, 'd2');
+
+    accDb.close();
+    sharedDb.close();
+  });
+
+  test('Account 2 auto-attaches to writable shared gdrive-sync.db and resumes queue after Account 1 switch', async () => {
+    const acc1Dir = path.join(tmpDir, 'accounts', 'acc-1');
+    const acc2Dir = path.join(tmpDir, 'accounts', 'acc-2');
+    fs.mkdirSync(acc1Dir, { recursive: true });
+    fs.mkdirSync(acc2Dir, { recursive: true });
+
+    const acc1Db = openIndexDb(path.join(acc1Dir, 'index.db'));
+    const sharedVaultObj = { chatId: -100500, db: { getAll: () => [] } };
+    const personalVault1 = { chatId: 111, db: acc1Db };
+
+    const svc1 = new GDriveSyncService({
+      db: acc1Db,
+      vault: personalVault1,
+      rootUserDataPath: tmpDir,
+      getPersonalVault: () => personalVault1,
+      resolveVault: async (cid) => (String(cid) === '-100500' ? sharedVaultObj : personalVault1),
+      canWriteVault: () => true,
+      listWritableSharedVaultIds: () => [-100500],
+    });
+
+    await svc1.setSyncTargetChatId('-100500');
+    svc1.db.gdriveTokenSet('refresh_token', 'shared-rt');
+    svc1.db.gdriveManifestUpsert({
+      driveFileId: 'd201',
+      drivePath: '/Comics/201.cbz',
+      vaultPath: '/Comics/201.cbz',
+      sha256: 'sha201',
+      size: 500,
+      driveModifiedTime: '2026-01-01T00:00:00Z',
+    });
+    svc1.db.gdriveSyncQueueAdd({
+      driveFileId: 'd202',
+      fileName: '202.cbz',
+      drivePath: '/Comics/202.cbz',
+      vaultPath: '/Comics/202.cbz',
+      size: 600,
+      modifiedTime: '2026-01-01T00:00:00Z',
+    });
+    // Simulate active worker on Account 1 claiming d202 before Flood Wait switch
+    const claimed1 = svc1.db.gdriveSyncQueueClaimNext('acc1-w1');
+    assert.equal(claimed1?.driveFileId, 'd202');
+
+    // Account 1 shuts down / switches
+    svc1.dispose();
+    acc1Db.close();
+
+    assert.equal(fs.existsSync(getSharedGDriveDbPath(tmpDir, -100500)), true);
+    assert.equal(findActiveSharedGDriveVaultId(tmpDir, [-100500]), -100500);
+
+    // Account 2 boots with empty personal index.db
+    const acc2Db = openIndexDb(path.join(acc2Dir, 'index.db'));
+    const personalVault2 = { chatId: 222, db: acc2Db };
+    const svc2 = new GDriveSyncService({
+      db: acc2Db,
+      vault: personalVault2,
+      rootUserDataPath: tmpDir,
+      getPersonalVault: () => personalVault2,
+      resolveVault: async (cid) => (String(cid) === '-100500' ? sharedVaultObj : personalVault2),
+      canWriteVault: () => true,
+      listWritableSharedVaultIds: () => [-100500],
+    });
+
+    await svc2._applySavedSyncTarget();
+
+    assert.equal(svc2.getSyncTargetChatId(), '-100500');
+    assert.equal(svc2.getSnapshot().isSharedSyncStore, true);
+    assert.equal(svc2.auth.isConnected(), true);
+    assert.equal(svc2.db.gdriveManifestAll().length, 1);
+
+    const claimed2 = svc2.db.gdriveSyncQueueClaimNext('acc2-w1');
+    assert.equal(claimed2?.driveFileId, 'd202');
+
+    svc2.dispose();
+    acc2Db.close();
+  });
+
+  test('Read-only account is rejected from attaching to shared gdrive-sync.db', async () => {
+    const accDb = openIndexDb(path.join(tmpDir, 'ro.db'));
+    const personalVault = { chatId: 333, db: accDb };
+    const svc = new GDriveSyncService({
+      db: accDb,
+      vault: personalVault,
+      rootUserDataPath: tmpDir,
+      getPersonalVault: () => personalVault,
+      resolveVault: async () => ({ chatId: -100500, db: { getAll: () => [] } }),
+      canWriteVault: () => false,
+    });
+
+    await assert.rejects(() => svc.setSyncTargetChatId('-100500'), /read-only/i);
+    assert.equal(svc.getSyncTargetChatId(), '');
+    assert.equal(svc.getSnapshot().isSharedSyncStore, false);
+
+    svc.dispose();
+    accDb.close();
+  });
+});

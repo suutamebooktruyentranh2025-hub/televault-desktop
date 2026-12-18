@@ -25,6 +25,7 @@ class TelegramCoordinator {
    */
   constructor(opts) {
     this.userDataPath = opts.userDataPath;
+    this.rootUserDataPath = opts.rootUserDataPath || opts.userDataPath;
     this.onUploadDone = opts.onUploadDone || (() => {});
     this.onSyncReady = opts.onSyncReady || (() => {});
     this.onChange = opts.onChange || (() => {});
@@ -388,6 +389,7 @@ class TelegramCoordinator {
           client: this.client,
           ownChatId: chatId,
           userDataPath: this.userDataPath,
+          sharedRootPath: this.rootUserDataPath,
           onChange: () => {
             broadcastSharedVaultsChanged();
             this.onChange();

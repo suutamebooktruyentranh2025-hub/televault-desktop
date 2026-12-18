@@ -3,6 +3,7 @@ const fs = require('fs');
 const { ChannelService } = require('../telegram/channelService');
 const { openIndexDb } = require('../db/indexDb');
 const { VaultService } = require('./vaultService');
+const { isWritableSupergroupStatus } = require('./sharedVaultPermissions');
 const {
   listFolder,
   sortFolderListing,
@@ -22,6 +23,7 @@ class SharedVaultManager {
     this.client = opts.client;
     this.ownChatId = opts.ownChatId;
     this.userDataPath = opts.userDataPath;
+    this.sharedRootPath = opts.sharedRootPath || opts.userDataPath;
     this.onChange = opts.onChange;
     /** @type {Array<{ chatId: number, title: string }>} */
     this._vaults = [];
@@ -70,17 +72,25 @@ class SharedVaultManager {
 
   /** Chat ids previously synced locally under shared-vaults/<chatId>/ */
   _listKnownSharedChatIds() {
-    const root = path.join(this.userDataPath, 'shared-vaults');
-    if (!fs.existsSync(root)) return [];
-    return fs.readdirSync(root)
-      .map((name) => Number(name))
-      .filter((chat_id) => Number.isFinite(chat_id) && chat_id !== this.ownChatId);
+    const ids = new Set();
+    const roots = [this.sharedRootPath, this.userDataPath].filter(Boolean);
+    for (const base of roots) {
+      const root = path.join(base, 'shared-vaults');
+      if (!fs.existsSync(root)) continue;
+      for (const name of fs.readdirSync(root)) {
+        const chat_id = Number(name);
+        if (Number.isFinite(chat_id) && chat_id !== this.ownChatId) {
+          ids.add(chat_id);
+        }
+      }
+    }
+    return [...ids];
   }
 
   /**
    * Re-validate a known chat id (disk cache / prior discover) when getChats omitted it.
    * @param {number} chatId
-   * @returns {Promise<{ chatId: number, title: string } | null>}
+   * @returns {Promise<{ chatId: number, title: string, canWrite?: boolean } | null>}
    */
   async _verifySharedVaultChat(chatId) {
     const previous = this._vaults.find((vault_item) => vault_item.chatId === chatId) || null;
@@ -94,24 +104,41 @@ class SharedVaultManager {
         _: 'getSupergroupFullInfo',
         supergroup_id: type.supergroup_id,
       });
+      let canWrite = previous?.canWrite ?? true;
+      try {
+        const sg = await this.client.invoke({
+          _: 'getSupergroup',
+          supergroup_id: type.supergroup_id,
+        });
+        if (sg?.status) canWrite = isWritableSupergroupStatus(sg.status);
+      } catch {
+        // Keep previous/default canWrite when getSupergroup is unavailable
+      }
       const description = String(full?.description || '');
       const title = String(chat.title || '');
       const marker = '#televault-v1';
       if (description.includes(marker) || title.includes(marker)) {
-        return { chatId, title: chat.title || previous?.title || `Vault ${chatId}` };
+        return { chatId, title: chat.title || previous?.title || `Vault ${chatId}`, canWrite };
       }
       // Still treat as shared vault if we already have a local index for it.
       if (previous || this._listKnownSharedChatIds().includes(chatId)) {
-        return { chatId, title: chat.title || previous?.title || `Vault ${chatId}` };
+        return { chatId, title: chat.title || previous?.title || `Vault ${chatId}`, canWrite };
       }
       return null;
     } catch {
       if (previous) return previous;
       if (this._listKnownSharedChatIds().includes(chatId)) {
-        return { chatId, title: previous?.title || `Vault ${chatId}` };
+        return { chatId, title: previous?.title || `Vault ${chatId}`, canWrite: true };
       }
       return null;
     }
+  }
+
+  canWriteVault(chatId) {
+    const id = Number(chatId);
+    const match = this._vaults.find((v) => Number(v.chatId) === id);
+    if (!match) return true;
+    return match.canWrite !== false;
   }
 
   getDiscoveredVaults() {
@@ -121,9 +148,25 @@ class SharedVaultManager {
   /** @param {number} chatId */
   _ensureInstance(chatId) {
     if (this._instances.has(chatId)) return this._instances.get(chatId);
-    const dir = path.join(this.userDataPath, 'shared-vaults', String(chatId));
+    const dir = path.join(this.sharedRootPath, 'shared-vaults', String(chatId));
     fs.mkdirSync(dir, { recursive: true });
     const dbPath = path.join(dir, 'index.db');
+    if (this.sharedRootPath !== this.userDataPath && !fs.existsSync(dbPath)) {
+      const legacyDir = path.join(this.userDataPath, 'shared-vaults', String(chatId));
+      const legacyDbPath = path.join(legacyDir, 'index.db');
+      if (fs.existsSync(legacyDbPath)) {
+        try {
+          fs.copyFileSync(legacyDbPath, dbPath);
+          for (const suffix of ['-wal', '-shm']) {
+            if (fs.existsSync(legacyDbPath + suffix)) {
+              fs.copyFileSync(legacyDbPath + suffix, dbPath + suffix);
+            }
+          }
+        } catch (err) {
+          console.warn('[SharedVaultManager] legacy index migration warning:', err?.message || err);
+        }
+      }
+    }
     const db = openIndexDb(dbPath);
     const channel = new ChannelService(this.client, db);
     const inst = { db, channel, scanned: false };
@@ -325,4 +368,4 @@ class SharedVaultManager {
   }
 }
 
-module.exports = { SharedVaultManager };
+module.exports = { SharedVaultManager, isWritableSupergroupStatus };
