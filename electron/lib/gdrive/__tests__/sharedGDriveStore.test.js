@@ -173,9 +173,67 @@ describe('SharedGDriveStore & GDriveSyncService handoff', () => {
 
     await assert.rejects(() => svc.setSyncTargetChatId('-100500'), /read-only/i);
     assert.equal(svc.getSyncTargetChatId(), '');
-    assert.equal(svc.getSnapshot().isSharedSyncStore, false);
+    assert.notEqual(svc._sharedDbChatId, '-100500');
+    assert.equal(fs.existsSync(getSharedGDriveDbPath(tmpDir, -100500)), false);
 
     svc.dispose();
     accDb.close();
+  });
+
+  test('Creator (personal vault -100500, target "") and Admin (shared vault -100500, target "-100500") share the same gdrive-sync.db', async () => {
+    const creatorDir = path.join(tmpDir, 'accounts', 'creator');
+    const adminDir = path.join(tmpDir, 'accounts', 'admin');
+    fs.mkdirSync(creatorDir, { recursive: true });
+    fs.mkdirSync(adminDir, { recursive: true });
+
+    const creatorDb = openIndexDb(path.join(creatorDir, 'index.db'));
+    creatorDb.setVaultChatId(-100500);
+    const creatorVault = { chatId: -100500, db: creatorDb };
+    const sharedVaultObj = { chatId: -100500, db: { getAll: () => [] } };
+
+    // Admin has been syncing to -100500 as a shared vault
+    const adminDb = openIndexDb(path.join(adminDir, 'index.db'));
+    adminDb.setVaultChatId(-100999);
+    const adminPersonalVault = { chatId: -100999, db: adminDb };
+    const adminSvc = new GDriveSyncService({
+      db: adminDb,
+      vault: adminPersonalVault,
+      rootUserDataPath: tmpDir,
+      getPersonalVault: () => adminPersonalVault,
+      resolveVault: async (cid) => (String(cid) === '-100500' ? sharedVaultObj : adminPersonalVault),
+      canWriteVault: () => true,
+      listWritableSharedVaultIds: () => [-100500],
+    });
+    await adminSvc.setSyncTargetChatId('-100500');
+    adminSvc.db.gdriveSyncQueueAdd({
+      driveFileId: 'q-shared-1',
+      fileName: 'shared.cbz',
+      drivePath: '/Comics/shared.cbz',
+      vaultPath: '/Comics/shared.cbz',
+      size: 400,
+      modifiedTime: '2026-01-01T00:00:00Z',
+    });
+    adminSvc.dispose();
+    adminDb.close();
+
+    // Creator boots with personal target ('') whose chatId is -100500
+    const creatorSvc = new GDriveSyncService({
+      db: creatorDb,
+      vault: creatorVault,
+      rootUserDataPath: tmpDir,
+      getPersonalVault: () => creatorVault,
+      resolveVault: async () => creatorVault,
+      canWriteVault: () => true,
+    });
+    await creatorSvc._applySavedSyncTarget();
+
+    assert.equal(creatorSvc.getSyncTargetChatId(), '');
+    assert.equal(creatorSvc.getSnapshot().isSharedSyncStore, true);
+    assert.equal(creatorSvc.db.gdriveSyncQueueCount(), 1);
+    const next = creatorSvc.db.gdriveSyncQueueClaimNext('creator-w1');
+    assert.equal(next?.driveFileId, 'q-shared-1');
+
+    creatorSvc.dispose();
+    creatorDb.close();
   });
 });

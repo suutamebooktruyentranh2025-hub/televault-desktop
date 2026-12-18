@@ -220,3 +220,13 @@ test('ZIP import rejects wrong format', async () => {
   );
   destDb.close();
 });
+
+test('extractGdriveProgressSnapshot prefers sync_target_chat_id over personal vaultChatId', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-prog-target-'));
+  const db = makeSourceDb(dir);
+  db.setVaultChatId(-1004360325905); // private personal vault
+  db.gdriveStateSet('sync_target_chat_id', '-1004310533766'); // shared target
+  const snap = extractGdriveProgressSnapshot(db, dir);
+  assert.equal(snap.vaultChatId, -1004310533766);
+  db.close();
+});

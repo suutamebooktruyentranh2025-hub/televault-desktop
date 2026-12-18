@@ -477,7 +477,11 @@ function registerGDriveHandlers(ipcMain, ctx) {
         destAccountDir: destDir,
         destDb: svc.db,
       });
-      await svc.setSyncTargetChatId(String(result.vaultChatId));
+      const ownChatId = ctx.getPersonalVaultChatId?.();
+      const nextTarget = ownChatId != null && Number(result.vaultChatId) === Number(ownChatId)
+        ? ''
+        : String(result.vaultChatId);
+      await svc.setSyncTargetChatId(nextTarget);
       broadcastGDriveChanged();
       return { ok: true, ...result };
     } catch (e) {
@@ -550,7 +554,11 @@ function registerGDriveHandlers(ipcMain, ctx) {
         destAccountDir: destDir,
         destDb: svc.db,
       });
-      await svc.setSyncTargetChatId(String(result.vaultChatId));
+      const ownChatId = ctx.getPersonalVaultChatId?.();
+      const nextTarget = ownChatId != null && Number(result.vaultChatId) === Number(ownChatId)
+        ? ''
+        : String(result.vaultChatId);
+      await svc.setSyncTargetChatId(nextTarget);
       broadcastGDriveChanged();
       return { ok: true, ...result };
     } catch (e) {

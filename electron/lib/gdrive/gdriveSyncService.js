@@ -180,6 +180,25 @@ class GDriveSyncService {
     this._sharedDbChatId = null;
   }
 
+  _resolveEffectiveVaultChatId(targetChatId) {
+    const normalized = targetChatId == null || targetChatId === '' ? '' : String(targetChatId);
+    if (normalized) return normalized;
+    const personalChatId =
+      this.getPersonalVault?.()?.chatId ??
+      this.vault?.chatId ??
+      this._getAccountDb()?.getVaultChatId?.();
+    return personalChatId != null && personalChatId !== '' ? String(personalChatId) : '';
+  }
+
+  _isPersonalTarget(targetChatId) {
+    const normalized = targetChatId == null || targetChatId === '' ? '' : String(targetChatId);
+    if (!normalized) return true;
+    const personalChatId =
+      this.getPersonalVault?.()?.chatId ??
+      this._getAccountDb()?.getVaultChatId?.();
+    return personalChatId != null && String(personalChatId) === normalized;
+  }
+
   _switchActiveDb(targetChatId) {
     const normalized = targetChatId == null || targetChatId === '' ? '' : String(targetChatId);
 
@@ -194,7 +213,10 @@ class GDriveSyncService {
     }
     this.db?.gdriveSyncQueueReleaseAllRunning?.();
 
-    if (!normalized || !this.rootUserDataPath) {
+    const isPersonal = this._isPersonalTarget(normalized);
+    const effectiveChatId = this._resolveEffectiveVaultChatId(normalized);
+
+    if (!effectiveChatId || !this.rootUserDataPath) {
       const accountDb = this._getAccountDb();
       const wasShared = Boolean(this._sharedDb);
       this._closeSharedDb();
@@ -204,18 +226,18 @@ class GDriveSyncService {
       return;
     }
 
-    if (!this._canWriteTarget(normalized)) {
+    if (!isPersonal && !this._canWriteTarget(normalized)) {
       throw new Error('Shared vault is read-only for this account');
     }
 
-    if (this._sharedDbChatId === normalized && this._sharedDb) {
+    if (this._sharedDbChatId === effectiveChatId && this._sharedDb) {
       this.db = this._sharedDb;
       if (this.auth) this.auth.db = this._sharedDb;
       return;
     }
 
     const accountDb = this._getAccountDb();
-    const dbPath = getSharedGDriveDbPath(this.rootUserDataPath, normalized);
+    const dbPath = getSharedGDriveDbPath(this.rootUserDataPath, effectiveChatId);
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     const nextSharedDb = openIndexDb(dbPath);
     try {
@@ -227,7 +249,7 @@ class GDriveSyncService {
 
     this._closeSharedDb();
     this._sharedDb = nextSharedDb;
-    this._sharedDbChatId = normalized;
+    this._sharedDbChatId = effectiveChatId;
     this.db = nextSharedDb;
     if (this.auth) this.auth.db = nextSharedDb;
     this._refreshStateFromActiveDb();
@@ -242,18 +264,18 @@ class GDriveSyncService {
     accountDb?.gdriveStateSet?.('sync_target_chat_id', normalized);
     accountDb?.gdriveStateSet?.('sync_target_explicit', '1');
     try {
-      if (normalized && !this._canWriteTarget(normalized)) {
+      if (normalized && !this._isPersonalTarget(normalized) && !this._canWriteTarget(normalized)) {
         throw new Error('Shared vault is read-only for this account');
       }
       const next_vault = await this.resolveVault(normalized || null);
       if (!next_vault) throw new Error('Vault target unavailable');
-      this._switchActiveDb(normalized);
       this.vault = next_vault;
+      this._switchActiveDb(normalized);
       this.lastError = null;
     } catch (e) {
       accountDb?.gdriveStateSet?.('sync_target_chat_id', '');
-      this._switchActiveDb('');
       this.vault = this.getPersonalVault();
+      this._switchActiveDb('');
       this.lastError = String(e.message || e);
       if (typeof this.onChange === 'function') this.onChange();
       throw e;
@@ -280,23 +302,23 @@ class GDriveSyncService {
       }
     }
     if (!saved) {
-      this._switchActiveDb('');
       this.vault = this.getPersonalVault();
+      this._switchActiveDb('');
       return;
     }
     try {
-      if (!this._canWriteTarget(saved)) {
+      if (!this._isPersonalTarget(saved) && !this._canWriteTarget(saved)) {
         throw new Error('Shared vault is read-only for this account');
       }
       const next_vault = await this.resolveVault(saved);
       if (next_vault) {
-        this._switchActiveDb(saved);
         this.vault = next_vault;
+        this._switchActiveDb(saved);
       }
     } catch (e) {
       console.warn('[GDriveSyncService] saved sync target unavailable, using personal for this session:', e?.message || e);
-      this._switchActiveDb('');
       this.vault = this.getPersonalVault();
+      this._switchActiveDb('');
       this.lastError = String(e.message || e);
     }
   }

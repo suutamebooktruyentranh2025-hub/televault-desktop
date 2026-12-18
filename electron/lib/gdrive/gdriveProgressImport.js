@@ -72,7 +72,11 @@ function collectVaultFilesForProgress(sourceDb, sourceAccountDir = null) {
  * @param {string | null} [sourceAccountDir] account dir — used to merge shared-vaults index
  */
 function extractGdriveProgressSnapshot(sourceDb, sourceAccountDir = null) {
-  const vaultChatId = sourceDb.getVaultChatId();
+  const rawTarget = sourceDb.gdriveStateGet?.('sync_target_chat_id', '');
+  const vaultChatId =
+    rawTarget && Number.isFinite(Number(rawTarget))
+      ? Number(rawTarget)
+      : sourceDb.getVaultChatId();
   if (!vaultChatId) throw new Error('vault_chat_id_missing');
   /** @type {Record<string, string>} */
   const state = {};
