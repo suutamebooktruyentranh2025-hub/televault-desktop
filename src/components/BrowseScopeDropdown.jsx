@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useI18n } from '../context/I18nContext';
+import { TooltipButton } from './TooltipButton';
 
-export function BrowseScopeDropdown({ scope = 'folders', onSelectScope }) {
+export function BrowseScopeDropdown({ scope = 'folders', onSelectScope, isTrash = false }) {
   const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef(null);
@@ -40,7 +41,7 @@ export function BrowseScopeDropdown({ scope = 'folders', onSelectScope }) {
     {
       id: 'stories',
       label: t('scopeStories'),
-      hint: t('scopeStoriesHint'),
+      hint: t(isTrash ? 'scopeTrashStoriesHint' : 'scopeStoriesHint'),
       icon: (
         <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
@@ -50,7 +51,7 @@ export function BrowseScopeDropdown({ scope = 'folders', onSelectScope }) {
     {
       id: 'files',
       label: t('scopeFiles'),
-      hint: t('scopeFilesHint'),
+      hint: t(isTrash ? 'scopeTrashFilesHint' : 'scopeFilesHint'),
       icon: (
         <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -63,10 +64,12 @@ export function BrowseScopeDropdown({ scope = 'folders', onSelectScope }) {
   const isCustomScope = scope !== 'folders';
 
   return (
-    <div className="relative inline-block group/scope" ref={dropdownRef}>
+    <div className="relative inline-block" ref={dropdownRef}>
       {/* Trigger Button */}
-      <button
+      <TooltipButton
         type="button"
+        tooltip={isOpen ? undefined : t('scopeDropdownTooltip')}
+        aria-label={currentOption.label}
         onClick={() => setIsOpen((prev) => !prev)}
         className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer select-none ${
           isCustomScope
@@ -85,18 +88,7 @@ export function BrowseScopeDropdown({ scope = 'folders', onSelectScope }) {
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
         </svg>
-      </button>
-
-      {/* Modern Floating Dark Tooltip on hover (hidden when menu open) */}
-      {!isOpen && (
-        <div
-          role="tooltip"
-          className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-40 hidden group-hover/scope:flex flex-col items-center whitespace-nowrap rounded-md bg-zinc-900/95 dark:bg-zinc-800/95 px-2.5 py-1 text-[11px] font-medium text-white shadow-lg border border-white/10 backdrop-blur-xs transition-opacity animate-in fade-in duration-150"
-        >
-          <span className="absolute -top-1 left-1/2 -translate-x-1/2 h-2 w-2 rotate-45 bg-zinc-900/95 dark:bg-zinc-800/95 border-t border-l border-white/10" />
-          <span className="relative z-10">{t('scopeDropdownTooltip')}</span>
-        </div>
-      )}
+      </TooltipButton>
 
       {/* Dropdown Menu Popup */}
       {isOpen && (

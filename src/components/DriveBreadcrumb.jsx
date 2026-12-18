@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { TooltipButton } from './TooltipButton';
 import { useI18n } from '../context/I18nContext';
 import { ContextMenu } from './ContextMenu';
 import { IconFolder } from './DriveIcons';
@@ -45,14 +46,15 @@ export function DriveBreadcrumb({ crumbs = [], onNavigate, showSingle = false })
               {getCrumbLabel(firstCrumb)}
             </span>
           ) : (
-            <button
+            <TooltipButton
               type="button"
               onClick={() => onNavigate(firstCrumb.path)}
               className="rounded px-1.5 py-0.5 text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-hover)] transition-colors truncate max-w-[130px] cursor-pointer"
-              title={getCrumbLabel(firstCrumb)}
+              tooltip={getCrumbLabel(firstCrumb)}
+              tooltipWhenTruncated
             >
               {getCrumbLabel(firstCrumb)}
-            </button>
+            </TooltipButton>
           )}
         </span>
       )}
@@ -61,14 +63,14 @@ export function DriveBreadcrumb({ crumbs = [], onNavigate, showSingle = false })
       {isCollapsed && (
         <span className="flex items-center gap-1 shrink-0">
           <span className="text-[var(--gd-text-secondary)] text-xs opacity-50">›</span>
-          <button
+          <TooltipButton
             type="button"
             onClick={handleEllipsisClick}
             className="flex items-center justify-center rounded px-1.5 py-0.5 text-xs font-semibold text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] transition-colors cursor-pointer"
-            title={t('breadcrumbShowMore')}
+            tooltip={t('breadcrumbShowMore')}
           >
             …
-          </button>
+          </TooltipButton>
         </span>
       )}
 
@@ -87,14 +89,15 @@ export function DriveBreadcrumb({ crumbs = [], onNavigate, showSingle = false })
                 {label}
               </span>
             ) : (
-              <button
+              <TooltipButton
                 type="button"
                 onClick={() => onNavigate(crumb.path)}
                 className="rounded px-1.5 py-0.5 text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-hover)] transition-colors truncate max-w-[160px] cursor-pointer"
-                title={label}
+                tooltip={label}
+                tooltipWhenTruncated
               >
                 {label}
-              </button>
+              </TooltipButton>
             )}
           </span>
         );

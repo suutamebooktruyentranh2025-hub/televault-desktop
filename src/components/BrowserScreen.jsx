@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { TooltipButton } from './TooltipButton';
 import { formatDate, formatSize } from '../utils/format';
 import { formatFolderSummary } from '../utils/folderSummary';
 import { sanitizeFolderPath } from '../utils/pathUtils';
@@ -526,15 +527,16 @@ export function BrowserScreen({
           <div className="flex items-center gap-1.5">
             {!readonly && !isTrash && onOpenDuplicates && (
               <>
-                <button
+                <TooltipButton
                   type="button"
                   onClick={onOpenDuplicates}
-                  title={t('navDuplicates')}
+                  tooltip={t('navDuplicates')}
+                  tooltipClassName="sm:hidden"
                   className="flex items-center gap-1.5 rounded-full border border-[var(--gd-border)] px-3 py-1 text-xs font-medium text-[var(--gd-text-secondary)] transition-colors hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)]"
                 >
                   <IconDuplicate className="h-4 w-4 shrink-0" />
                   <span className="hidden sm:inline">{t('navDuplicates')}</span>
-                </button>
+                </TooltipButton>
                 <div className="mx-0.5 h-4 w-[1px] bg-[var(--gd-border)]" />
               </>
             )}
@@ -679,7 +681,7 @@ export function BrowserScreen({
         <div onScroll={handleListScroll} className={`min-h-0 flex-1 overflow-auto px-2 pb-4 ${selectionCount > 0 ? 'gd-list-has-selection' : ''}`}>
           <table className="w-full table-fixed border-collapse text-sm">
             <thead>
-              <tr className="border-b border-[var(--gd-border)] text-left text-xs font-medium text-[var(--gd-text-secondary)]">
+              <tr className="bg-[var(--gd-surface-elevated)] text-left text-xs font-medium text-[var(--gd-text-secondary)]">
                 <th className="w-12 px-3 py-2" />
                 <th className="px-3 py-2">
                   <SortHeader
@@ -829,8 +831,10 @@ function SortHeader({ active, direction, onClick, label, children }) {
 
   return (
     <div className="relative group/sort inline-block">
-      <button
+      <TooltipButton
         type="button"
+        tooltip={tooltipText}
+        aria-label={columnTitle}
         onClick={onClick}
         className={`inline-flex items-center gap-1.5 py-1 px-2 -mx-2 rounded-md font-medium text-xs transition-all duration-150 cursor-pointer select-none ${
           active
@@ -858,48 +862,40 @@ function SortHeader({ active, direction, onClick, label, children }) {
             </svg>
           </span>
         )}
-      </button>
-
-      {/* Modern Floating Tooltip */}
-      <div
-        role="tooltip"
-        className="pointer-events-none absolute left-0 top-full mt-1.5 z-40 hidden group-hover/sort:flex flex-col items-start whitespace-nowrap rounded-md bg-zinc-900/95 dark:bg-zinc-800/95 px-2.5 py-1 text-[11px] font-medium text-white shadow-lg border border-white/10 backdrop-blur-xs transition-opacity animate-in fade-in duration-150"
-      >
-        <span className="absolute -top-1 left-3.5 h-2 w-2 rotate-45 bg-zinc-900/95 dark:bg-zinc-800/95 border-t border-l border-white/10" />
-        <span className="relative z-10">{tooltipText}</span>
-      </div>
+      </TooltipButton>
     </div>
   );
 }
 
 function IconToggle({ active, label, onClick, children }) {
   return (
-    <button
+    <TooltipButton
       type="button"
-      title={label}
+      tooltip={label}
       onClick={onClick}
       className={`rounded-full p-2 ${
         active ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)]' : 'text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)]'
       }`}
     >
       {children}
-    </button>
+    </TooltipButton>
   );
 }
 
 function GridMenuButton({ onClick }) {
+  const { t } = useI18n();
   return (
-    <button
+    <TooltipButton
       type="button"
       className="gd-grid-menu"
-      aria-label="More actions"
+      tooltip={t('moreActions')}
       onClick={(e) => {
         e.stopPropagation();
         onClick(e);
       }}
     >
       <IconMoreVert className="h-5 w-5" />
-    </button>
+    </TooltipButton>
   );
 }
 
@@ -909,10 +905,10 @@ const GridTrashActions = memo(function GridTrashActions({ onRestore, onDeleteFor
   return (
     <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
       {onRestore && (
-        <button
+        <TooltipButton
           type="button"
           className="gd-row-action"
-          title={t('restore')}
+          tooltip={t('restore')}
           disabled={disabled || busy}
           onClick={(e) => {
             e.stopPropagation();
@@ -920,13 +916,13 @@ const GridTrashActions = memo(function GridTrashActions({ onRestore, onDeleteFor
           }}
         >
           <IconRestore className="h-5 w-5" />
-        </button>
+        </TooltipButton>
       )}
       {onDeleteForever && (
-        <button
+        <TooltipButton
           type="button"
           className="gd-row-action"
-          title={t('deleteForever')}
+          tooltip={t('deleteForever')}
           disabled={disabled || busy}
           onClick={(e) => {
             e.stopPropagation();
@@ -942,7 +938,7 @@ const GridTrashActions = memo(function GridTrashActions({ onRestore, onDeleteFor
           ) : (
             <IconDeleteForever className="h-5 w-5" />
           )}
-        </button>
+        </TooltipButton>
       )}
     </div>
   );
@@ -1377,36 +1373,36 @@ export const RowQuickActions = memo(function RowQuickActions({
   return (
     <div className={actions_class}>
       {onOpenFolder && (
-        <button type="button" className="gd-row-action" title={t('openFolder')} onClick={onOpenFolder}>
+        <TooltipButton type="button" className="gd-row-action" tooltip={t('openFolder')} onClick={onOpenFolder}>
           <IconFolder className="h-5 w-5" />
-        </button>
+        </TooltipButton>
       )}
       {showDownload && onDownload && (
-        <button type="button" className="gd-row-action" title={t('download')} onClick={onDownload}>
+        <TooltipButton type="button" className="gd-row-action" tooltip={t('download')} onClick={onDownload}>
           <IconDownload className="h-5 w-5" />
-        </button>
+        </TooltipButton>
       )}
       {onRename && (
-        <button type="button" className="gd-row-action" title={t('rename')} onClick={onRename}>
+        <TooltipButton type="button" className="gd-row-action" tooltip={t('rename')} onClick={onRename}>
           <IconRename className="h-5 w-5" />
-        </button>
+        </TooltipButton>
       )}
       {onRestore && (
-        <button
+        <TooltipButton
           type="button"
           className="gd-row-action"
-          title={t('restore')}
+          tooltip={t('restore')}
           onClick={onRestore}
           disabled={controls_disabled}
         >
           <IconRestore className="h-5 w-5" />
-        </button>
+        </TooltipButton>
       )}
       {onDeleteForever && (
-        <button
+        <TooltipButton
           type="button"
           className="gd-row-action"
-          title={t('deleteForever')}
+          tooltip={t('deleteForever')}
           onClick={onDeleteForever}
           disabled={controls_disabled}
         >
@@ -1419,20 +1415,13 @@ export const RowQuickActions = memo(function RowQuickActions({
           ) : (
             <IconDeleteForever className="h-5 w-5" />
           )}
-        </button>
+        </TooltipButton>
       )}
       {onMore && (
-        <button type="button" className="gd-row-action" title={t('moreActions')} onClick={onMore}>
+        <TooltipButton type="button" className="gd-row-action" tooltip={t('moreActions')} onClick={onMore}>
           <IconMoreVert className="h-5 w-5" />
-        </button>
+        </TooltipButton>
       )}
     </div>
-  );
-}, (prev, next) => {
-  return (
-    prev.busy === next.busy &&
-    prev.actionsLocked === next.actionsLocked &&
-    prev.alwaysVisible === next.alwaysVisible &&
-    prev.showDownload === next.showDownload
   );
 });

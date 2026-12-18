@@ -1,4 +1,5 @@
 import { useI18n } from '../context/I18nContext';
+import { TooltipButton } from './TooltipButton';
 import {
   IconClose,
   IconDeleteForever,
@@ -11,15 +12,15 @@ import {
 
 function SelectionAction({ label, onClick, disabled, children }) {
   return (
-    <button
+    <TooltipButton
       type="button"
-      title={label}
+      tooltip={label}
       disabled={disabled}
       onClick={(e) => onClick?.(e)}
       className="gd-selection-action"
     >
       {children}
-    </button>
+    </TooltipButton>
   );
 }
 
@@ -73,15 +74,15 @@ export function DriveSelectionBar({
 
   return (
     <div className="gd-selection-bar relative overflow-hidden">
-      <button
+      <TooltipButton
         type="button"
         className="gd-selection-clear"
         onClick={onClear}
-        aria-label={t('cancel')}
+        tooltip={t('cancel')}
         disabled={isBusy}
       >
         <IconClose className="h-5 w-5" />
-      </button>
+      </TooltipButton>
       <span className="gd-selection-count">
         {progressText}
       </span>

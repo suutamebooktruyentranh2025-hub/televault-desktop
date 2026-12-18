@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { repairQueuedPaths } = require('./pathRepair');
 const { isInTrash } = require('@televault/core');
 const { shouldSkipDownload, resolveConflictVaultPath } = require('./gdriveDiscovery');
 const { createSpeedTracker } = require('../transfer/transferMetrics');
@@ -32,12 +33,13 @@ const uploaderMethods = {
     driveFileId, fileName, drivePath, vaultPath, size, modifiedTime, md5Checksum = null,
   }, signal, workerId) {
     const vault = this.vault;
-    if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(fileName, this.db.gdriveCacheNodesGet?.(driveFileId)?.drivePath || drivePath)) {
-      console.log(`[GDriveSyncService] _syncFile skipping ignored file: ${fileName}`);
-      this.db.gdriveSyncQueueRemove(driveFileId);
-      return;
-    }
     try {
+      ({ fileName, drivePath, vaultPath } = repairQueuedPaths(this.db, { driveFileId, fileName, drivePath, vaultPath }));
+      if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(fileName, this.db.gdriveCacheNodesGet?.(driveFileId)?.drivePath || drivePath)) {
+        console.log(`[GDriveSyncService] _syncFile skipping ignored file: ${fileName}`);
+        this.db.gdriveSyncQueueRemove(driveFileId);
+        return;
+      }
       if (!workerId || !this._activeWorkersMap || this._activeWorkersMap.size <= 1) {
         this.currentSyncProgress = 0;
         this._currentSpeedBps = 0;

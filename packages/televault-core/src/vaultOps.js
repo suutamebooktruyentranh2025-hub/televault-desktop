@@ -27,9 +27,11 @@ function resolvePathConflicts(entries, today = new Date()) {
 
 /** @param {import('./vaultEntry').VaultEntry[]} entries */
 function planFolderRename(entries, from, to) {
+  const prefix = from.normalize('NFC');
+  const depth = from.split('/').length - 1;
   return entries
-    .filter((e) => e.path.startsWith(from))
-    .map((e) => ({ messageId: e.messageId, newPath: to + e.path.slice(from.length) }));
+    .filter((e) => e.path.normalize('NFC').startsWith(prefix))
+    .map((e) => ({ messageId: e.messageId, newPath: to + e.path.split('/').slice(depth).join('/') }));
 }
 
 /** @param {import('./vaultEntry').VaultEntry[]} entries */

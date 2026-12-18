@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { appLog } from '../../utils/logger';
 import { shouldOpenFilePreview } from '../../utils/filePreview';
+import { formatVaultEditError } from '../../utils/vaultEditError';
 import { folderLabelFromPath, parentFolderOfPath } from './useVaultNavigation';
 
 const vaultApi = window.televault?.vault;
@@ -8,6 +9,7 @@ const vaultApi = window.televault?.vault;
 export function useVaultActions({
   t,
   confirm,
+  alert,
   prompt,
   showToast,
   vault,
@@ -27,6 +29,15 @@ export function useVaultActions({
   const [deleteProgress, setDeleteProgress] = useState(null);
   const [trashBusy, setTrashBusy] = useState(false);
   const [trashProgress, setTrashProgress] = useState(null);
+
+  const reportMoveFailure = useCallback(({ completed, total, failedPath, error } = {}) => {
+    const status = total > 0 && Number.isInteger(completed)
+      ? t('moveResultSummary', { completed, total })
+      : t('moveResultUnconfirmed');
+    const reason = formatVaultEditError(t, error);
+    const details = failedPath ? t('moveResultFailedItem', { path: failedPath, reason }) : reason;
+    alert(t('moveResultErrorTitle'), `${status}\n\n${details}`);
+  }, [alert, t]);
 
   useEffect(() => {
     const unsubDelete = vaultApi?.onDeleteProgress?.((payload) => {
@@ -54,21 +65,39 @@ export function useVaultActions({
               ? t('journalResumeCancelled')
               : t('moveFolderCancelled', { current: payload.current || 0, total: payload.total || 0 })
           );
-        } else if (payload?.completed && payload.total > 1) {
-          showToast(
-            payload?.phase === 'resuming'
-              ? t('journalResumeDone', { total: payload.total })
-              : t('moveFolderDone', { total: payload.total })
-          );
+        } else if (payload?.phase === 'resuming') {
+          if (payload.error && !payload.paused) {
+            reportMoveFailure({ ...payload, completed: payload.current });
+          } else if (payload.completed && payload.total > 1) {
+            showToast(t('journalResumeDone', { total: payload.total }));
+          }
         }
       }
     });
     return () => unsub?.();
-  }, [t, showToast]);
+  }, [t, showToast, reportMoveFailure]);
 
   async function handleCancelMove() {
     setMoveCancelling(true);
     await vaultApi?.cancelMove?.();
+  }
+
+  async function runMove(messageIds, folders, destination) {
+    try {
+      const result = await vaultApi?.moveEntries?.(messageIds, folders, destination);
+      if (result?.cancelled) return false;
+      if (!result?.ok) {
+        reportMoveFailure(result);
+        return false;
+      }
+      showToast(result.completed > 0
+        ? t('moveResultSuccess', { completed: result.completed })
+        : t('moveResultNoChanges'));
+      return result.completed > 0;
+    } catch (error) {
+      reportMoveFailure({ error: String(error?.message || error) });
+      return false;
+    }
   }
 
   async function uploadPaths(paths) {
@@ -101,41 +130,33 @@ export function useVaultActions({
     else await vault?.refresh?.();
   }
 
-  async function handleTrashSelected() {
+  async function moveToTrash(ids, folders, selected = false) {
     if (trashBusy) return;
-    const ids = [...selectedIds];
-    const folders = [...selectedFolders];
     setTrashBusy(true);
-    setTrashProgress({ done: 0, total: ids.length, percent: 0 });
-    let trashFailed = false;
-    let trashError = null;
+    setTrashProgress({ done: 0, total: folders.length ? 0 : ids.length, percent: 0 });
     try {
       const result = await vaultApi?.trash(ids, folders);
       if (!result?.ok) {
-        trashFailed = true;
-        trashError = result?.error;
+        const reason = formatVaultEditError(t, result?.error);
+        const detail = result?.failedPath
+          ? t('moveResultFailedItem', { path: result.failedPath, reason })
+          : reason;
+        alert(t('trashFailedTitle'), detail);
       } else {
-        clearSelection();
-        await vault?.refresh?.();
-        return;
+        if (selected) clearSelection();
+        showToast(t('trashSuccess'), { variant: 'success' });
       }
     } catch (err) {
-      trashFailed = true;
-      trashError = String(err?.message || err);
+      alert(t('trashFailedTitle'), formatVaultEditError(t, err));
     } finally {
       setTrashBusy(false);
       setTrashProgress(null);
+      await vault?.refresh?.();
     }
+  }
 
-    if (trashFailed) {
-      const confirmed = await confirm(t('trashFailedConfirmDeletePermanent'));
-      if (confirmed) {
-        const ok = await run_delete_forever(ids, folders);
-        if (ok) clearSelection();
-      } else if (trashError) {
-        showToast(trashError, { variant: 'error' });
-      }
-    }
+  function handleTrashSelected() {
+    return moveToTrash([...selectedIds], [...selectedFolders], true);
   }
 
   async function handleMoveSelected() {
@@ -148,14 +169,9 @@ export function useVaultActions({
       currentLocationLabel: folderLabelFromPath(vault.currentFolder, t('myDrive')),
       sourceFolders,
       onConfirm: async (destination) => {
-        clearSelection();
-        const result = await vaultApi?.moveEntries?.(messageIds, sourceFolders, destination);
-        if (result?.cancelled) return false;
-        if (!result?.ok) {
-          showToast(result?.error || t('errorGeneric'), { variant: 'error' });
-          return false;
-        }
-        return true;
+        const moved = await runMove(messageIds, sourceFolders, destination);
+        if (moved) clearSelection();
+        return moved;
       },
     });
   }
@@ -288,11 +304,26 @@ export function useVaultActions({
   }
 
   async function handleRenameFile(file) {
-    const name = await prompt(t('newName'), file.name);
-    if (!name?.trim()) return;
-    const result = await vaultApi?.renameFile(file.messageId, name.trim());
-    if (!result?.ok) showToast(result?.error || t('errorGeneric'), { variant: 'error' });
-    else await vault?.refresh?.();
+    const name = (await prompt(t('newName'), file.name))?.trim();
+    if (!name || name === file.name) return;
+
+    let result;
+    try {
+      result = await vaultApi?.renameFile(file.messageId, name);
+    } catch (error) {
+      result = { ok: false, error };
+    }
+    if (!result?.ok) {
+      alert(t('renameResultErrorTitle'), t('renameResultFailed', {
+        name: file.name,
+        reason: formatVaultEditError(t, result?.error),
+      }));
+      return;
+    }
+    if (result.changed) {
+      showToast(t('renameResultSuccess'));
+      await vault?.refresh?.();
+    }
   }
 
   async function handleRenameFolder(folderName, explicitPath = null) {
@@ -311,15 +342,7 @@ export function useVaultActions({
       currentFolder,
       currentLocationLabel: folderLabelFromPath(currentFolder, t('myDrive')),
       sourceFolders: [],
-      onConfirm: async (destination) => {
-        const result = await vaultApi?.moveFile(file.messageId, destination);
-        if (result?.cancelled) return false;
-        if (!result?.ok) {
-          showToast(result?.error || t('errorGeneric'), { variant: 'error' });
-          return false;
-        }
-        return true;
-      },
+      onConfirm: (destination) => runMove([file.messageId], [], destination),
     });
   }
 
@@ -331,33 +354,15 @@ export function useVaultActions({
       currentFolder,
       currentLocationLabel: folderLabelFromPath(currentFolder, t('myDrive')),
       sourceFolders: [folderPath],
-      onConfirm: async (destination) => {
-        const result = await vaultApi?.moveFolder(folderPath, destination);
-        if (result?.cancelled) return false;
-        if (!result?.ok) {
-          showToast(result?.error || t('errorGeneric'), { variant: 'error' });
-          return false;
-        }
-        return true;
-      },
+      onConfirm: (destination) => runMove([], [folderPath], destination),
     });
   }
 
   async function handleMoveEntriesDirect(messageIds = [], folders = [], destination) {
     if (!messageIds.length && !folders.length) return false;
-    try {
-      const result = await vaultApi?.moveEntries?.(messageIds, folders, destination);
-      if (result?.cancelled) return false;
-      if (!result?.ok) {
-        showToast(result?.error || t('errorGeneric'), { variant: 'error' });
-        return false;
-      }
-      clearSelection();
-      return true;
-    } catch (e) {
-      showToast(String(e?.message || e || t('errorGeneric')), { variant: 'error' });
-      return false;
-    }
+    const moved = await runMove(messageIds, folders, destination);
+    if (moved) clearSelection();
+    return moved;
   }
 
   async function handleSaveAs(file) {
@@ -393,59 +398,12 @@ export function useVaultActions({
     return true;
   }
 
-  async function handleTrashFile(file) {
-    let trashFailed = false;
-    let trashError = null;
-    try {
-      const result = await vaultApi?.trash([file.messageId], []);
-      if (!result?.ok) {
-        trashFailed = true;
-        trashError = result?.error;
-      } else {
-        await vault?.refresh?.();
-        return;
-      }
-    } catch (err) {
-      trashFailed = true;
-      trashError = String(err?.message || err);
-    }
-
-    if (trashFailed) {
-      const confirmed = await confirm(t('trashFailedConfirmDeletePermanent'));
-      if (confirmed) {
-        await run_delete_forever([file.messageId], []);
-      } else if (trashError) {
-        showToast(trashError, { variant: 'error' });
-      }
-    }
+  function handleTrashFile(file) {
+    return moveToTrash([file.messageId], []);
   }
 
-  async function handleTrashFolder(name, explicitPath = null) {
-    const folderPath = explicitPath || `${vault.currentFolder}${name}/`;
-    let trashFailed = false;
-    let trashError = null;
-    try {
-      const result = await vaultApi?.trash([], [folderPath]);
-      if (!result?.ok) {
-        trashFailed = true;
-        trashError = result?.error;
-      } else {
-        await vault?.refresh?.();
-        return;
-      }
-    } catch (err) {
-      trashFailed = true;
-      trashError = String(err?.message || err);
-    }
-
-    if (trashFailed) {
-      const confirmed = await confirm(t('trashFailedConfirmDeletePermanent'));
-      if (confirmed) {
-        await run_delete_forever([], [folderPath]);
-      } else if (trashError) {
-        showToast(trashError, { variant: 'error' });
-      }
-    }
+  function handleTrashFolder(name, explicitPath = null) {
+    return moveToTrash([], [explicitPath || `${vault.currentFolder}${name}/`]);
   }
 
   async function handleRestoreFile(file) {

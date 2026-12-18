@@ -1361,7 +1361,7 @@ function openIndexDb(dbPath) {
     },
 
     gdriveCacheHasCorruptedNodes() {
-      const row = db.prepare("SELECT 1 FROM gdrive_cache_nodes WHERE instr(name, char(0xFFFD)) > 0 LIMIT 1").get();
+      const row = db.prepare("SELECT 1 FROM gdrive_cache_nodes WHERE instr(name, char(0xFFFD)) > 0 OR instr(drive_path, char(0xFFFD)) > 0 LIMIT 1").get();
       return Boolean(row);
     },
 

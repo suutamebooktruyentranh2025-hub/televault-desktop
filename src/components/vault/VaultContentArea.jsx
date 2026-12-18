@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { TooltipButton } from '../TooltipButton';
 import { BrowserScreen } from '../BrowserScreen';
 import { SearchResultsBody } from '../SearchResultsBody';
 import { SettingsScreen } from '../../screens/SettingsScreen';
@@ -239,7 +240,7 @@ export function VaultContentArea({
     return (
       <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
         {/* Breadcrumb Bar at the top of Shared Vault content */}
-        <div className="flex items-center justify-between px-4 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-bg)] min-h-[40px] shrink-0 gap-3">
+        <div className="flex min-h-10 shrink-0 items-center justify-between gap-3 bg-[var(--gd-surface)] px-4 py-2">
           <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             <DriveBreadcrumb
               crumbs={sharedVaults.breadcrumbs}
@@ -258,7 +259,7 @@ export function VaultContentArea({
         </div>
 
         {isTagFiltered && (
-          <div className="flex items-center justify-between px-4 pt-2.5 pb-2 text-xs text-[var(--gd-text-secondary)] border-b border-[var(--gd-border)] bg-[var(--gd-bg)]">
+          <div className="flex items-center justify-between gap-3 bg-[var(--gd-surface)] px-4 py-2 text-xs text-[var(--gd-text-secondary)]">
             <div className="flex items-center gap-1.5 flex-wrap">
               <span>{t('tagsTitle')}:</span>
               <span className="font-semibold text-[var(--gd-text)]">
@@ -271,7 +272,6 @@ export function VaultContentArea({
                 type="button"
                 onClick={() => tagFilter.clearTags?.()}
                 className="inline-flex items-center gap-1 rounded-full border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/30 px-2 py-0.5 text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/50 transition-colors cursor-pointer"
-                title={t('clearFilter')}
               >
                 <span>✕</span>
                 <span>{t('clearFilter')}</span>
@@ -375,6 +375,10 @@ export function VaultContentArea({
   }
 
   const isTrash = isTrashPath(vault.currentFolder, vault.stats?.trashFolder || DEFAULT_TRASH_FOLDER);
+  const itemCount = (vault.files?.length || 0) + (vault.folders?.length || 0);
+  const inTrashSubfolder = vault.browseScope === 'folders' && vault.currentFolder !== navigation.trash_root;
+  const showEmptyTrash = isTrash && !inTrashSubfolder && (itemCount > 0 || vault.currentFolderCounts?.hasTrashItems);
+  const showBreadcrumb = !isTrash || inTrashSubfolder || showEmptyTrash;
 
   const activeTagCount = tagFilter?.activeTags?.length || (tagFilter?.activeTag ? 1 : 0);
   const isTagFiltered =
@@ -399,39 +403,36 @@ export function VaultContentArea({
         }
       >
         {/* Breadcrumb Bar at the top of Vault content */}
-        <div
-          className={`flex items-center justify-between px-4 py-2 border-b border-[var(--gd-border)] min-h-[40px] shrink-0 ${
-            isTrash ? 'bg-[var(--gd-surface)]' : 'bg-[var(--gd-bg)]'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
-            <DriveBreadcrumb
-              crumbs={isTrash ? navigation.trash_breadcrumbs : vault.breadcrumbs}
-              onNavigate={vault.goTo}
-              showSingle={true}
-            />
-            {isTrash && (vault.files?.length || 0) + (vault.folders?.length || 0) > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)] border border-[var(--gd-border)]/70 shrink-0">
-                {((vault.files?.length || 0) + (vault.folders?.length || 0)).toLocaleString()}
-              </span>
-            )}
-            {!isTrash && folderSummary?.text && (
-              <span
-                className="text-xs text-[var(--gd-text-secondary)] whitespace-nowrap select-none opacity-75 hidden sm:inline shrink-0"
-                title={folderSummary.tooltip}
-              >
-                • {folderSummary.text}
-              </span>
-            )}
-          </div>
-          {isTrash && ((vault.files?.length || 0) + (vault.folders?.length || 0) > 0) && (
-            <div className="relative group shrink-0 ml-2">
-              <button
+        {showBreadcrumb && (
+          <div className="flex min-h-10 shrink-0 items-center justify-between bg-[var(--gd-surface)] px-4 py-2">
+            <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+              <DriveBreadcrumb
+                crumbs={isTrash ? navigation.trash_breadcrumbs : vault.breadcrumbs}
+                onNavigate={vault.goTo}
+                showSingle={true}
+              />
+              {isTrash && itemCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)] border border-[var(--gd-border)]/70 shrink-0">
+                  {itemCount.toLocaleString()}
+                </span>
+              )}
+              {!isTrash && folderSummary?.text && (
+                <span
+                  className="text-xs text-[var(--gd-text-secondary)] whitespace-nowrap select-none opacity-75 hidden sm:inline shrink-0"
+                  title={folderSummary.tooltip}
+                >
+                  • {folderSummary.text}
+                </span>
+              )}
+            </div>
+            {showEmptyTrash && (
+              <TooltipButton
                 type="button"
                 onClick={() => void actions.handleEmptyTrash?.()}
                 disabled={actions.delete_forever_busy}
-                className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-red-600 dark:text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="ml-2 h-9 shrink-0 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-red-600 dark:text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 aria-label={t('emptyTrashButton')}
+                tooltip={t('emptyTrashTooltip')}
               >
                 {actions.delete_forever_busy ? (
                   <span
@@ -442,19 +443,12 @@ export function VaultContentArea({
                   <IconDeleteForever className="h-4 w-4" />
                 )}
                 <span>{t('emptyTrashButton')}</span>
-              </button>
-              {/* Modern Floating Dark Bubble Tooltip */}
-              <div className="pointer-events-none absolute right-0 top-full mt-1.5 hidden group-hover:flex items-center z-50 animate-in fade-in zoom-in-95 duration-150">
-                <div className="relative bg-zinc-900/95 dark:bg-zinc-800/95 backdrop-blur-xs text-white text-[11px] leading-tight font-normal px-2.5 py-1.5 rounded-md shadow-lg border border-white/10 whitespace-nowrap">
-                  {t('emptyTrashTooltip')}
-                  <div className="absolute -top-1 right-4 w-2 h-2 bg-zinc-900/95 dark:bg-zinc-800/95 border-t border-l border-white/10 rotate-45" />
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-        {isTrash && ((vault.files?.length || 0) + (vault.folders?.length || 0) > 0) && (
-          <div className="shrink-0 px-4 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-xs text-[var(--gd-text-secondary)] flex items-center gap-2">
+              </TooltipButton>
+            )}
+          </div>
+        )}
+        {isTrash && itemCount > 0 && (
+          <div className="mx-4 mb-2 flex shrink-0 items-center gap-2 rounded-lg bg-[var(--gd-surface-elevated)] px-3 py-2 text-xs text-[var(--gd-text-secondary)]">
             <svg className="h-4 w-4 shrink-0 text-[var(--gd-text-secondary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
@@ -462,7 +456,7 @@ export function VaultContentArea({
           </div>
         )}
         {isTagFiltered && (
-          <div className="flex items-center justify-between px-4 pt-2.5 pb-2 text-xs text-[var(--gd-text-secondary)] border-b border-[var(--gd-border)] bg-[var(--gd-bg)]">
+          <div className="flex items-center justify-between gap-3 bg-[var(--gd-surface)] px-4 py-2 text-xs text-[var(--gd-text-secondary)]">
             <div className="flex items-center gap-1.5 flex-wrap">
               <span>{t('tagsTitle')}:</span>
               <span className="font-semibold text-[var(--gd-text)]">
@@ -475,7 +469,6 @@ export function VaultContentArea({
                 type="button"
                 onClick={() => tagFilter.clearTags?.()}
                 className="inline-flex items-center gap-1 rounded-full border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/30 px-2 py-0.5 text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/50 transition-colors cursor-pointer"
-                title={t('clearFilter')}
               >
                 <span>✕</span>
                 <span>{t('clearFilter')}</span>
@@ -671,7 +664,13 @@ export function VaultContentArea({
               : 'invisible absolute inset-0 pointer-events-none -z-10'
           }
         >
-          <SettingsScreen account={activeAccount} onSignOut={onSignOut} onOpenUpdateModal={onOpenUpdateModal} />
+          <SettingsScreen
+            account={activeAccount}
+            onSignOut={onSignOut}
+            onOpenUpdateModal={onOpenUpdateModal}
+            activeTab={navigation.settingsTab}
+            onSelectTab={navigation.setSettingsTab}
+          />
         </div>
       )}
 

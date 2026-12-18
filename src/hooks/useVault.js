@@ -7,6 +7,11 @@ const vaultApi = window.televault?.vault;
 // In-memory SWR cache across folder navigations
 const folderListingCache = new Map();
 
+function listingKey(scope, folder, field, direction) {
+  const location = scope === 'folders' ? folder : `scope:${isTrashPath(folder) ? 'trash' : 'vault'}:${scope}`;
+  return `${location}:${field}:${direction}`;
+}
+
 export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
   const [currentFolder, setCurrentFolder] = useState(() => {
     const saved = localStorage.getItem('televault_current_folder') || '/';
@@ -85,89 +90,10 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
       return;
     }
 
-    if (scope === 'stories') {
-      if (!vaultApi.getFlatStories) {
-        setLoading(false);
-        return;
-      }
-      const cacheKey = `scope:stories:${field}:${direction}`;
-      const cached = folderListingCache.get(cacheKey);
-      if (cached) {
-        setFolders(cached.folders);
-        setFiles([]);
-        setCurrentFolderCounts(null);
-        setLoading(false);
-      } else if (showLoading) {
-        setLoading(true);
-      }
-      const fetchId = ++activeFetchIdRef.current;
-      try {
-        const res = await vaultApi.getFlatStories({ sortField: field, sortDirection: direction });
-        if (fetchId !== activeFetchIdRef.current) return;
-        if (res?.ok) {
-          folderListingCache.set(cacheKey, {
-            folders: res.folders || [],
-            files: [],
-            counts: null,
-            timestamp: Date.now(),
-          });
-          setFolders(res.folders || []);
-          setFiles([]);
-          setCurrentFolderCounts(null);
-        }
-      } finally {
-        if (fetchId === activeFetchIdRef.current) setLoading(false);
-      }
-      return;
-    }
-
-    if (scope === 'files') {
-      if (!vaultApi.getFlatFiles) {
-        setLoading(false);
-        return;
-      }
-      const cacheKey = `scope:files:${field}:${direction}`;
-      const cached = folderListingCache.get(cacheKey);
-      if (cached) {
-        setFolders([]);
-        setFiles(cached.files);
-        setCurrentFolderCounts(null);
-        setLoading(false);
-      } else if (showLoading) {
-        setLoading(true);
-      }
-      const fetchId = ++activeFetchIdRef.current;
-      try {
-        const res = await vaultApi.getFlatFiles({ sortField: field, sortDirection: direction });
-        if (fetchId !== activeFetchIdRef.current) return;
-        if (res?.ok) {
-          folderListingCache.set(cacheKey, {
-            folders: [],
-            files: res.files || [],
-            counts: null,
-            timestamp: Date.now(),
-          });
-          setFolders([]);
-          setFiles(res.files || []);
-          setCurrentFolderCounts(null);
-        }
-      } finally {
-        if (fetchId === activeFetchIdRef.current) setLoading(false);
-      }
-      return;
-    }
-
-    // Default: scope === 'folders'
-    if (!vaultApi.getListing) {
-      setLoading(false);
-      return;
-    }
     const targetFolder = sanitizeFolderPath(folder);
-    const cacheKey = `${targetFolder}:${field}:${direction}`;
+    const cacheKey = listingKey(scope, targetFolder, field, direction);
     const cached = folderListingCache.get(cacheKey);
-
     if (cached) {
-      // Instant render from cache
       setFolders(cached.folders);
       setFiles(cached.files);
       setCurrentFolderCounts(cached.counts);
@@ -177,26 +103,26 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
     }
 
     const fetchId = ++activeFetchIdRef.current;
-
+    const options = { trash: isTrashPath(targetFolder), sortField: field, sortDirection: direction };
     try {
-      const listing = await vaultApi.getListing(targetFolder, field, direction);
-      if (fetchId !== activeFetchIdRef.current) return;
-
-      if (listing?.ok) {
-        folderListingCache.set(cacheKey, {
-          folders: listing.folders,
-          files: listing.files,
-          counts: listing.counts || null,
-          timestamp: Date.now(),
-        });
-        setFolders(listing.folders);
-        setFiles(listing.files);
-        setCurrentFolderCounts(listing.counts || null);
-      }
+      const result = scope === 'stories'
+        ? await vaultApi.getFlatStories?.(options)
+        : scope === 'files'
+        ? await vaultApi.getFlatFiles?.(options)
+        : await vaultApi.getListing?.(targetFolder, field, direction);
+      if (fetchId !== activeFetchIdRef.current || !result?.ok) return;
+      const listing = {
+        folders: result.folders || [],
+        files: result.files || [],
+        counts: result.counts || null,
+        timestamp: Date.now(),
+      };
+      folderListingCache.set(cacheKey, listing);
+      setFolders(listing.folders);
+      setFiles(listing.files);
+      setCurrentFolderCounts(listing.counts);
     } finally {
-      if (fetchId === activeFetchIdRef.current) {
-        setLoading(false);
-      }
+      if (fetchId === activeFetchIdRef.current) setLoading(false);
     }
   }, [enabled, browseScope, currentFolder, sortField, sortDirection]);
 
@@ -238,12 +164,7 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
 
   // Fetch listing when scope, folder, or sort changes
   useEffect(() => {
-    const cacheKey =
-      browseScope === 'stories'
-        ? `scope:stories:${sortField}:${sortDirection}`
-        : browseScope === 'files'
-        ? `scope:files:${sortField}:${sortDirection}`
-        : `${currentFolder}:${sortField}:${sortDirection}`;
+    const cacheKey = listingKey(browseScope, currentFolder, sortField, sortDirection);
     const hasCache = folderListingCache.has(cacheKey);
     void reloadListing({
       scope: browseScope,
@@ -286,7 +207,7 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
     }
     if (nextFolder === currentFolder && browseScope === 'folders') return;
 
-    const cacheKey = `${nextFolder}:${sortField}:${sortDirection}`;
+    const cacheKey = listingKey('folders', nextFolder, sortField, sortDirection);
     const cached = folderListingCache.get(cacheKey);
 
     if (cached) {

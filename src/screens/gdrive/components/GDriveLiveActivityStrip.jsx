@@ -172,7 +172,9 @@ export function GDriveLiveActivityStrip({
                 style={{ width: `${pct}%` }}
               />
             </div>
-            <span className="font-mono font-semibold text-[var(--gd-primary)] tabular-nums">{pct}%</span>
+            <span className="font-semibold text-[var(--gd-primary)] tabular-nums whitespace-nowrap">
+              {t('gdriveLiveSyncPercent', { percent: pct })}
+            </span>
           </div>
         )}
       </div>

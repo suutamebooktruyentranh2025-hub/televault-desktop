@@ -101,12 +101,12 @@ export function DashboardRankList({
                   <col key={col.key} className={col.width || (col.align === 'right' ? 'w-28 sm:w-32' : 'w-auto')} />
                 ))}
               </colgroup>
-              <thead className="sticky top-0 z-10 bg-[var(--gd-surface)] shadow-xs">
+              <thead className="sticky top-0 z-10">
                 <tr>
                   {columns.map((col) => (
                     <th
                       key={col.key}
-                      className={`bg-[var(--gd-surface)] ${col.align === 'right' ? 'text-right' : 'text-left'}`}
+                      className={col.align === 'right' ? 'text-right' : 'text-left'}
                     >
                       {col.sortable !== false ? (
                         <SortHeader

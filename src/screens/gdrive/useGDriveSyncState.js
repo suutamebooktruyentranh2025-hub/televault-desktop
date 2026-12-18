@@ -2,12 +2,13 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useDialog } from '../../context/DialogContext';
 import { useToast } from '../../context/ToastContext';
+import { formatVaultEditError } from '../../utils/vaultEditError';
 import { retryGDriveErrorsSequentially } from '../../utils/retryGDriveErrors';
 import { useGDriveFolderExplorer } from './useGDriveFolderExplorer';
 
 export function useGDriveSyncState() {
   const { t } = useI18n();
-  const { confirm } = useDialog();
+  const { confirm, alert } = useDialog();
   const { showToast } = useToast();
 
   const [initialLoading, setInitialLoading] = useState(true);
@@ -61,6 +62,7 @@ export function useGDriveSyncState() {
   const [currentThrottle, setCurrentThrottle] = useState(null);
   const [telegramFloodWaitSec, setTelegramFloodWaitSec] = useState(0);
   const [checkConnBusy, setCheckConnBusy] = useState(false);
+  const [repairBusy, setRepairBusy] = useState(false);
   const [scanBusy, setScanBusy] = useState(false);
   const [liveScannedItems, setLiveScannedItems] = useState([]);
   const [activeSyncTab, setActiveSyncTab] = useState('cache');
@@ -408,7 +410,26 @@ export function useGDriveSyncState() {
   }
 
   async function handleScanNow() {
-    if (scanBusy || Boolean(gdriveScanPhase) || isSyncing) return;
+    if (repairBusy || scanBusy || Boolean(gdriveScanPhase) || isSyncing) return;
+    setRepairBusy(true);
+    try {
+      const repair = window.televault?.gdrive?.repairPaths;
+      const plan = await repair?.();
+      if (plan?.busy) throw new Error(t('gdriveRepairStale'));
+      if (plan?.count && await confirm(t('gdriveRepairPrompt', plan))) {
+        const result = await repair(plan.token);
+        if (result.stale || result.busy) throw new Error(t('gdriveRepairStale'));
+        const summary = t('gdriveRepairSummary', { count: result.completed, total: plan.total });
+        const reason = result.error && formatVaultEditError(t, result.error);
+        alert(t('gdriveRepairTitle'), [summary, reason].filter(Boolean).join('\n'));
+        if (result.error) return;
+      }
+    } catch (err) {
+      alert(t('gdriveRepairTitle'), String(err?.message || err));
+      return;
+    } finally {
+      setRepairBusy(false);
+    }
     setScanBusy(true);
     scanActiveRef.current = true;
     setLiveScannedItems([]);
@@ -706,6 +727,7 @@ export function useGDriveSyncState() {
     handleAutoSyncAfterScanChange,
     checkConnBusy,
     handleCheckConnection,
+    repairBusy,
     scanBusy,
     liveScannedItems,
     setLiveScannedItems,

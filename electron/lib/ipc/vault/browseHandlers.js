@@ -8,9 +8,10 @@ const {
   folderSize,
   folderCounts,
   K_TRASH_FOLDER,
-  isTrashFolder,
   isInTrash,
   isDir,
+  pathFromTrash,
+  pathInTrash,
   buildDashboardStats,
   visibleFiles,
   extractStoryFolder,
@@ -30,17 +31,8 @@ function registerBrowseHandlers(ipcMain, ctx) {
     const db = ctx.getDb();
     const all = db.getAll();
     const base = folder || '/';
-    const isTrash = isTrashFolder(base);
-    const listing = isTrash
-      ? { folders: [], files: all.filter((e) => isInTrash(e.path) && !isDir(e)) }
-      : listFolder(all, base);
+    const listing = listFolder(all, base);
     const { folderMetadataMap, currentCounts } = buildFolderListingMetadata(all, base, listing.folders);
-    if (isTrash) {
-      currentCounts.fileCount = listing.files.length;
-      currentCounts.totalFiles = listing.files.length;
-      currentCounts.folderCount = 0;
-      currentCounts.totalFolders = 0;
-    }
     const sorted = sortFolderListing(listing, all, base, {
       field: sortField,
       direction: sortDirection,
@@ -244,16 +236,27 @@ function getDayBoundsUtc(dateStr, timeZone) {
     return { ok: true, folders };
   });
 
-  ipcMain.handle('vault:getFlatStories', (_evt, { chatId, sortField = 'size', sortDirection = 'desc' } = {}) => {
+  function flatListing(db, trash) {
+    const all = db.getAll();
+    if (!trash) return { files: visibleFiles(all) };
+    const entries = all.filter((e) => isInTrash(e.path));
+    return {
+      files: entries.filter((e) => !isDir(e)),
+      counts: { hasTrashItems: entries.length > 0 },
+    };
+  }
+
+  ipcMain.handle('vault:getFlatStories', (_evt, { chatId, trash = false, sortField = 'size', sortDirection = 'desc' } = {}) => {
     const db = resolveDb(chatId);
     if (!db) return { ok: false, folders: [] };
-    const all = db.getAll();
-    const files = visibleFiles(all);
+    const { files, counts } = flatListing(db, trash);
     const folderMap = new Map();
 
     for (const file of files) {
-      const story = extractStoryFolder(file.path);
+      const story = extractStoryFolder(trash ? pathFromTrash(file.path) : file.path);
       if (!story) continue;
+      // Group by original location, but keep actions inside Trash.
+      if (trash) story.path = pathInTrash(story.path);
       let row = folderMap.get(story.path);
       if (!row) {
         row = {
@@ -293,6 +296,7 @@ function getDayBoundsUtc(dateStr, timeZone) {
 
     return {
       ok: true,
+      counts,
       folders: folders.map((f) => ({
         ...f,
         mtime: f.mtime.toISOString(),
@@ -300,11 +304,10 @@ function getDayBoundsUtc(dateStr, timeZone) {
     };
   });
 
-  ipcMain.handle('vault:getFlatFiles', (_evt, { chatId, sortField = 'size', sortDirection = 'desc' } = {}) => {
+  ipcMain.handle('vault:getFlatFiles', (_evt, { chatId, trash = false, sortField = 'size', sortDirection = 'desc' } = {}) => {
     const db = resolveDb(chatId);
     if (!db) return { ok: false, files: [] };
-    const all = db.getAll();
-    const files = visibleFiles(all);
+    const { files, counts } = flatListing(db, trash);
 
     files.sort((a, b) => {
       let cmp = 0;
@@ -325,6 +328,7 @@ function getDayBoundsUtc(dateStr, timeZone) {
     const folderTags = db.folderTagsIndex();
     return {
       ok: true,
+      counts,
       files: files.map((e) => serializeEntry(db, e, folderTags)),
     };
   });

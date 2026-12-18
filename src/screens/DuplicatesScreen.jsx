@@ -7,6 +7,7 @@ import {
   isOriginalSmallerThanConflict,
   sortDuplicateGroups,
 } from '../utils/duplicateListView';
+import { formatVaultEditError } from '../utils/vaultEditError';
 import { useDialog } from '../context/DialogContext';
 import { useI18n } from '../context/I18nContext';
 import { useToast } from '../context/ToastContext';
@@ -80,7 +81,7 @@ function build_initial_selection_state(group_list) {
 
 export function DuplicatesScreen({ onBack, currentFolder }) {
   const { t } = useI18n();
-  const { prompt, confirm } = useDialog();
+  const { prompt, confirm, alert } = useDialog();
   const { showToast } = useToast();
   const [group_list, set_group_list] = useState([]);
   const [summary_state, set_summary_state] = useState({ groupCount: 0, fileCount: 0 });
@@ -272,13 +273,15 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
     try {
       const result_data = await vault_api?.renameFile(member_item.messageId, clean_name);
       if (!result_data?.ok) {
-        const error_message = result_data?.error || t('errorGeneric');
-        set_error_text(error_message);
-        showToast(error_message, { variant: 'error' });
+        alert(t('renameResultErrorTitle'), t('renameResultFailed', {
+          name: current_name,
+          reason: formatVaultEditError(t, result_data?.error),
+        }));
         return;
       }
 
-      const next_path = `${parent_folder_path(member_item.path)}${clean_name}`;
+      if (!result_data.changed) return;
+      const next_path = result_data.path;
       set_group_list((previous_groups) =>
         previous_groups.map((group_item) => ({
           ...group_item,
@@ -289,10 +292,12 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
           ),
         })),
       );
+      showToast(t('renameResultSuccess'));
     } catch (error_object) {
-      const error_message = String(error_object?.message || error_object || t('errorGeneric'));
-      set_error_text(error_message);
-      showToast(error_message, { variant: 'error' });
+      alert(t('renameResultErrorTitle'), t('renameResultFailed', {
+        name: current_name,
+        reason: formatVaultEditError(t, error_object),
+      }));
     }
   }
 
@@ -390,7 +395,7 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
   }
 
   return (
-    <div className="gd-settings flex min-h-0 flex-1 flex-col overflow-hidden p-4">
+    <div className="gd-settings flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)] p-4">
       <section className="gd-settings-group shrink-0 !mb-0 relative z-20">
         <div className="gd-settings-card !overflow-visible">
           <div className="flex flex-col gap-2.5 p-3">
@@ -495,7 +500,7 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
             </div>
 
             {visible_duplicate_ids.length > 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--gd-border)] pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="text-sm text-[var(--gd-text-secondary)]">
                   {selected_message_ids.length > 0
                     ? t('duplicatesSelectedRatio', {
@@ -729,8 +734,8 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
                 </div>
 
                 {is_open ? (
-                  <div className="border-t border-[var(--gd-border)]">
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-xs text-[var(--gd-text-secondary)] bg-[var(--gd-card)]/50">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 bg-[var(--gd-surface-elevated)] px-4 py-2 text-xs text-[var(--gd-text-secondary)]">
                       <div className="flex items-center gap-3">
                         <label className="inline-flex items-center gap-2">
                           <input

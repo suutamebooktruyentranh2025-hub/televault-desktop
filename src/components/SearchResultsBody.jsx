@@ -187,7 +187,7 @@ export function SearchResultsBody({
       ) : (
         <table className="w-full table-fixed border-collapse text-sm">
           <thead>
-            <tr className="border-b border-[var(--gd-border)] text-left text-xs font-medium text-[var(--gd-text-secondary)]">
+            <tr className="bg-[var(--gd-surface-elevated)] text-left text-xs font-medium text-[var(--gd-text-secondary)]">
               <th className="w-12 px-3 py-2" />
               <th className="px-3 py-2">{t('colName')}</th>
               <th className="hidden w-52 px-3 py-2 md:table-cell whitespace-nowrap">{t('colModified')}</th>
@@ -273,7 +273,7 @@ export function SearchResultsBody({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {(onPrevious || onNext) && (
-        <div className="flex shrink-0 items-center justify-end gap-3 border-b border-[var(--gd-border)] px-4 py-2 text-xs text-[var(--gd-text-secondary)]">
+        <div className="flex shrink-0 items-center justify-end gap-3 px-4 py-2 text-xs text-[var(--gd-text-secondary)]">
           <button type="button" onClick={onPrevious} disabled={!onPrevious} className="rounded px-2 py-1 hover:bg-[var(--gd-hover)] disabled:opacity-40">
             {t('vaultSearchPrevious')}
           </button>

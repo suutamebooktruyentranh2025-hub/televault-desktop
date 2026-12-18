@@ -1,9 +1,25 @@
 import { useState, useRef, useEffect } from 'react';
+import { TooltipButton } from './TooltipButton';
 import { useI18n } from '../context/I18nContext';
 import { formatSpeed, formatDate } from '../utils/format';
+import { IconChevronRight } from './DriveIcons';
+
+function SyncSectionButton({ children, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[var(--gd-primary-light)] px-2.5 text-xs font-semibold text-[var(--gd-primary)] transition-colors hover:bg-[var(--gd-surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--gd-primary)]"
+    >
+      {children}
+      <span aria-hidden="true"><IconChevronRight className="h-3.5 w-3.5" /></span>
+    </button>
+  );
+}
 
 export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'right' }) {
   const { t } = useI18n();
+  const title = t('syncOverviewTitle');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
 
@@ -32,16 +48,16 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
   return (
     <div className="relative inline-block" ref={containerRef}>
       {/* Trigger Button */}
-      <button
+      <TooltipButton
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        title={tooltip}
+        tooltip={tooltip}
         className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all cursor-pointer ${
           isOpen
             ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] ring-2 ring-[var(--gd-primary)]/30'
             : 'text-[var(--gd-text-secondary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)]'
         }`}
-        aria-label={tooltip}
+        aria-label={title}
         aria-expanded={isOpen}
       >
         {overallStatus === 'syncing' && (
@@ -51,7 +67,7 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
           </svg>
         )}
 
-        {overallStatus === 'synced' && (
+        {(overallStatus === 'synced' || overallStatus === 'idle') && (
           <svg className="h-[18px] w-[18px] text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
             <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
             <polyline points="9 13 11.5 15.5 15 11" />
@@ -103,18 +119,18 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
             {totalPending > 99 ? '99+' : totalPending}
           </span>
         )}
-      </button>
+      </TooltipButton>
 
       {/* Sync Details Popover */}
       {isOpen && (
         <div
-          className={`absolute ${align === 'left' ? 'left-0' : 'right-0'} top-10 z-50 mt-1 w-80 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-4 shadow-xl backdrop-blur-md`}
+          className={`absolute ${align === 'left' ? 'left-0' : 'right-0'} top-full z-50 mt-2 w-88 rounded-2xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-4 shadow-xl`}
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-[var(--gd-border)] pb-3">
             <div>
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--gd-text-secondary)]">
-                {t('syncOverviewTitle')}
+              <h2 className="text-sm font-semibold text-[var(--gd-text)]">
+                {title}
               </h2>
               <div className="mt-1 flex items-center gap-1.5">
                 <span
@@ -132,7 +148,7 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
                       : 'bg-zinc-300 dark:bg-zinc-600'
                   }`}
                 />
-                <span className="text-sm font-medium text-[var(--gd-text)]">
+                <span className="text-xs text-[var(--gd-text-secondary)]">
                   {tooltip}
                 </span>
               </div>
@@ -142,7 +158,7 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
               type="button"
               onClick={() => setIsOpen(false)}
               className="rounded-md p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] transition-colors cursor-pointer"
-              aria-label="Close"
+              aria-label={t('close')}
             >
               <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="18" y1="6" x2="6" y2="18" />
@@ -153,8 +169,8 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
 
           <div className="mt-3 space-y-3">
             {/* Google Drive Block */}
-            <div className="rounded-lg border border-[var(--gd-border)] bg-black/5 p-3 dark:bg-white/5">
-              <div className="flex items-center justify-between">
+            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] p-3">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <svg className="h-4 w-4 text-blue-500" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M7.71 3.5 1.15 15l3.43 6 6.55-11.5z" opacity="0.8" />
@@ -166,16 +182,14 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
                   </span>
                 </div>
                 {onNavigateSection && (
-                  <button
-                    type="button"
+                  <SyncSectionButton
                     onClick={() => {
                       setIsOpen(false);
                       onNavigateSection('gdrive');
                     }}
-                    className="text-[11px] font-medium text-[var(--gd-primary)] hover:underline cursor-pointer"
                   >
-                    {t('syncOpenGDrive')} →
-                  </button>
+                    {t('syncOpenGDrive')}
+                  </SyncSectionButton>
                 )}
               </div>
 
@@ -230,8 +244,8 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
             </div>
 
             {/* Local Folder Sync Block */}
-            <div className="rounded-lg border border-[var(--gd-border)] bg-black/5 p-3 dark:bg-white/5">
-              <div className="flex items-center justify-between">
+            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] p-3">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <svg className="h-4 w-4 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
@@ -241,16 +255,14 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
                   </span>
                 </div>
                 {onNavigateSection && (
-                  <button
-                    type="button"
+                  <SyncSectionButton
                     onClick={() => {
                       setIsOpen(false);
-                      onNavigateSection('settings');
+                      onNavigateSection('settings', { settingsTab: 'storage' });
                     }}
-                    className="text-[11px] font-medium text-[var(--gd-primary)] hover:underline cursor-pointer"
                   >
-                    {t('syncOpenSettings')} →
-                  </button>
+                    {t('syncOpenSettings')}
+                  </SyncSectionButton>
                 )}
               </div>
 

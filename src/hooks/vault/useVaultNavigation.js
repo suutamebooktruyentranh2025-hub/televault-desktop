@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../../constants/vaultConstants';
+import { normalizeSettingsTab } from '../../utils/settingsTabs';
 
 export function sectionTitle(section, t, isTrash, vaultView = 'files') {
   if (section === 'dashboard') return t('dashboardTitle');
@@ -25,11 +26,29 @@ export function parentFolderOfPath(path) {
 export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
   const [section, setSectionState] = useState(() => localStorage.getItem('televault_section') || 'vault');
   const [vaultView, setVaultView] = useState('files'); // 'files' | 'duplicates'
+  const [settingsTab, setSettingsTabState] = useState(() => {
+    try {
+      return normalizeSettingsTab(localStorage.getItem('televault_settings_tab'));
+    } catch {
+      return 'appearance';
+    }
+  });
 
-  const setSection = useCallback((nextSection) => {
+  const setSettingsTab = useCallback((tabId) => {
+    const next = normalizeSettingsTab(tabId);
+    setSettingsTabState(next);
+    try {
+      localStorage.setItem('televault_settings_tab', next);
+    } catch {}
+  }, []);
+
+  const setSection = useCallback((nextSection, options) => {
     setSectionState(nextSection);
     setVaultView('files');
-  }, []);
+    if (nextSection === 'settings' && options?.settingsTab) {
+      setSettingsTab(options.settingsTab);
+    }
+  }, [setSettingsTab]);
 
   useEffect(() => {
     localStorage.setItem('televault_section', section);
@@ -159,6 +178,10 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
 
   const trash_breadcrumbs = useMemo(() => {
     const crumbs = [{ label: t('navTrash'), path: trash_root }];
+    if (vault.browseScope === 'files' || vault.browseScope === 'stories') {
+      crumbs.push({ label: t(vault.browseScope === 'files' ? 'scopeFiles' : 'scopeStories'), path: null });
+      return crumbs;
+    }
     if (!vault.currentFolder?.startsWith(trash_root) || vault.currentFolder === trash_root) {
       return crumbs;
     }
@@ -171,7 +194,7 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
       });
     }
     return crumbs;
-  }, [t, trash_root, vault.currentFolder]);
+  }, [t, trash_root, vault.currentFolder, vault.browseScope]);
 
   const showSearch = (section === 'vault' && !isTrash && vaultView !== 'duplicates') || section === 'shared-vault';
   const sharedChatId = section === 'shared-vault' ? sharedVaults.activeVaultId : null;
@@ -247,6 +270,8 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
   return {
     section,
     setSection,
+    settingsTab,
+    setSettingsTab,
     vaultView,
     setVaultView,
     searchQuery: search?.query || '',

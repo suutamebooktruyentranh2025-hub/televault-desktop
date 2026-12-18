@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { TooltipButton } from './TooltipButton';
 import { useI18n } from '../context/I18nContext';
 import {
   IconAdd,
@@ -41,7 +42,6 @@ export function DriveSidebar({
   onSignOut,
   floodWaitSec = 0,
   syncStatus,
-  onNavigateSection,
 }) {
   const { t, locale } = useI18n();
   const trash_root = trashFolder || DEFAULT_TRASH_FOLDER;
@@ -69,7 +69,7 @@ export function DriveSidebar({
         <span className="text-[22px] font-normal text-[var(--gd-text)]">{t('appName')}</span>
         <DriveSyncIndicator
           syncStatus={syncStatus}
-          onNavigateSection={onNavigateSection || onSectionChange}
+          onNavigateSection={onSectionChange}
           align="left"
         />
       </div>
@@ -161,14 +161,14 @@ export function DriveSidebar({
                 {t('navSharedWithMe')}
               </div>
               {onDiscoverSharedVaults && (
-                <button
+                <TooltipButton
                   type="button"
                   className="rounded p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)]"
-                  title={t('refreshList')}
+                  tooltip={t('refreshList')}
                   onClick={onDiscoverSharedVaults}
                 >
                   <IconRefresh className="h-3 w-3" />
-                </button>
+                </TooltipButton>
               )}
             </div>
             {sharedVaults.map((vault) => (

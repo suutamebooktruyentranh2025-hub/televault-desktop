@@ -108,7 +108,7 @@ export function GDriveFolderTree({
   return (
     <div className="gd-folder-tree flex flex-col h-full min-w-0 border-r border-[var(--gd-border)] bg-[var(--gd-surface)]">
       {/* Tree Search & Ignored Filter */}
-      <div className="p-2 border-b border-[var(--gd-border)] shrink-0 flex flex-col gap-1.5">
+      <div className="flex shrink-0 flex-col gap-1.5 p-2">
         <div className="relative flex items-center">
           <input
             type="text"

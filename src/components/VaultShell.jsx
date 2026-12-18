@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { TooltipButton } from './TooltipButton';
 import { DriveSidebar } from './DriveSidebar';
 import { DriveBreadcrumb } from './DriveBreadcrumb';
 import { DriveTopBar } from './DriveTopBar';
@@ -45,7 +46,7 @@ import { BrowseScopeDropdown } from './BrowseScopeDropdown';
 
 export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccount, onAddAccount, floodWaitSec = 0 }) {
   const { t, locale } = useI18n();
-  const { prompt, confirm } = useDialog();
+  const { prompt, confirm, alert } = useDialog();
   const { showToast } = useToast();
   const vault = useVault({ rootLabel: t('navVault') });
   const sharedVaults = useSharedVaults();
@@ -61,6 +62,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const actions = useVaultActions({
     t,
     confirm,
+    alert,
     prompt,
     showToast,
     vault,
@@ -218,7 +220,6 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             navigation.setVaultView('files');
           }}
           className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface)] px-2.5 text-xs font-medium text-[var(--gd-text)] transition-colors hover:bg-[var(--gd-surface-hover)] hover:border-[var(--gd-primary)] hover:text-[var(--gd-primary)]"
-          title={t('back')}
         >
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <line x1="19" y1="12" x2="5" y2="12" />
@@ -291,54 +292,63 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   if (isVaultSection && navigation.vaultView !== 'duplicates') {
     topBarRightContent = (
       <div className="flex items-center gap-1.5">
+        <BrowseScopeDropdown
+          scope={vault.browseScope}
+          isTrash={navigation.isTrash}
+          onSelectScope={(scope) => {
+            if (scope !== vault.browseScope) selection.clearSelection();
+            vault.setBrowseScope(scope);
+          }}
+        />
         {!navigation.isTrash && (
           <>
-            <BrowseScopeDropdown scope={vault.browseScope} onSelectScope={vault.setBrowseScope} />
             <TagSelectDropdown tagFilter={tagFilter} />
-            <button
+            <TooltipButton
               type="button"
               onClick={() => navigation.setVaultView('duplicates')}
-              title={t('navDuplicates')}
+              tooltip={t('navDuplicates')}
+              tooltipClassName="md:hidden"
               className="flex items-center gap-1.5 rounded-full border border-[var(--gd-border)] px-3 py-1 text-xs font-medium text-[var(--gd-text-secondary)] transition-colors hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] cursor-pointer"
             >
               <IconDuplicate className="h-4 w-4 shrink-0" />
               <span className="hidden md:inline">{t('navDuplicates')}</span>
-            </button>
+            </TooltipButton>
             {vaultRescanBusy ? (
               <div className="flex items-center gap-1.5 rounded-full bg-[var(--gd-primary)] text-white pl-2.5 pr-1 py-0.5 text-xs font-semibold shadow-xs">
                 <IconRefresh className="h-3.5 w-3.5 shrink-0 animate-spin text-white" />
                 <span className="text-white">
                   {rescanProgress > 0 ? t('rescanVaultProgress', { n: rescanProgress }) : t('rescanVaultBusy')}
                 </span>
-                <button
+                <TooltipButton
                   type="button"
                   onClick={handleCancelRescan}
-                  title={t('rescanVaultCancel')}
+                  tooltip={t('rescanVaultCancel')}
                   className="flex items-center justify-center rounded-full p-1 text-white/80 hover:bg-white/20 hover:text-white transition-colors cursor-pointer"
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <line x1="18" y1="6" x2="6" y2="18" />
                     <line x1="6" y1="6" x2="18" y2="18" />
                   </svg>
-                </button>
+                </TooltipButton>
               </div>
             ) : (
-              <button
+              <TooltipButton
                 type="button"
                 onClick={handleRescanVault}
-                title={t('rescanVaultTooltip')}
+                tooltip={t('rescanVaultTooltip')}
+                aria-label={t('rescanVaultButton')}
                 className="flex items-center gap-1.5 rounded-full bg-[var(--gd-primary)] hover:opacity-90 text-white px-3 py-1 text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-98"
               >
                 <IconRefresh className="h-3.5 w-3.5 shrink-0 text-white" />
                 <span className="hidden md:inline">{t('rescanVaultButton')}</span>
-              </button>
+              </TooltipButton>
             )}
           </>
         )}
         <div className="mx-0.5 h-4 w-[1px] bg-[var(--gd-border)]" />
-        <button
+        <TooltipButton
           type="button"
-          title={t('viewList')}
+          tooltip={t('viewList')}
           onClick={() => vault.viewMode !== 'list' && vault.toggleViewMode()}
           className={`rounded-full p-1.5 transition-colors ${
             vault.viewMode === 'list'
@@ -347,10 +357,10 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           }`}
         >
           <IconListView className="h-4 w-4" />
-        </button>
-        <button
+        </TooltipButton>
+        <TooltipButton
           type="button"
-          title={t('viewGrid')}
+          tooltip={t('viewGrid')}
           onClick={() => vault.viewMode !== 'grid' && vault.toggleViewMode()}
           className={`rounded-full p-1.5 transition-colors ${
             vault.viewMode === 'grid'
@@ -359,7 +369,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           }`}
         >
           <IconGridView className="h-4 w-4" />
-        </button>
+        </TooltipButton>
       </div>
     );
   } else if (isSharedSection) {
@@ -377,33 +387,34 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             <span className="text-white">
               {rescanProgress > 0 ? t('rescanVaultProgress', { n: rescanProgress }) : t('rescanVaultBusy')}
             </span>
-            <button
+            <TooltipButton
               type="button"
               onClick={handleCancelRescan}
-              title={t('rescanVaultCancel')}
+              tooltip={t('rescanVaultCancel')}
               className="flex items-center justify-center rounded-full p-1 text-white/80 hover:bg-white/20 hover:text-white transition-colors cursor-pointer"
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="18" y1="6" x2="6" y2="18" />
                 <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
-            </button>
+            </TooltipButton>
           </div>
         ) : (
-          <button
+          <TooltipButton
             type="button"
             onClick={handleRescanVault}
-            title={t('rescanVaultTooltip')}
+            tooltip={t('rescanVaultTooltip')}
+            aria-label={t('rescanVaultButton')}
             className="flex items-center gap-1.5 rounded-full bg-[var(--gd-primary)] hover:opacity-90 text-white px-3 py-1 text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-98"
           >
             <IconRefresh className="h-3.5 w-3.5 shrink-0 text-white" />
             <span className="hidden md:inline">{t('rescanVaultButton')}</span>
-          </button>
+          </TooltipButton>
         )}
         <div className="mx-0.5 h-4 w-[1px] bg-[var(--gd-border)]" />
-        <button
+        <TooltipButton
           type="button"
-          title={t('viewList')}
+          tooltip={t('viewList')}
           onClick={() => vault.viewMode !== 'list' && vault.toggleViewMode()}
           className={`rounded-full p-1.5 transition-colors ${
             vault.viewMode === 'list'
@@ -412,10 +423,10 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           }`}
         >
           <IconListView className="h-4 w-4" />
-        </button>
-        <button
+        </TooltipButton>
+        <TooltipButton
           type="button"
-          title={t('viewGrid')}
+          tooltip={t('viewGrid')}
           onClick={() => vault.viewMode !== 'grid' && vault.toggleViewMode()}
           className={`rounded-full p-1.5 transition-colors ${
             vault.viewMode === 'grid'
@@ -424,7 +435,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           }`}
         >
           <IconGridView className="h-4 w-4" />
-        </button>
+        </TooltipButton>
       </div>
     );
   }
@@ -496,8 +507,8 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             selection.clearSelection();
             vault.goTo(folder);
           }}
-          onSectionChange={(next) => {
-            navigation.setSection(next);
+          onSectionChange={(next, options) => {
+            navigation.setSection(next, options);
             navigation.clearSearch();
             if (next === 'shared-vault' || navigation.section === 'shared-vault') {
               selection.clearSelection();
@@ -522,10 +533,6 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           onSignOut={onSignOut}
           floodWaitSec={floodWaitSec}
           syncStatus={navigation.syncStatus}
-          onNavigateSection={(sec) => {
-            navigation.setSection(sec);
-            navigation.clearSearch();
-          }}
         />
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -712,9 +719,8 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           onCancel={() => actions.setMoveDialog(null)}
           onConfirm={async (destination) => {
             const moveFn = actions.moveDialog.onConfirm;
-            recordRecentMoveFolder(destination);
             actions.setMoveDialog(null);
-            await moveFn(destination);
+            if (await moveFn(destination)) recordRecentMoveFolder(destination);
           }}
         />
       )}

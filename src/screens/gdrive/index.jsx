@@ -11,7 +11,6 @@ import { GDriveLiveScanFeed } from './components/GDriveLiveScanFeed';
 import { GDriveSettingsDrawer } from './components/GDriveSettingsDrawer';
 import { GDriveLiveActivityStrip } from './components/GDriveLiveActivityStrip';
 import {
-  resolveGDriveTargetLabel,
   resolveGDriveHeaderMode,
   mapTabToWorkspace,
   resolveGDriveHeaderSlot,
@@ -56,7 +55,6 @@ export function GDriveSyncScreen() {
     handleScanNow,
     handleTogglePause,
     syncTargetChatId,
-    isSharedSyncStore,
     handleSyncTargetChange,
     syncTargets,
     vaultRescanBusy,
@@ -121,6 +119,7 @@ export function GDriveSyncScreen() {
     showGDrivePicker,
     handleAddGDriveSubs,
     folderExplorer,
+    repairBusy,
     scanBusy,
     liveScannedItems,
     handleAbortScan,
@@ -183,11 +182,6 @@ export function GDriveSyncScreen() {
     );
   }
 
-  const targetLabel = resolveGDriveTargetLabel(
-    syncTargetChatId,
-    syncTargets,
-    t('gdriveSyncTargetPersonal'),
-  );
   const headerMode = resolveGDriveHeaderMode({
     isScanning,
     isSyncing,
@@ -237,13 +231,14 @@ export function GDriveSyncScreen() {
       ) : (
         <>
           {/* Unified Workspace Header */}
-          <div className="shrink-0 border-b border-[var(--gd-border)] bg-[var(--gd-surface)] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-[var(--gd-surface)] px-4 pb-3 pt-1">
             {/* Left: 2 Primary Workspace Tabs */}
-            <div className="flex items-center gap-1.5 text-xs shrink-0">
+            <div className="flex shrink-0 items-end gap-0.5 text-xs" role="group" aria-label={t('gdriveSection')}>
               <button
                 type="button"
                 onClick={() => selectWorkspaceTab('cache')}
-                className={`h-9 px-3.5 rounded-xl border transition-all cursor-pointer flex items-center gap-2 ${
+                aria-pressed={workspaceTab === 'cache'}
+                className={`flex h-9 cursor-pointer items-center gap-2 whitespace-nowrap rounded-t-lg border border-b-2 px-3.5 transition-colors ${
                   workspaceTab === 'cache'
                     ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
                     : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
@@ -269,7 +264,8 @@ export function GDriveSyncScreen() {
               <button
                 type="button"
                 onClick={() => selectWorkspaceTab('activity')}
-                className={`h-9 px-3.5 rounded-xl border transition-all cursor-pointer flex items-center gap-2 ${
+                aria-pressed={workspaceTab === 'activity'}
+                className={`flex h-9 cursor-pointer items-center gap-2 whitespace-nowrap rounded-t-lg border border-b-2 px-3.5 transition-colors ${
                   workspaceTab === 'activity'
                     ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
                     : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
@@ -292,38 +288,14 @@ export function GDriveSyncScreen() {
               </button>
             </div>
 
-            {/* Right: Target Pill, Optional Secondary Scan, Single Tier-1 Primary CTA, Settings Gear */}
+            {/* Right: Optional Secondary Scan, Single Tier-1 Primary CTA, Settings Gear */}
             <div className="flex items-center gap-2 shrink-0">
-              {/* Target Vault Pill */}
-              <div className="relative group/tip hidden md:block">
-                <button
-                  type="button"
-                  onClick={() => setShowSettingsDrawer(true)}
-                  className="h-9 px-3 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-bg)] hover:bg-[var(--gd-surface-hover)] text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] inline-flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
-                  <span className="max-w-[160px] truncate font-medium">{targetLabel}</span>
-                </button>
-                <FloatingTooltip label={t('gdriveTargetVaultTooltip')} />
-              </div>
-
-              {isSharedSyncStore && (
-                <div className="relative group/tip hidden lg:block">
-                  <span className="h-9 px-2.5 rounded-xl border border-[var(--gd-primary)]/30 bg-[var(--gd-primary-light)] text-[var(--gd-primary)] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap">
-                    <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-                    </svg>
-                    <span>{t('gdriveSharedProgressBadge')}</span>
-                  </span>
-                  <FloatingTooltip label={t('gdriveSharedProgressTooltip')} />
-                </div>
-              )}
-
               {/* Secondary Scan Button (shown alongside Start Sync or Resume) */}
               {(headerMode === 'start-sync' || headerMode === 'resume') && (
                 <div className="relative group/tip">
                   <button
                     type="button"
+                    disabled={repairBusy}
                     onClick={handleScanNow}
                     aria-label={t('gdriveScanAllTitle')}
                     className="h-9 px-3 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text)] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -331,7 +303,7 @@ export function GDriveSyncScreen() {
                     <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                     </svg>
-                    <span className="hidden sm:inline">{t('gdriveBtnScanDrive')}</span>
+                    <span className="hidden sm:inline">{t(repairBusy ? 'gdriveRepairBusy' : 'gdriveBtnScanDrive')}</span>
                   </button>
                   <FloatingTooltip label={t('gdriveScanAllTitle')} />
                 </div>
@@ -359,8 +331,9 @@ export function GDriveSyncScreen() {
                     aria-label={t('gdriveTooltipPause')}
                     className="h-9 px-3.5 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M10 9v6m4-6v6" />
+                    <svg className="h-5 w-5 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="6" y="5" width="4" height="14" rx="1.25" />
+                      <rect x="14" y="5" width="4" height="14" rx="1.25" />
                     </svg>
                     <span>{t('gdriveStatsPause')}</span>
                   </button>
@@ -402,6 +375,7 @@ export function GDriveSyncScreen() {
                 <div className="relative group/tip">
                   <button
                     type="button"
+                    disabled={repairBusy}
                     onClick={handleScanNow}
                     aria-label={t('gdriveScanAllTitle')}
                     className="h-9 px-3.5 rounded-xl bg-[var(--gd-primary)] hover:opacity-90 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity cursor-pointer shadow-xs"
@@ -409,7 +383,7 @@ export function GDriveSyncScreen() {
                     <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                     </svg>
-                    <span>{t('gdriveBtnScanDrive')}</span>
+                    <span>{t(repairBusy ? 'gdriveRepairBusy' : 'gdriveBtnScanDrive')}</span>
                   </button>
                   <FloatingTooltip label={t('gdriveScanAllTitle')} />
                 </div>
@@ -526,7 +500,7 @@ export function GDriveSyncScreen() {
             {workspaceTab === 'activity' && (
               <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
                 {/* Unified Segmented Filter Bar */}
-                <div className="shrink-0 px-3 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--gd-surface-elevated)] px-3 py-2 text-xs">
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"

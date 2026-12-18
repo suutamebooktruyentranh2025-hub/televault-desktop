@@ -6,34 +6,35 @@ function registerFileOpHandlers(ipcMain, ctx, requireVault) {
   let activeMoveController = null;
 
   async function handleMoveEntries(messageIds, folders, destFolder) {
+    const controller = new AbortController();
     try {
       const vault = requireVault();
-      if (activeMoveController) {
-        activeMoveController.abort();
-      }
-      activeMoveController = new AbortController();
-      const { signal } = activeMoveController;
+      activeMoveController?.abort();
+      activeMoveController = controller;
+      const { signal } = controller;
 
       const onProgress = (progress) => {
-        broadcastMoveProgress({ ...progress, active: true });
+        if (activeMoveController === controller) broadcastMoveProgress({ ...progress, active: true });
       };
 
       const result = await vault.moveEntries(messageIds, folders, destFolder, onProgress, signal);
       broadcastVaultChanged();
-      broadcastMoveProgress({
-        active: false,
-        completed: Boolean(result?.ok),
-        cancelled: Boolean(result?.cancelled),
-        current: result?.completed || 0,
-        total: result?.total || 0,
-      });
+      if (activeMoveController === controller) {
+        broadcastMoveProgress({
+          active: false,
+          completed: Boolean(result?.ok),
+          cancelled: Boolean(result?.cancelled),
+          current: result?.completed || 0,
+          total: result?.total || 0,
+        });
+      }
       return result;
     } catch (e) {
-      broadcastMoveProgress({ active: false, error: String(e.message || e) });
+      if (activeMoveController === controller) broadcastMoveProgress({ active: false, error: String(e.message || e) });
       if (e instanceof FolderMoveException) return { ok: false, error: 'into_descendant' };
       return { ok: false, error: String(e.message || e) };
     } finally {
-      activeMoveController = null;
+      if (activeMoveController === controller) activeMoveController = null;
     }
   }
   ipcMain.handle('vault:createFolder', async (_evt, { parentFolder, name }) => {
@@ -55,12 +56,14 @@ function registerFileOpHandlers(ipcMain, ctx, requireVault) {
       const vault = requireVault();
       const db = ctx.getDb();
       const entry = db.getByMessageId(messageId);
-      if (!entry) return { ok: false, error: 'not_found' };
+      if (!entry) return { ok: false, error: 'rename_source_missing' };
       const parent = entry.path.slice(0, entry.path.lastIndexOf('/') + 1);
-      const clean = String(newName || '').trim().replace(/[/\\]/g, '');
-      await vault.renameFile(messageId, `${parent}${clean}`);
-      broadcastVaultChanged();
-      return { ok: true };
+      const clean = String(newName || '').replace(/[/\\]/g, '').trim();
+      if (!clean) return { ok: false, error: 'rename_invalid_name' };
+      const path = `${parent}${clean}`;
+      const changed = await vault.renameFile(messageId, path);
+      if (changed) broadcastVaultChanged();
+      return { ok: true, changed, path };
     } catch (e) {
       return { ok: false, error: String(e.message || e) };
     }
@@ -121,10 +124,11 @@ function registerFileOpHandlers(ipcMain, ctx, requireVault) {
         });
       }
       for (const f of folders) await vault.trashFolder(f);
-      broadcastVaultChanged();
       return { ok: true };
     } catch (e) {
-      return { ok: false, error: String(e.message || e) };
+      return { ok: false, failedPath: e.result?.failedPath, error: String(e.message || e) };
+    } finally {
+      broadcastVaultChanged();
     }
   });
 
@@ -133,10 +137,11 @@ function registerFileOpHandlers(ipcMain, ctx, requireVault) {
       const vault = requireVault();
       if (messageIds.length) await vault.restoreEntries(messageIds);
       for (const f of folders) await vault.restoreFolder(f);
-      broadcastVaultChanged();
       return { ok: true };
     } catch (e) {
-      return { ok: false, error: String(e.message || e) };
+      return { ok: false, failedPath: e.result?.failedPath, error: String(e.message || e) };
+    } finally {
+      broadcastVaultChanged();
     }
   });
 

@@ -9,7 +9,6 @@ import { useToast } from '../context/ToastContext';
 import { AdminContactLinks } from '../components/AdminContactLinks';
 import { UpdateChecker } from '../components/updater/UpdateChecker';
 import { ThemeCardPicker } from '../components/ThemeCardPicker';
-import { normalizeSettingsTab } from '../utils/settingsTabs';
 
 const settingsApi = window.televault?.settings;
 const sessionApi = window.televault?.session;
@@ -61,18 +60,11 @@ function SettingsField({ title, hint, children }) {
   );
 }
 
-export function SettingsScreen({ account, onOpenUpdateModal }) {
+export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelectTab }) {
   const { t, locale, setLocale } = useI18n();
   const { theme, setTheme } = useTheme();
   const { confirm } = useDialog();
   const { showToast } = useToast();
-  const [activeTab, setActiveTab] = useState(() => {
-    try {
-      return normalizeSettingsTab(localStorage.getItem('televault_settings_tab'));
-    } catch {
-      return 'appearance';
-    }
-  });
   const [appVersion, setAppVersion] = useState(() => {
     return typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
   });
@@ -92,14 +84,6 @@ export function SettingsScreen({ account, onOpenUpdateModal }) {
   const [syncVaultFolder, setSyncVaultFolder] = useState('/Sync/');
   const [showInitialSyncDialog, setShowInitialSyncDialog] = useState(false);
   const [initialSyncStats, setInitialSyncStats] = useState({ localCount: 0, remoteCount: 0 });
-
-  const handleSelectTab = (tabId) => {
-    const next = normalizeSettingsTab(tabId);
-    setActiveTab(next);
-    try {
-      localStorage.setItem('televault_settings_tab', next);
-    } catch {}
-  };
 
   const load = useCallback(async () => {
     const ver = (await window.televault?.updater?.getVersion?.()) || (await window.televault?.gdrive?.getAppVersion?.());
@@ -260,7 +244,7 @@ export function SettingsScreen({ account, onOpenUpdateModal }) {
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)]">
       {/* Unified h-9 Header Bar */}
-      <div className="shrink-0 border-b border-[var(--gd-border)] bg-[var(--gd-surface)] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-[var(--gd-surface)] px-4 pb-3 pt-1">
         <div className="flex items-center gap-1.5 text-xs overflow-x-auto">
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
@@ -268,7 +252,7 @@ export function SettingsScreen({ account, onOpenUpdateModal }) {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => handleSelectTab(tab.id)}
+                onClick={() => onSelectTab(tab.id)}
                 className={`h-9 px-3.5 rounded-xl border transition-all cursor-pointer inline-flex items-center gap-2 whitespace-nowrap ${
                   active
                     ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
@@ -339,12 +323,12 @@ export function SettingsScreen({ account, onOpenUpdateModal }) {
         {activeTab === 'storage' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
             <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
-              <div className="px-4 py-3 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)]">
+              <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
                   {t('settingsSectionStorage')}
                 </h2>
               </div>
-              <div className="gd-settings-card border-0 rounded-none">
+              <div>
                 <SettingsField title={t('settingsAutoResume')}>
                   <div className="gd-settings-toggle-row">
                     <p className="gd-settings-row-hint">{t('settingsAutoResumeHint')}</p>
@@ -400,12 +384,12 @@ export function SettingsScreen({ account, onOpenUpdateModal }) {
             </div>
 
             <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
-              <div className="px-4 py-3 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)]">
+              <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
                   {t('settingsSectionSync')}
                 </h2>
               </div>
-              <div className="gd-settings-card border-0 rounded-none">
+              <div>
                 <SettingsField title={t('syncFolder')}>
                   <div className="gd-settings-path-row">
                     <div className="gd-settings-path-field">{syncFolder || t('syncFolderNone')}</div>
@@ -465,12 +449,12 @@ export function SettingsScreen({ account, onOpenUpdateModal }) {
         {activeTab === 'backup' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
             <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
-              <div className="px-4 py-3 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)]">
+              <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
                   {t('settingsSectionBackup')}
                 </h2>
               </div>
-              <div className="gd-settings-card border-0 rounded-none">
+              <div>
                 <SettingsField title={t('settingsSectionBackup')} hint={t('settingsBackupHint')}>
                   <div className="flex flex-col gap-3">
                     <label className="flex items-start gap-2 text-sm text-[var(--gd-text)]">
@@ -531,7 +515,7 @@ export function SettingsScreen({ account, onOpenUpdateModal }) {
         {activeTab === 'account' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
             <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
-              <div className="px-4 py-3 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)]">
+              <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
                   {t('settingsSectionAccount')}
                 </h2>

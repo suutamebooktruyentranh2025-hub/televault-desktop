@@ -501,7 +501,13 @@ class GDriveApi {
 
           if (this.rateLimiter) this.rateLimiter.reportSuccess();
 
-          const data = Buffer.concat(chunks).toString('utf8');
+          let data;
+          try {
+            data = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+          } catch {
+            reject(new Error('Google Drive returned invalid UTF-8. Please retry the scan.'));
+            return;
+          }
           try {
             const json = JSON.parse(data);
             if (json.error) {

@@ -177,6 +177,7 @@ contextBridge.exposeInMainWorld('televault', {
     toggleSubscription: (driveId, enabled) => ipcRenderer.invoke('gdrive:toggleSubscription', { driveId, enabled }),
     getSubscriptions: () => ipcRenderer.invoke('gdrive:getSubscriptions'),
     checkConnection: () => ipcRenderer.invoke('gdrive:checkConnection'),
+    repairPaths: (token) => ipcRenderer.invoke('gdrive:repairPaths', token),
     scanNow: (opts) => ipcRenderer.invoke('gdrive:scanNow', opts),
     abortScan: () => ipcRenderer.invoke('gdrive:abortScan'),
     startSync: () => ipcRenderer.invoke('gdrive:startSync'),

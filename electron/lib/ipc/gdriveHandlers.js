@@ -2,6 +2,9 @@ const { shell, app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { isInTrash } = require('@televault/core');
+const { planRepairs, applyRepairs } = require('../gdrive/pathRepair');
+const { broadcastVaultChanged } = require('./vault/vaultShared');
+const { createHash } = require('node:crypto');
 const { safeBroadcast } = require('./vaultHandlers');
 
 /**
@@ -159,10 +162,33 @@ function registerGDriveHandlers(ipcMain, ctx) {
     return { ok: true, subscriptions: db.gdriveSubscriptionsAll() };
   });
 
+  let repairing = false;
+  ipcMain.handle('gdrive:repairPaths', async (_evt, token) => {
+    const svc = ctx.getGDriveSyncService();
+    if (!svc?.vault || svc._syncInProgress || repairing) return { busy: true };
+    const plan = planRepairs(svc);
+    const digest = createHash('sha256')
+      .update(JSON.stringify([ctx.getActiveAccountId?.(), svc.vault.chatId, plan.items]))
+      .digest('hex');
+    if (!token) return { token: digest, count: plan.items.length, total: plan.total };
+    if (token !== digest) return { stale: true };
+    repairing = true;
+    try {
+      const result = await applyRepairs(svc, plan);
+      if (result.completed) {
+        broadcastVaultChanged();
+        broadcastGDriveChanged();
+      }
+      return result;
+    } finally {
+      repairing = false;
+    }
+  });
+
   ipcMain.handle('gdrive:scanNow', async (_evt, opts = {}) => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'Service not available' };
-    if (svc._syncInProgress) {
+    if (repairing || svc._syncInProgress) {
       return { ok: false, error: 'Đang trong quá trình quét hoặc đồng bộ Google Drive.' };
     }
 

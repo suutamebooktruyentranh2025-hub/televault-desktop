@@ -61,3 +61,20 @@ test('GDriveApi._get preserves multi-byte UTF-8 Vietnamese characters across chu
   assert.equal(result.files[2].name, 'Thanh Kiếm Biến Hình T03.cbz');
   assert.equal(result.files[3].name, 'Thiên Tử Truyền Kỳ 5 Chap 181-200.cbz');
 });
+
+test('Drive rejects malformed UTF-8 before a damaged name reaches the cache', async (t) => {
+  const original = https.request;
+  t.after(() => { https.request = original; });
+  https.request = (_, callback) => {
+    const request = new EventEmitter();
+    request.end = () => {
+      const response = new PassThrough();
+      response.statusCode = 200;
+      callback(response);
+      response.end(Buffer.from('{"name":"\xc3"}', 'latin1'));
+    };
+    return request;
+  };
+  const api = new GDriveApi({ auth: { getValidToken: async () => 'test' } });
+  await assert.rejects(api._get('https://example.com/files'), /UTF-8/);
+});

@@ -29,6 +29,12 @@ const { runMultiPartUpload } = require('./multiPartUpload');
 const { runMultiPartDownload } = require('./multiPartDownload');
 const { evictCacheIfNeeded } = require('./cacheEvictor');
 
+function validateUploadPath(destPath) {
+  if (/\uFFFD|[\uD800-\uDFFF]/u.test(destPath)) {
+    throw new Error('Tên tệp hoặc thư mục bị lỗi Unicode. Hãy sửa tên trước khi tải lên.');
+  }
+}
+
 /** Stall timeout ported from TeleVault-elpideus upload.py */
 const STALL_TIMEOUT_MS = 120 * 1000;
 
@@ -137,7 +143,7 @@ class VaultService {
   async _editCaption(messageId, caption, signal) {
     if (!messageId || messageId <= 0) return;
     await this._paceEdit(signal);
-    if (signal?.aborted) return;
+    if (signal?.aborted) return false;
     await this.client.invoke({
       _: 'editMessageCaption',
       chat_id: this.chatId,
@@ -149,7 +155,7 @@ class VaultService {
   async _editMessageText(messageId, text, signal) {
     if (!messageId || messageId <= 0) return;
     await this._paceEdit(signal);
-    if (signal?.aborted) return;
+    if (signal?.aborted) return false;
     await this.client.invoke({
       _: 'editMessageText',
       chat_id: this.chatId,
@@ -161,6 +167,47 @@ class VaultService {
     });
   }
 
+  async _editWithRecovery(messageId, edit, signal) {
+    try {
+      return await edit();
+    } catch (error) {
+      if (!isMessageNotFoundError(error)) throw error;
+    }
+
+    if (signal?.aborted) return false;
+    const target = { chat_id: this.chatId, message_id: messageId };
+    let message;
+    try {
+      message = await this.client.invoke({ _: 'getMessage', ...target });
+    } catch (error) {
+      if (isMessageNotFoundError(error)) {
+        throw Object.assign(new Error('move_telegram_message_missing'), { code: 404 });
+      }
+      throw error;
+    }
+
+    if (message?.id !== messageId || message?.chat_id !== this.chatId) {
+      throw Object.assign(new Error('move_telegram_message_missing'), { code: 404 });
+    }
+    if (signal?.aborted) return false;
+    const properties = await this.client.invoke({ _: 'getMessageProperties', ...target });
+    if (signal?.aborted) return false;
+    if (properties?.can_be_edited === false) {
+      throw Object.assign(new Error('move_telegram_not_editable'), { code: 403 });
+    }
+    if (properties?.can_be_edited !== true) {
+      throw Object.assign(new Error('move_telegram_edit_unavailable'), { code: 400 });
+    }
+    try {
+      return await edit();
+    } catch (error) {
+      if (isMessageNotFoundError(error)) {
+        throw Object.assign(new Error('move_telegram_edit_unavailable'), { code: 400 });
+      }
+      throw error;
+    }
+  }
+
   /** @param {import('@televault/core').VaultEntry} entry */
   async _syncEntryMetadata(entry) {
     if (!entry || !entry.messageId || entry.messageId <= 0) return;
@@ -169,22 +216,27 @@ class VaultService {
     else await this._editCaption(entry.messageId, payload);
   }
 
-  async renameFile(messageId, newPath) {
-    const entry = this.db.getAll().find((e) => e.messageId === messageId);
-    if (!entry) throw new Error('Entry not found');
-    const updated = copyEntry(entry, { path: newPath });
-    try {
-      await this._syncEntryMetadata(updated);
-      this.db.upsert(updated);
-    } catch (e) {
-      if (isMessageNotFoundError(e)) {
-        console.warn(`[VaultService renameFile] Message ${messageId} not found on Telegram. Removing stale entry.`);
-        this.db.delete(messageId);
-      } else {
-        throw e;
-      }
+  async renameFile(messageId, newPath, expected = null) {
+    const entries = expected && this.db.getEntriesByPath
+      ? [...this.db.getEntriesByPath(expected.vaultPath), ...this.db.getEntriesByPath(newPath)]
+      : this.db.getAll();
+    const entry = entries.find((e) => e.messageId === messageId);
+    if (!entry || (expected && (entry.path !== expected.vaultPath || entry.sha256 !== expected.sha256))) {
+      throw new Error('rename_source_missing');
     }
+    if (entry.path === newPath) return false;
+    if (entries.some((other) => other.path === newPath)) throw new Error('rename_target_exists');
+    if (expected) {
+      // A shared Vault index can lag behind edits made on another device.
+      const message = await this.client.invoke({ _: 'getMessage', chat_id: this.chatId, message_id: messageId });
+      const remote = this.channel.entryFromMessage(message);
+      if (!remote || encodeCaption(remote) !== encodeCaption(entry)) throw new Error('rename_source_changed');
+    }
+    const updated = copyEntry(entry, { path: newPath });
+    await this._editWithRecovery(messageId, () => this._syncEntryMetadata(updated));
+    this.db.upsert(updated);
     this.onChange();
+    return true;
   }
 
   async ensureFolderMarker(folderPath, tags) {
@@ -343,7 +395,8 @@ class VaultService {
     onProgress?.({ done: 0, total, percent: 0 });
     for (const id of messageIds) {
       const entry = all.find((e) => e.messageId === id);
-      if (!entry || isInTrash(entry.path)) {
+      if (!entry || isTrashFolder(entry.path)) throw new Error('move_source_missing');
+      if (isInTrash(entry.path)) {
         done += 1;
         onProgress?.({ done, total, percent: total > 0 ? Math.round((done / total) * 100) : 100 });
         continue;
@@ -373,15 +426,17 @@ class VaultService {
   }
 
   async trashFolder(folder) {
-    if (isTrashFolder(folder) || isInTrash(folder)) {
-      await this.deleteFolderPermanently(folder);
-      return;
+    if (folder === '/' || !folder.endsWith('/') || isTrashFolder(folder) || isInTrash(folder)) {
+      throw new Error('move_source_missing');
     }
     await this.ensureTrashFolder();
-    const all = this.db.getAll();
-    const paths = all.map((e) => e.path);
-    const dest = uniqueVaultPath(pathInTrash(folder), paths);
-    await this.renameFolder(folder, dest);
+    await this._moveTrashFolder(folder, pathInTrash(folder));
+  }
+
+  async _moveTrashFolder(folder, destination) {
+    const parent = destination.slice(0, destination.lastIndexOf('/', destination.length - 2) + 1);
+    const result = await this.moveFolder(folder, parent);
+    if (!result.ok) throw Object.assign(new Error(result.error || 'move_source_missing'), { result });
   }
 
   async deleteFolderPermanently(folder) {
@@ -403,11 +458,7 @@ class VaultService {
   }
 
   async restoreFolder(folder) {
-    const all = this.db.getAll();
-    const paths = all.map((e) => e.path);
-    let dest = uniqueVaultPath(pathFromTrash(folder), paths);
-    if (!dest.endsWith('/')) dest = `${dest}/`;
-    await this.renameFolder(folder, dest);
+    await this._moveTrashFolder(folder, pathFromTrash(folder));
   }
 
   async createFolder(folderPath) {
@@ -431,6 +482,7 @@ class VaultService {
     const ids = steps.map(([op, args]) => this.db.journalAdd(op, args));
     let completed = 0;
     let cancelled = false;
+    let failure;
 
     for (let i = 0; i < steps.length; i += 1) {
       if (signal?.aborted) {
@@ -456,8 +508,17 @@ class VaultService {
       });
 
       try {
-        await this._applyJournalStep(op, args, signal);
+        if (await this._applyJournalStep(op, args, signal) === false) {
+          cancelled = true;
+          for (const id of ids.slice(i)) this.db.journalRemove(id);
+          break;
+        }
       } catch (e) {
+        if (op === 'moveEntry') {
+          failure = { error: String(e?.message || e), failedPath: args.sourcePath };
+          for (const id of ids.slice(i)) this.db.journalRemove(id);
+          break;
+        }
         if (isMessageNotFoundError(e)) {
           console.warn('[VaultService _runJournaled] Message not found on Telegram, pruning local record:', args);
           if (args?.messageId) {
@@ -472,50 +533,38 @@ class VaultService {
     }
 
     this.onChange();
-    return { ok: !cancelled, cancelled, completed, total };
+    return { ok: !cancelled && !failure, cancelled, completed, total, ...failure };
   }
 
   async _applyJournalStep(op, args, signal) {
     switch (op) {
+      case 'moveEntry':
       case 'editCaption': {
         const messageId = args.messageId;
         const caption = args.caption;
         const decoded = decodeCaption(messageId, caption);
-        try {
-          if (messageId > 0) {
-            if (decoded && isDir(decoded)) {
-              try {
-                await this._editMessageText(messageId, caption, signal);
-              } catch (err) {
-                const msg = String(err?.message || '').toLowerCase();
-                if (msg.includes('content_type') || msg.includes('caption')) {
-                  await this._editCaption(messageId, caption, signal);
-                } else {
-                  throw err;
-                }
-              }
-            } else {
-              try {
-                await this._editCaption(messageId, caption, signal);
-              } catch (err) {
-                const msg = String(err?.message || '').toLowerCase();
-                if (msg.includes('content_type') || msg.includes('text') || msg.includes('message is not')) {
-                  await this._editMessageText(messageId, caption, signal);
-                } else {
-                  throw err;
-                }
-              }
-            }
-          }
-          if (decoded) this.db.upsert(decoded);
-        } catch (e) {
-          if (isMessageNotFoundError(e)) {
-            console.warn(`[VaultService] Message ${messageId} not found on Telegram, pruning from local DB`);
-            if (messageId) this.db.delete(messageId);
-          } else {
-            throw e;
+        if (messageId > 0) {
+          const isDirectory = decoded && isDir(decoded);
+          const edit = () => isDirectory
+            ? this._editMessageText(messageId, caption, signal)
+            : this._editCaption(messageId, caption, signal);
+          try {
+            const edited = op === 'moveEntry' ? await this._editWithRecovery(messageId, edit, signal) : await edit();
+            if (edited === false) return false;
+          } catch (err) {
+            if (isMessageNotFoundError(err)) throw err;
+            const msg = String(err?.message || '').toLowerCase();
+            const wrongContentType = msg.includes('content_type') || (isDirectory
+              ? msg.includes('caption')
+              : msg.includes('text') || msg.includes('message is not'));
+            if (!wrongContentType) throw err;
+            const edited = isDirectory
+              ? await this._editCaption(messageId, caption, signal)
+              : await this._editMessageText(messageId, caption, signal);
+            if (edited === false) return false;
           }
         }
+        if (decoded) this.db.upsert(decoded);
         break;
       }
       case 'delete': {
@@ -583,6 +632,7 @@ class VaultService {
     const total = items.length;
     let completed = 0;
     let cancelled = false;
+    let failure;
 
     for (const item of items) {
       if (activeSignal?.aborted) {
@@ -601,10 +651,24 @@ class VaultService {
           if (decoded) name = entryName(decoded);
         }
         onProgress?.({ current: completed + 1, total, name, phase: 'resuming' });
-        await this._applyJournalStep(item.op, item.args, activeSignal);
+        if (await this._applyJournalStep(item.op, item.args, activeSignal) === false) {
+          cancelled = true;
+          if (activeSignal?.pruneOnAbort) {
+            for (const remaining of this.db.journalPending()) this.db.journalRemove(remaining.id);
+          }
+          break;
+        }
         this.db.journalRemove(item.id);
         completed += 1;
       } catch (e) {
+        if (item.op === 'moveEntry' || item.op === 'editCaption') {
+          if (isMessageNotFoundError(e) || [400, 403].includes(e?.code)) {
+            this.db.journalRemove(item.id);
+            failure ??= { error: String(e?.message || e), failedPath: item.args.sourcePath };
+            continue;
+          }
+          throw e;
+        }
         if (isMessageNotFoundError(e)) {
           console.warn('[VaultService resumePendingJournal] Message not found, pruning journal item and local entry:', item);
           this.db.journalRemove(item.id);
@@ -621,7 +685,7 @@ class VaultService {
       this._activeJournalController = null;
     }
     if (completed > 0) this.onChange();
-    return { ok: !cancelled, cancelled, completed, total };
+    return { ok: !cancelled && !failure, cancelled, completed, total, ...failure };
   }
 
   async renameFolder(from, to, onProgress, signal) {
@@ -667,26 +731,31 @@ class VaultService {
     const byId = Object.fromEntries(all.map((e) => [e.messageId, e]));
     const normalizedDest = destFolder.endsWith('/') ? destFolder : `${destFolder}/`;
     const steps = [];
+    const localUpdates = [];
+    const folderUpdates = [];
+
+    const planMove = (entry, dest) => {
+      const updated = copyEntry(entry, { path: dest });
+      if (entry.messageId <= 0) {
+        localUpdates.push(updated);
+      } else {
+        steps.push(['moveEntry', {
+          messageId: entry.messageId,
+          sourcePath: entry.path,
+          caption: encodeCaption(updated),
+        }]);
+      }
+    };
 
     for (const messageId of messageIds) {
       const entry = byId[messageId];
-      if (!entry || isDir(entry)) continue;
+      if (!entry || isDir(entry)) return { ok: false, completed: 0, error: 'move_source_missing' };
       const name = entry.path.slice(entry.path.lastIndexOf('/') + 1);
       let dest = `${normalizedDest}${name}`;
+      if (dest === entry.path) continue;
       if (paths.includes(dest)) dest = uniqueVaultPath(dest, paths);
       paths.push(dest);
-      const updated = copyEntry(entry, { path: dest });
-      if (messageId <= 0) {
-        this.db.upsert(updated);
-      } else {
-        steps.push([
-          'editCaption',
-          {
-            messageId,
-            caption: encodeCaption(updated),
-          },
-        ]);
-      }
+      planMove(entry, dest);
     }
 
     for (const folder of folders) {
@@ -694,36 +763,47 @@ class VaultService {
       let to = `${normalizedDest}${name}/`;
       if (to === folder) continue;
       if (to.startsWith(folder)) throw new FolderMoveException('intoDescendant');
-      if (paths.includes(to)) {
-        to = uniqueVaultPath(to, paths);
-        if (!to.endsWith('/')) to = `${to}/`;
+      // A folder may exist only as a prefix, without a Telegram marker.
+      const occupied = new Set(paths.map((path) => path.normalize('NFC')));
+      const restoring = isInTrash(folder) && pathFromTrash(folder) === to;
+      const conflict = restoring
+        ? planFolderRename(all, folder, to).some(({ newPath }) => occupied.has(newPath.normalize('NFC')))
+        : paths.some((path) => path.normalize('NFC').startsWith(to.normalize('NFC')));
+      if (conflict) {
+        const desired = to.slice(0, -1);
+        let suffix = 1;
+        do {
+          to = `${desired} (${suffix++})/`;
+        } while (paths.some((path) => path.normalize('NFC').startsWith(to.normalize('NFC'))));
       }
       paths.push(to);
-      this.db.renameFolderTagsPath(folder, to);
+      const localStart = localUpdates.length;
       const folderSteps = planFolderRename(all, folder, to);
-      for (const s of folderSteps) {
-        const entry = byId[s.messageId];
-        if (!entry) continue;
-        const updated = copyEntry(entry, { path: s.newPath });
-        if (s.messageId <= 0) {
-          this.db.upsert(updated);
-        } else {
-          steps.push([
-            'editCaption',
-            {
-              messageId: s.messageId,
-              caption: encodeCaption(updated),
-            },
-          ]);
-        }
+      if (folderSteps.length === 0) {
+        return { ok: false, completed: 0, error: 'move_source_missing', failedPath: folder };
       }
+      for (const step of folderSteps) planMove(byId[step.messageId], step.newPath);
+      folderUpdates.push({ from: folder, to, after: steps.length, entries: localUpdates.splice(localStart) });
     }
 
-    if (steps.length === 0) {
+    if (signal?.aborted) return { ok: false, cancelled: true, completed: 0, total: steps.length };
+    const result = steps.length > 0
+      ? await this._runJournaled(steps, onProgress, signal)
+      : { ok: true, completed: 0, total: 0 };
+
+    const completedFolders = folderUpdates.filter(({ after }) => after <= result.completed);
+    const confirmedLocalEntries = completedFolders.flatMap(({ entries }) => entries);
+    if (result.ok) confirmedLocalEntries.push(...localUpdates);
+    for (const entry of confirmedLocalEntries) this.db.upsert(entry);
+    for (const { from, to } of completedFolders) this.db.renameFolderTagsPath(from, to);
+    if (confirmedLocalEntries.length > 0 || completedFolders.length > 0) {
       this.onChange();
-      return { ok: true, completed: 0, total: 0 };
     }
-    return await this._runJournaled(steps, onProgress, signal);
+    return {
+      ...result,
+      completed: result.completed + confirmedLocalEntries.length,
+      total: result.total + localUpdates.length + folderUpdates.reduce((count, folder) => count + folder.entries.length, 0),
+    };
   }
 
   async renameTag(from, to) {
@@ -798,6 +878,7 @@ class VaultService {
    * @param {{ metadata?: Record<string, unknown> }} [options]
    */
   async enqueueUpload(localPath, destPath, options = {}) {
+    validateUploadPath(destPath);
     if (!fs.existsSync(localPath)) {
       throw new Error(`File không tồn tại — thử chọn lại: ${localPath}`);
     }
@@ -855,6 +936,7 @@ class VaultService {
   }
 
   async _runUpload(localPath, destPath, report, signal, task) {
+    validateUploadPath(destPath);
     if (!fs.existsSync(localPath)) {
       throw new Error(`File không tồn tại — thử chọn lại: ${localPath}`);
     }

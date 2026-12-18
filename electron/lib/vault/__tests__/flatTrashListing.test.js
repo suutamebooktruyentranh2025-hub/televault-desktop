@@ -35,7 +35,7 @@ test('serializeEntry: includes originalPath for trashed entries and null for nor
   assert.equal(serializedTrashed.originalPath, '/GDrive/Books/Ushio.cbz');
 });
 
-test('flat trash listing logic: extracts all files in trash regardless of nesting depth', () => {
+test('original paths are recoverable for files at every depth of Trash', () => {
   const allEntries = [
     { messageId: 1, path: '/GDrive/Doc.pdf', size: 10 },
     { messageId: 2, path: '/Rác/GDrive/Manga/Volume 1.cbz', size: 20 },
@@ -64,4 +64,43 @@ test('flat trash listing logic: extracts all files in trash regardless of nestin
     '/Deep/Nested/Folder/Sub/item.zip',
     '/root_deleted.txt',
   ]);
+});
+
+test('flat trash views isolate deleted files and group stories by original location', () => {
+  const { registerBrowseHandlers } = require('../../ipc/vault/browseHandlers');
+  const handlers = {};
+  const paths = ['/Books/Series/live.cbz', '/Rác/', '/Rác/Empty/', '/Rác/Books/Series/1.cbz',
+    '/Rác/Books/Series/2.cbz', '/Rác/root.txt', '/Rác/Other/Series/3.cbz'];
+  const db = {
+    getAll: () => paths.map((path, i) => ({ path, messageId: i + 1, size: i, mtime: new Date(0) })),
+    folderTagsIndex: () => ({}),
+  };
+  registerBrowseHandlers({ handle(key, fn) { handlers[key] = fn; } }, { isReady: () => true, getDb: () => db });
+  const files = handlers['vault:getFlatFiles'];
+  const stories = handlers['vault:getFlatStories'];
+  assert.deepEqual(files(null, { trash: true }).files.map(f => f.messageId), [7, 6, 5, 4]);
+  assert.equal(files(null, { trash: true }).files[0].originalPath, '/Other/Series/3.cbz');
+  assert.deepEqual(files(null).files.map(f => f.messageId), [1]);
+  assert.deepEqual(stories(null, { trash: true }).folders.map(f => [f.path, f.totalFiles, f.size]), [
+    ['/Rác/Books/Series/', 2, 7], ['/Rác/Other/Series/', 1, 6],
+  ]);
+  assert.deepEqual(stories(null).folders.map(f => f.path), ['/Books/Series/']);
+});
+
+test('flat views report whether Trash can be emptied even when no rows match', () => {
+  const { registerBrowseHandlers } = require('../../ipc/vault/browseHandlers');
+  const handlers = {};
+  const entries = [{ path: '/Rác/' }, { path: '/active.txt' }];
+  const db = { getAll: () => entries, folderTagsIndex: () => ({}) };
+  registerBrowseHandlers({ handle(key, fn) { handlers[key] = fn; } }, { isReady: () => true, getDb: () => db });
+  const stories = () => handlers['vault:getFlatStories'](null, { trash: true });
+  const files = () => handlers['vault:getFlatFiles'](null, { trash: true });
+  assert.equal(stories().counts.hasTrashItems, false);
+  assert.equal(files().counts.hasTrashItems, false);
+  entries.push({ path: '/Rác/Empty/' });
+  assert.equal(files().files.length, 0);
+  assert.equal(files().counts.hasTrashItems, true);
+  entries.push({ path: '/Rác/book.cbz' });
+  assert.equal(stories().folders.length, 0);
+  assert.equal(stories().counts.hasTrashItems, true);
 });

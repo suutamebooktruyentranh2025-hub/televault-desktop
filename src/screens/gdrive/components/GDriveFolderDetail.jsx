@@ -178,7 +178,7 @@ export function GDriveFolderDetail({
   return (
     <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden bg-[var(--gd-surface)]">
       {/* Unified Toolbar */}
-      <div className="shrink-0 px-3.5 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-surface)] flex items-center justify-between gap-2.5 min-h-[44px]">
+      <div className="flex min-h-[44px] shrink-0 items-center justify-between gap-2.5 bg-[var(--gd-surface)] px-3.5 py-2">
         {/* Left: Back (if not root) + Status Filter */}
         <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
           {selectedFolderId !== 'root' && selectedFolderPath?.length > 1 && (
@@ -210,7 +210,7 @@ export function GDriveFolderDetail({
 
           {/* Include Subfolders Checkbox */}
           <label
-            className="flex items-center gap-1.5 text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] cursor-pointer select-none px-2.5 py-1.5 rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-2xs hover:bg-[var(--gd-surface-hover)] transition-colors shrink-0"
+            className="flex items-center gap-1.5 text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] cursor-pointer select-none px-2.5 py-1.5 transition-colors shrink-0"
             title={t('gdriveCacheIncludeSubfoldersTooltip')}
           >
             <input

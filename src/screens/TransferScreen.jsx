@@ -98,7 +98,7 @@ export function TransferScreen() {
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)]">
       {/* Unified h-9 Header matching Google Drive tab */}
-      <div className="shrink-0 border-b border-[var(--gd-border)] bg-[var(--gd-surface)] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-[var(--gd-surface)] px-4 pb-3 pt-1">
         {/* Left: 2 Soft Primary Tabs */}
         <div className="flex items-center gap-1.5 text-xs shrink-0">
           <button
@@ -202,7 +202,7 @@ export function TransferScreen() {
 
       {/* Slim Live Speed & Progress Strip */}
       {runningCount > 0 && (
-        <div className="shrink-0 px-4 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-xs flex flex-wrap items-center justify-between gap-3">
+        <div className="mx-3 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--gd-surface-elevated)] px-3 py-2 text-xs">
           <div className="flex items-center gap-2 min-w-0">
             <svg className="animate-spin h-4 w-4 text-[var(--gd-primary)] shrink-0" viewBox="0 0 24 24" fill="none">
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
@@ -250,7 +250,7 @@ export function TransferScreen() {
           ) : (
             <div className="flex-1 overflow-y-auto overflow-x-auto">
               <table className="w-full border-collapse text-xs">
-                <thead className="sticky top-0 z-10 bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)] text-left text-[var(--gd-text-secondary)]">
+                <thead className="sticky top-0 z-10 bg-[var(--gd-surface-elevated)] text-left text-[var(--gd-text-secondary)]">
                   <tr>
                     <th className="w-12 px-3 py-2.5" aria-hidden />
                     <th className="px-3 py-2.5 font-medium">{t('transfersColFile')}</th>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { TooltipButton } from './TooltipButton';
 import { useI18n } from '../context/I18nContext';
 import { IconSearch } from './DriveIcons';
 import { TelegramRateLimitBadge } from './TelegramRateLimitBadge';
@@ -27,15 +28,15 @@ function VaultSearchForm({ initialQuery, onSubmit, onClear, t }) {
         placeholder={t('searchHint')}
         className="min-w-0 flex-1 bg-transparent text-xs text-[var(--gd-text)] outline-none placeholder:text-[var(--gd-text-secondary)]"
       />
-      <button
+      <TooltipButton
         type="submit"
         aria-label={t('vaultSearchSubmit')}
-        title={t('vaultSearchSubmit')}
+        tooltip={t('vaultSearchSubmit')}
         disabled={!query.trim()}
         className="shrink-0 rounded-full p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] disabled:opacity-50"
       >
         <IconSearch className="h-4 w-4" />
-      </button>
+      </TooltipButton>
     </form>
   );
 }
@@ -59,7 +60,7 @@ export function DriveTopBar({
   const { t } = useI18n();
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--gd-border)] bg-[var(--gd-surface)] px-4">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-3 bg-[var(--gd-surface)] px-4">
       {selectionBar ? (
         <div className="flex min-w-0 flex-1 items-center justify-between gap-4">
           <div className="min-w-0 flex-1">{selectionBar}</div>
@@ -112,10 +113,10 @@ export function DriveTopBar({
             {rightContent}
 
             {helpAction ? (
-              <button
+              <TooltipButton
                 type="button"
                 onClick={helpAction}
-                title={t('helpButtonTooltip')}
+                tooltip={t('helpButtonTooltip')}
                 className="rounded-full p-1.5 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] transition-colors cursor-pointer"
                 aria-label={t('helpButtonTooltip')}
               >
@@ -124,7 +125,7 @@ export function DriveTopBar({
                   <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
                   <line x1="12" y1="17" x2="12.01" y2="17" />
                 </svg>
-              </button>
+              </TooltipButton>
             ) : null}
           </div>
         </>

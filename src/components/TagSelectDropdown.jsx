@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useI18n } from '../context/I18nContext';
 import { IconLabel } from './DriveIcons';
+import { TooltipButton } from './TooltipButton';
 
 export function TagSelectDropdown({ tagFilter, onCreateTag }) {
   const { t } = useI18n();
@@ -12,6 +13,7 @@ export function TagSelectDropdown({ tagFilter, onCreateTag }) {
   const activeTags = tagFilter?.activeTags || [];
   const foldersByTag = tagFilter?.foldersByTag || {};
   const activeCount = activeTags.length;
+  const tooltip = activeCount > 0 ? `${t('tagsTitle')}: ${activeTags.join(', ')}` : t('tagFilterSelect');
 
   useEffect(() => {
     if (!isOpen) {
@@ -47,10 +49,11 @@ export function TagSelectDropdown({ tagFilter, onCreateTag }) {
   return (
     <div className="relative inline-block" ref={dropdownRef}>
       {/* Trigger button */}
-      <button
+      <TooltipButton
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        title={activeCount > 0 ? `${t('tagsTitle')}: ${activeTags.join(', ')}` : t('tagFilterSelect')}
+        tooltip={isOpen ? undefined : tooltip}
+        aria-label={t('tagFilterSelect')}
         className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer select-none ${
           activeCount > 0
             ? 'border-[var(--gd-primary)] bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold shadow-xs'
@@ -78,7 +81,7 @@ export function TagSelectDropdown({ tagFilter, onCreateTag }) {
         >
           <polyline points="6 9 12 15 18 9" />
         </svg>
-      </button>
+      </TooltipButton>
 
       {/* Dropdown panel */}
       {isOpen && (

@@ -454,6 +454,8 @@ class TelegramCoordinator {
         cancelled: Boolean(result?.cancelled),
         current: result?.completed || 0,
         total: result?.total || 0,
+        error: result?.error,
+        failedPath: result?.failedPath,
       });
       broadcastVaultChanged();
     } catch (e) {
