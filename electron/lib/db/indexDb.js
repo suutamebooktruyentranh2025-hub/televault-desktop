@@ -1,5 +1,6 @@
 const path = require('path');
 const Database = require('better-sqlite3');
+const { createDriveFileFilter, createIgnoredFormatFilter } = require('../gdrive/fileFilters');
 const {
   isInTrash,
   effectiveTagsForPath,
@@ -194,47 +195,13 @@ function rowToEntry(db, r) {
   };
 }
 
-function buildSkippedFilterSql(db, tableAlias = 'c') {
-  let ignoredStr = '';
-  let allowedStr = '';
-  try {
-    const ignoredRow = db.prepare("SELECT value FROM gdrive_state WHERE key = 'ignored_extensions'").get();
-    const allowedRow = db.prepare("SELECT value FROM gdrive_state WHERE key = 'allowed_extensions'").get();
-    ignoredStr = ignoredRow?.value || '';
-    allowedStr = allowedRow?.value || '';
-  } catch {
-    // In case gdrive_state table is missing in older schema migrations
-  }
-
-  const ignoredList = String(ignoredStr)
-    .split(',')
-    .map((s) => s.trim().toLowerCase().replace(/^\./, ''))
-    .filter(Boolean);
-
-  const allowedList = String(allowedStr)
-    .split(',')
-    .map((s) => s.trim().toLowerCase().replace(/^\./, ''))
-    .filter(Boolean);
-
-  const clauses = [
-    `${tableAlias}.mime_type LIKE 'application/vnd.google-apps.%'`,
-  ];
-
-  if (ignoredList.length > 0) {
-    const orLikes = ignoredList
-      .map((ext) => `${tableAlias}.name LIKE '%.${ext.replace(/'/g, "''")}'`)
-      .join(' OR ');
-    clauses.push(`(${orLikes})`);
-  }
-
-  if (allowedList.length > 0) {
-    const orLikes = allowedList
-      .map((ext) => `${tableAlias}.name LIKE '%.${ext.replace(/'/g, "''")}'`)
-      .join(' OR ');
-    clauses.push(`(${tableAlias}.name LIKE '%.%' AND NOT (${orLikes}))`);
-  }
-
-  return `(${clauses.join(' OR ')})`;
+function buildSkippedFilterSql(tableAlias = 'c') {
+  return `(
+    ${tableAlias}.mime_type LIKE 'application/vnd.google-apps.%'
+    OR gdrive_file_skipped(${tableAlias}.name, ${tableAlias}.drive_path,
+      (SELECT value FROM gdrive_state WHERE key = 'ignored_extensions'),
+      (SELECT value FROM gdrive_state WHERE key = 'allowed_extensions'))
+  )`;
 }
 
 /**
@@ -247,6 +214,18 @@ function openIndexDb(dbPath) {
   db.pragma('cache_size = -64000');
   db.pragma('temp_store = MEMORY');
   createSchema(db);
+  let lastIgnored;
+  let lastAllowed;
+  let shouldSync;
+  db.function('gdrive_file_skipped', { deterministic: true }, (name, drivePath, ignored, allowed) => {
+    if (!shouldSync || ignored !== lastIgnored || allowed !== lastAllowed) {
+      lastIgnored = ignored;
+      lastAllowed = allowed;
+      shouldSync = createDriveFileFilter({ ignored: ignored || '', allowed: allowed || '' });
+    }
+    return shouldSync(name, drivePath) ? 0 : 1;
+  });
+
 
   function folderTagsIndex() {
     const rows = db.prepare('SELECT folder_path, tag FROM folder_tags ORDER BY folder_path, tag').all();
@@ -272,7 +251,7 @@ function openIndexDb(dbPath) {
       return folderRollupCache[cacheKey];
     }
 
-    const skippedFilterSql = buildSkippedFilterSql(db, 'd');
+    const skippedFilterSql = buildSkippedFilterSql('d');
     const hideFilter = hideIgnored ? `AND NOT (${skippedFilterSql})` : '';
 
     const folders = db.prepare('SELECT id, parent_id FROM gdrive_cache_nodes WHERE is_folder = 1 AND trashed = 0').all();
@@ -365,6 +344,10 @@ function openIndexDb(dbPath) {
   return {
     close() {
       db.close();
+    },
+
+    gdriveTransaction(callback) {
+      return db.transaction(callback)();
     },
 
     upsert(entry) {
@@ -720,11 +703,12 @@ function openIndexDb(dbPath) {
       })();
     },
 
-    search({ query, tags = [] } = {}) {
+    search({ query, tags = [], ignoredFormats = '' } = {}) {
       const trimmedQuery = query?.trim();
       const hasQuery = Boolean(trimmedQuery);
       const folderTags = folderTagsIndex();
-      let results = this.getAll().filter((e) => !e.path.endsWith('/') && !isInTrash(e.path));
+      const isIgnored = createIgnoredFormatFilter(ignoredFormats);
+      let results = this.getAll().filter((e) => !e.path.endsWith('/') && !isInTrash(e.path) && !isIgnored(e.path));
 
       if (tags.length > 0) {
         results = results.filter((e) => {
@@ -1346,7 +1330,7 @@ function openIndexDb(dbPath) {
     },
 
     gdriveCacheQueryFiles(opts = {}) {
-      const skippedFilterSql = buildSkippedFilterSql(db);
+      const skippedFilterSql = buildSkippedFilterSql();
       const {
         search = '',
         status = 'all',
@@ -1549,7 +1533,7 @@ function openIndexDb(dbPath) {
     },
 
     gdriveCacheSummaryStats() {
-      const skippedFilterSql = buildSkippedFilterSql(db);
+      const skippedFilterSql = buildSkippedFilterSql();
       const row = db.prepare(`
         SELECT 
           COUNT(CASE WHEN c.is_folder = 0 THEN 1 END) AS total_files,
@@ -1707,8 +1691,8 @@ function openIndexDb(dbPath) {
      * Returns files + subfolders of a specific parent with pagination, search, status filter, sorting.
      */
     gdriveCacheFolderChildren(opts = {}) {
-      const skippedFilterSql = buildSkippedFilterSql(db, 'c');
-      const skippedFilterSqlForD = buildSkippedFilterSql(db, 'd');
+      const skippedFilterSql = buildSkippedFilterSql('c');
+      const skippedFilterSqlForD = buildSkippedFilterSql('d');
       const {
         parentId = 'root',
         search = '',
@@ -1935,7 +1919,7 @@ function openIndexDb(dbPath) {
      * @returns {{ files: Array<{ id, name, size, modifiedTime, md5Checksum, drivePath, parentId }> }}
      */
     gdriveCacheSyncFolderFiles(folderId, recursive = false) {
-      const skippedFilterSql = buildSkippedFilterSql(db);
+      const skippedFilterSql = buildSkippedFilterSql();
 
       let sql;
       const params = [];

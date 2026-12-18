@@ -107,9 +107,11 @@ function registerGDriveHandlers(ipcMain, ctx) {
     return { ok: true };
   });
 
-  ipcMain.handle('gdrive:disconnect', (_evt, opts) => {
+  ipcMain.handle('gdrive:disconnect', async (_evt, opts) => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'GDrive service not initialized' };
+    await svc.waitForSyncTarget?.();
+    if (svc !== ctx.getGDriveSyncService()) return { ok: false, error: 'Google Drive session changed' };
     const safeOpts = (opts && typeof opts === 'object') ? opts : {};
     svc.disconnect(safeOpts);
     broadcastGDriveChanged(true);
@@ -308,11 +310,12 @@ function registerGDriveHandlers(ipcMain, ctx) {
   });
 
   ipcMain.handle('gdrive:setFilters', async (_evt, { ignored, allowed }) => {
-    const db = ctx.getDb();
+    const svc = ctx.getGDriveSyncService();
+    await svc?.waitForSyncTarget?.();
+    const db = svc?.db || ctx.getDb();
     if (!db) return { ok: false };
     db.gdriveStateSet('ignored_extensions', ignored || '');
     db.gdriveStateSet('allowed_extensions', allowed || '');
-    const svc = ctx.getGDriveSyncService();
     if (svc && typeof svc.purgeIgnoredQueueItems === 'function') {
       svc.purgeIgnoredQueueItems();
     }
@@ -666,7 +669,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
 
       // Filter by sync service's file extension rules
       const eligible = files.filter((f) => {
-        if (svc && typeof svc._shouldSyncFile === 'function' && !svc._shouldSyncFile(f.name)) return false;
+        if (svc && typeof svc._shouldSyncFile === 'function' && !svc._shouldSyncFile(f.name, f.drivePath)) return false;
         return true;
       });
 
@@ -753,7 +756,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
       if (node.isFolder) return { ok: false, error: 'Cannot enqueue a folder' };
 
       const svc = ctx.getGDriveSyncService();
-      if (svc && typeof svc._shouldSyncFile === 'function' && !svc._shouldSyncFile(node.name)) {
+      if (svc && typeof svc._shouldSyncFile === 'function' && !svc._shouldSyncFile(node.name, node.drivePath)) {
         return { ok: false, error: `Định dạng tệp "${node.name}" nằm trong danh sách bỏ qua (Ignored formats)` };
       }
 
@@ -801,7 +804,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
       const pendingFiles = db.gdriveCacheQueryFiles(queryOpts);
       const eligible = pendingFiles.items.filter((item) => {
         if (item.status !== 'pending' && item.status !== 'error') return false;
-        if (svc && typeof svc._shouldSyncFile === 'function' && !svc._shouldSyncFile(item.name)) return false;
+        if (svc && typeof svc._shouldSyncFile === 'function' && !svc._shouldSyncFile(item.name, item.drivePath)) return false;
         return true;
       });
       const subs = db.gdriveSubscriptionsAll().filter((s) => s.enabled);

@@ -12,6 +12,7 @@ const {
 const { SyncService } = require('../sync/syncService');
 const { registerSyncHandlers } = require('./syncHandlers');
 const { GDriveSyncService } = require('../gdrive/gdriveSyncService');
+const { readVaultIgnoredFormats } = require('../gdrive/sharedGDriveStore');
 const { registerGDriveHandlers } = require('./gdriveHandlers');
 const { registerUpdateHandlers } = require('./updateHandlers');
 
@@ -104,11 +105,13 @@ function registerSessionHandlers(ctx) {
       db: telegram.db,
       vault: telegram.vault,
       rootUserDataPath: ctx.userDataPath,
-      canWriteVault: (chatId) => telegram.sharedVaults?.canWriteVault?.(Number(chatId)) ?? true,
-      listWritableSharedVaultIds: () =>
-        (telegram.sharedVaults?.getDiscoveredVaults?.() || [])
-          .filter((v) => v.canWrite !== false)
-          .map((v) => v.chatId),
+      canWriteVault: (chatId) => telegram.sharedVaults?.canWriteVault?.(Number(chatId)) === true,
+      listWritableSharedVaultIds: async () => {
+        const manager = telegram.sharedVaults;
+        if (!manager) return [];
+        await manager.discover();
+        return manager.getDiscoveredVaults().filter((v) => v.canWrite === true).map((v) => v.chatId);
+      },
       getPersonalVault: () => telegram.vault,
       resolveVault: async (chatId) => {
         if (chatId == null || chatId === '') {
@@ -177,12 +180,23 @@ function registerSessionHandlers(ctx) {
     },
   });
 
+  function getVaultIgnoredFormats(chatId) {
+    if (chatId == null) return undefined;
+    if (String(gdriveSyncService?.vault?.chatId) === String(chatId)) {
+      const configured = gdriveSyncService.db?.gdriveStateGet('ignored_extensions');
+      if (configured != null) return configured;
+    }
+    return readVaultIgnoredFormats(ctx.userDataPath, chatId);
+  }
+
   registerVaultHandlers(ipcMain, {
     getDb: () => telegram.db,
     getVault: () => telegram.vault,
     getQueue: () => telegram.queue,
     getChannel: () => telegram.channel,
     getChatId: () => telegram.chatId,
+    getIgnoredFormats: () => getVaultIgnoredFormats(telegram.vault?.chatId ?? telegram.chatId)
+      ?? telegram.db?.gdriveStateGet('ignored_extensions', ''),
     getSharedVaults: () => telegram.sharedVaults,
     isReady: () => phase === 'ready' && Boolean(telegram.db),
     guardUpload,
@@ -193,6 +207,7 @@ function registerSessionHandlers(ctx) {
     getSharedVaults: () => telegram.sharedVaults,
     getClient: () => telegram.client,
     getDb: () => telegram.db,
+    getIgnoredFormats: getVaultIgnoredFormats,
     getQueue: () => telegram.queue,
     isReady: () => telegram.syncComplete ?? false,
   });
@@ -204,10 +219,10 @@ function registerSessionHandlers(ctx) {
   });
 
   const { broadcastGDriveChanged, broadcastGDriveProgress } = registerGDriveHandlers(ipcMain, {
-    getDb: () => telegram.db,
+    getDb: () => gdriveSyncService?.db || telegram.db,
     getGDriveSyncService: () => {
       if (gdriveSyncService) return gdriveSyncService;
-      if (telegram?.db) {
+      if (telegram?.db && telegram.vault) {
         gdriveSyncService = createGDriveSyncService();
         gdriveSyncService.startPolling().catch((err) => console.error('[gdrive startPolling failed]', err));
         return gdriveSyncService;
@@ -514,9 +529,13 @@ function registerSessionHandlers(ctx) {
       zip_path = `${zip_path}.televault-backup.zip`;
     }
 
+    const driveService = gdriveSyncService;
     try {
-      // Prefer a consistent on-disk snapshot: pause Drive polling briefly.
-      gdriveSyncService?.stopPolling?.();
+      await driveService?.waitForSyncTarget();
+      if ((accountManager.getActiveAccountId() || 'default') !== account_id) {
+        throw new Error('backup_account_changed');
+      }
+      driveService?.stopPolling();
       const result = await createAppBackupArchive({
         accountDir: account_dir,
         userDataPath: ctx.userDataPath,
@@ -524,12 +543,13 @@ function registerSessionHandlers(ctx) {
         zipPath: zip_path,
         includeSessions: Boolean(includeSessions),
         appVersion: app.getVersion(),
+        gdriveVaultChatIds: [telegram.vault?.chatId, driveService?.vault?.chatId].filter(Boolean),
       });
-      gdriveSyncService?.startPolling?.()?.catch((err) => console.error('[gdrive startPolling failed]', err));
       return { ok: true, path: result.zipPath, includesSessions: result.includesSessions };
     } catch (e) {
-      gdriveSyncService?.startPolling?.()?.catch((err) => console.error('[gdrive startPolling failed]', err));
       return { ok: false, error: String(e.message || e) };
+    } finally {
+      driveService?.startPolling().catch((err) => console.error('[gdrive startPolling failed]', err));
     }
   });
 

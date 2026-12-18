@@ -27,6 +27,45 @@ test('shouldSyncFileName unit tests', () => {
   assert.equal(shouldSyncFileName('no_ext', { allowed: 'cbz, cbr' }), true);
 });
 
+test('Drive filters skip macOS metadata by name or parent path', () => {
+  assert.equal(shouldSyncFileName('.DS_Store'), false);
+  assert.equal(shouldSyncFileName('._Batman - Three Jokers.jpg', { allowed: 'jpg' }), false);
+  assert.equal(shouldSyncFileName('Batman.jpg', { drivePath: '/Comics/__MACOSX/nested/Batman.jpg' }), false);
+  assert.equal(shouldSyncFileName('Batman.jpg', { drivePath: '/Comics/__MACOSX backup/Batman.jpg' }), true);
+
+  const db = openIndexDb(':memory:');
+  try {
+    const paths = ['/Comics/.DS_Store', '/Comics/._Batman.jpg', '/Comics/__MACOSX/Batman.jpg', '/Comics/Batman.jpg'];
+    db.gdriveCacheNodesUpsertBatch(paths.map((drivePath, i) => ({
+      id: String(i),
+      name: path.posix.basename(drivePath),
+      mimeType: 'application/octet-stream',
+      drivePath,
+    })));
+    assert.equal(db.gdriveCacheQueryFiles({ status: 'skipped' }).total, 3);
+    assert.deepEqual(db.gdriveCacheQueryFiles({ status: 'pending' }).items.map((item) => item.drivePath), [paths[3]]);
+  } finally {
+    db.close();
+  }
+});
+
+test('Vault search applies only configured formats and preserves stored files', () => {
+  const db = openIndexDb(':memory:');
+  try {
+    const paths = ['/Comics/.DS_Store', '/Comics/._Batman.jpg', '/Comics/__MACOSX/Batman.jpg', '/Comics/Batman.jpg', '/Comics/Batman.PDF'];
+    paths.forEach((filePath, i) => db.upsert({
+      messageId: i + 1, path: filePath, sha256: 'hash', size: 1, mtime: new Date(),
+    }));
+    const ignoredFormats = '.DS_Store, ._*, __MACOSX, .pdf';
+    assert.equal(db.search({ query: 'Comics' }).length, 5);
+    assert.deepEqual(db.search({ query: 'Comics', ignoredFormats }).map((item) => item.path), [paths[3]]);
+    assert.deepEqual(db.search({ query: '._', ignoredFormats }), []);
+    assert.equal(db.getAll().length, 5);
+  } finally {
+    db.close();
+  }
+});
+
 test('gdriveCacheQueryFiles and gdriveCacheSummaryStats with ignored_extensions', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-ignored-test-'));
   const dbPath = path.join(tmpDir, 'test.db');

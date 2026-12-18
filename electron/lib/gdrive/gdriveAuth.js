@@ -16,6 +16,7 @@ class GDriveAuth {
     this.db = db;
     this.onAuthUrl = onAuthUrl || null;
     this._active_authorization = false;
+    this._authorizationGeneration = 0;
     this._pending_auth = null;
     this.currentAuthUrl = null;
   }
@@ -44,7 +45,14 @@ class GDriveAuth {
     }
   }
 
+  setDb(db) {
+    if (this.db === db) return;
+    this.db = db;
+    if (this._active_authorization) this.cancelAuthorization();
+  }
+
   cancelAuthorization(reason = 'Đã hủy phiên xác thực Google Drive') {
+    this._authorizationGeneration += 1;
     if (this._pending_auth) {
       const pending = this._pending_auth;
       this._pending_auth = null;
@@ -76,10 +84,15 @@ class GDriveAuth {
       }
     }
 
+    const generation = ++this._authorizationGeneration;
     this._active_authorization = true;
     try {
       const expected_state = crypto.randomBytes(16).toString('hex');
       const { port, code } = await this._listenForCode(expected_state);
+      void code.catch(() => {});
+      if (generation !== this._authorizationGeneration) {
+        return { ok: false, error: 'cancelled' };
+      }
       const redirectUri = `http://localhost:${port}`;
 
       const authUrl = `${AUTH_URL}?client_id=${encodeURIComponent(clientId)}`
@@ -100,26 +113,29 @@ class GDriveAuth {
       } catch (e) {
         return { ok: false, error: String(e.message || e) };
       }
+      if (generation !== this._authorizationGeneration) return { ok: false, error: 'cancelled' };
 
       // Exchange code for tokens
       const tokens = await this._exchangeCode(authCode, redirectUri);
+      if (generation !== this._authorizationGeneration) return { ok: false, error: 'cancelled' };
       if (!tokens.ok) return tokens;
 
+      const email = await this._fetchEmail(tokens.access_token);
+      if (generation !== this._authorizationGeneration) return { ok: false, error: 'cancelled' };
       this.db.gdriveTokenSet('access_token', tokens.access_token);
       this.db.gdriveTokenSet('refresh_token', tokens.refresh_token);
       this.db.gdriveTokenSet('expiry', tokens.expiry);
 
       // Get user email
-      const email = await this._fetchEmail(tokens.access_token);
       if (email) this.db.gdriveTokenSet('email', email);
 
       return { ok: true, email };
     } finally {
-      this._active_authorization = false;
-      this._pending_auth = null;
-      this.currentAuthUrl = null;
-      if (typeof this.onAuthUrl === 'function') {
-        this.onAuthUrl(null);
+      if (generation === this._authorizationGeneration) {
+        this._active_authorization = false;
+        this._pending_auth = null;
+        this.currentAuthUrl = null;
+        if (typeof this.onAuthUrl === 'function') this.onAuthUrl(null);
       }
     }
   }
@@ -138,6 +154,7 @@ class GDriveAuth {
   }
 
   async _refreshAccessToken() {
+    const db = this.db;
     const clientId = this.clientId;
     const clientSecret = this.clientSecret;
     const refreshToken = this.refreshToken;
@@ -153,6 +170,7 @@ class GDriveAuth {
     }).toString();
 
     const data = await this._post(TOKEN_URL, body);
+    if (this.db !== db || this.refreshToken !== refreshToken) throw new Error('Google Drive session changed');
     if (data.error) throw new Error(`Token refresh failed: ${data.error_description || data.error}`);
 
     this.db.gdriveTokenSet('access_token', data.access_token);
@@ -165,6 +183,7 @@ class GDriveAuth {
   }
 
   disconnect({ keepCredentials = true } = {}) {
+    if (this._active_authorization) this.cancelAuthorization();
     if (keepCredentials && typeof this.db.gdriveTokenDelete === 'function') {
       this.db.gdriveTokenDelete('access_token');
       this.db.gdriveTokenDelete('refresh_token');
@@ -180,9 +199,16 @@ class GDriveAuth {
    * @returns {Promise<{ port: number, code: Promise<string> }>}
    */
   _listenForCode(expected_state) {
-    return new Promise((resolve) => {
+    const generation = this._authorizationGeneration;
+    return new Promise((resolve, reject) => {
       const server = http.createServer();
+      server.once('error', reject);
       server.listen(0, '127.0.0.1', () => {
+        if (generation !== this._authorizationGeneration) {
+          server.close();
+          reject(new Error('Google Drive authorization cancelled'));
+          return;
+        }
         const port = server.address().port;
         let settled = false;
         let timeout = null;

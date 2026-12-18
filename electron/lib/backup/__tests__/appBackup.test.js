@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { openIndexDb } = require('../../db/indexDb');
+const { getSharedGDriveDbPath } = require('../../gdrive/sharedGDriveStore');
 const {
   sanitizeDbCopyForSafeBackup,
   createAppBackupArchive,
@@ -45,6 +46,55 @@ function makeAccountFixture(root_dir) {
 
   return { account_dir, db_path, api_path, root_dir };
 }
+
+test('backup restores per-Vault Drive progress and includes OAuth only with sessions', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-bak-vault-'));
+  try {
+    const fixture = makeAccountFixture(root);
+    const chatId = '-100500';
+    const sourcePath = getSharedGDriveDbPath(root, chatId);
+    fs.mkdirSync(path.dirname(sourcePath), { recursive: true });
+    const db = openIndexDb(sourcePath);
+    db.gdriveSyncQueueAdd({
+      driveFileId: 'queued',
+      fileName: 'file.txt',
+      drivePath: '/file.txt',
+      vaultPath: '/file.txt',
+      size: 10,
+      modifiedTime: '2026-01-01T00:00:00Z',
+    });
+    db.gdriveTokenSet('refresh_token', 'fixture-vault-token');
+    db.close();
+
+    for (const includeSessions of [false, true]) {
+      const destRoot = path.join(root, String(includeSessions));
+      const zipPath = `${destRoot}.zip`;
+      await createAppBackupArchive({
+        accountDir: fixture.account_dir,
+        accountId: 'acc1',
+        userDataPath: root,
+        zipPath,
+        includeSessions,
+        gdriveVaultChatIds: [chatId, Number(chatId)],
+      });
+      await restoreAppBackupArchive({
+        accountDir: path.join(destRoot, 'accounts', 'acc1'),
+        accountId: 'acc1',
+        userDataPath: destRoot,
+        zipPath,
+      });
+      const restored = openIndexDb(getSharedGDriveDbPath(destRoot, chatId));
+      try {
+        assert.equal(restored.gdriveSyncQueueGetAll()[0].driveFileId, 'queued');
+        assert.equal(restored.gdriveTokenGet('refresh_token'), includeSessions ? 'fixture-vault-token' : null);
+      } finally {
+        restored.close();
+      }
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('sanitizeDbCopyForSafeBackup clears gdrive tokens but keeps vault and manifest', () => {
   const temp_root = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-bak-sanitize-'));

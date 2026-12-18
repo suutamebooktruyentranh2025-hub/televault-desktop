@@ -167,6 +167,9 @@ export function GDriveSettingsTab({
                   onChange={(e) => setGdriveIgnoredExtensions(e.target.value)}
                   placeholder={t('gdriveFiltersIgnoredPlaceholder')}
                 />
+                <p className="mt-1 text-xs text-[var(--gd-text-secondary)]">
+                  {t('gdriveFiltersIgnoredHint')}
+                </p>
               </div>
 
               <div>

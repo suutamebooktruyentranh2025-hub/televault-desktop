@@ -78,6 +78,16 @@ test('local deleted, was in manifest → delete-remote', () => {
   assert.deepEqual(actions, [{ action: 'delete-remote', relPath: 'gone.txt', messageId: 5 }]);
 });
 
+test('local deletion in upload-only preserves the Telegram copy', () => {
+  const actions = computeSyncActions({
+    localFiles: [],
+    remoteFiles: [{ relPath: 'gone.txt', sha256: 'aaa', messageId: 5 }],
+    manifest: [{ relPath: 'gone.txt', sha256: 'aaa', side: 'both' }],
+    mode: 'upload-only',
+  });
+  assert.deepEqual(actions, []);
+});
+
 test('remote deleted in two-way, was in manifest → delete-local', () => {
   const actions = computeSyncActions({
     localFiles: [{ relPath: 'gone.txt', sha256: 'aaa', mtime: '2026-07-06' }],

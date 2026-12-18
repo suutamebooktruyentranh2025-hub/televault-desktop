@@ -122,7 +122,7 @@ function registerSharedVaultHandlers(ipcMain, ctx) {
   ipcMain.handle('sharedVault:search', (_evt, { chatId, query }) => {
     const mgr = ctx.getSharedVaults();
     if (!mgr) return { ok: false, files: [] };
-    return mgr.search(chatId, query);
+    return mgr.search(chatId, query, ctx.getIgnoredFormats?.(chatId));
   });
 
   ipcMain.handle('sharedVault:getStats', (_evt, { chatId }) => {

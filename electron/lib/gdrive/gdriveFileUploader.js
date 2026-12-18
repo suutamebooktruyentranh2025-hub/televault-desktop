@@ -31,7 +31,8 @@ const uploaderMethods = {
   async _syncFile({
     driveFileId, fileName, drivePath, vaultPath, size, modifiedTime, md5Checksum = null,
   }, signal, workerId) {
-    if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(fileName || drivePath)) {
+    const vault = this.vault;
+    if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(fileName, this.db.gdriveCacheNodesGet?.(driveFileId)?.drivePath || drivePath)) {
       console.log(`[GDriveSyncService] _syncFile skipping ignored file: ${fileName}`);
       this.db.gdriveSyncQueueRemove(driveFileId);
       return;
@@ -49,6 +50,7 @@ const uploaderMethods = {
 
       // Do not download more Drive bytes while Telegram is flood-waiting.
       await this._awaitTelegramFloodClear(signal);
+      if (signal?.aborted) throw createAbortError();
 
       const existing_manifest = this.db.gdriveManifestGet(driveFileId);
       const matching_entries = this._getVaultEntriesAtPath(vaultPath);
@@ -102,6 +104,7 @@ const uploaderMethods = {
           this._noteHashProgress(workerId);
           sha256 = await this._sha256OfAsync(tempPath, signal);
         }
+        if (signal?.aborted) throw createAbortError();
         this._assertSubscriptionExists(driveFileId, vaultPath);
 
         // Dedup check: if same SHA256 + size already on vault at same path, skip
@@ -153,7 +156,7 @@ const uploaderMethods = {
 
         // Upload to Telegram vault
         if (signal?.aborted) throw createAbortError();
-        const pending_upload = await this.vault.enqueueUpload(tempPath, vaultPath, {
+        const pending_upload = await vault.enqueueUpload(tempPath, vaultPath, {
           metadata: { source: 'gdrive', sha256 },
           sha256,
         });
@@ -161,7 +164,7 @@ const uploaderMethods = {
         let active_unsubscribe = null;
         try {
           if (!pending_upload.skipped && pending_upload.task) {
-            active_cancellation = () => this.vault.queue.cancel(pending_upload.task.id);
+            active_cancellation = () => vault.queue.cancel(pending_upload.task.id);
             signal?.addEventListener('abort', active_cancellation, { once: true });
             if (signal?.aborted) active_cancellation();
 
@@ -200,9 +203,10 @@ const uploaderMethods = {
               && vault_entry.path === original_vault_path
               && !isInTrash(vault_entry.path),
           ));
-          await this.vault.trashEntries(trashable_ids);
+          await vault.trashEntries(trashable_ids);
         }
 
+        if (signal?.aborted) throw createAbortError();
         this._assertSubscriptionExists(driveFileId, original_vault_path);
         this.db.gdriveManifestUpsert({
           driveFileId, drivePath, vaultPath, md5: md5Checksum, sha256, size: verified_size,

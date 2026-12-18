@@ -1,7 +1,7 @@
-const path = require('path');
 const { sha256Stream } = require('../vault/streamHash');
 const { createSpeedTracker } = require('../transfer/transferMetrics');
 const { sleepWithAbort, classifyError, parseFloodWaitSeconds } = require('./gdriveFloodController');
+const { createDriveFileFilter } = require('./fileFilters');
 
 const downloaderMethods = {
   _sleep(delay_ms, abort_signal) {
@@ -164,10 +164,10 @@ const downloaderMethods = {
     return sha256Stream(filePath, { signal });
   },
 
-  _shouldSyncFile(fileName) {
+  _shouldSyncFile(fileName, drivePath) {
     const ignored = this.db?.gdriveStateGet?.('ignored_extensions', '') || '';
     const allowed = this.db?.gdriveStateGet?.('allowed_extensions', '') || '';
-    return shouldSyncFileName(fileName, { ignored, allowed });
+    return shouldSyncFileName(fileName, { ignored, allowed, drivePath });
   },
 
   _classifyError(err) {
@@ -175,27 +175,8 @@ const downloaderMethods = {
   },
 };
 
-function shouldSyncFileName(fileName, { ignored = '', allowed = '' } = {}) {
-  const ext = path.extname(fileName || '').toLowerCase().slice(1);
-  if (!ext) return true;
-
-  if (ignored) {
-    const ignoredList = String(ignored)
-      .split(',')
-      .map((s) => s.trim().toLowerCase().replace(/^\./, ''))
-      .filter(Boolean);
-    if (ignoredList.includes(ext)) return false;
-  }
-
-  if (allowed) {
-    const allowedList = String(allowed)
-      .split(',')
-      .map((s) => s.trim().toLowerCase().replace(/^\./, ''))
-      .filter(Boolean);
-    if (allowedList.length > 0 && !allowedList.includes(ext)) return false;
-  }
-
-  return true;
+function shouldSyncFileName(fileName, { ignored, allowed, drivePath } = {}) {
+  return createDriveFileFilter({ ignored, allowed })(fileName, drivePath);
 }
 
 module.exports = { downloaderMethods, shouldSyncFileName };

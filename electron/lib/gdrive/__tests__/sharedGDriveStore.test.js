@@ -180,6 +180,69 @@ describe('SharedGDriveStore & GDriveSyncService handoff', () => {
     accDb.close();
   });
 
+  test('legacy state migrates once and cannot reconnect a disconnected Vault', async () => {
+    const accountDb = openIndexDb(path.join(tmpDir, 'legacy.db'));
+    const personal = { chatId: 111, db: accountDb };
+    const shared = { chatId: 222, db: accountDb };
+    accountDb.gdriveTokenSet('refresh_token', 'legacy-credential');
+    accountDb.gdriveSubscriptionAdd({ driveId: 'folder', drivePath: '/Drive/', vaultPath: '/Personal/', isFolder: true });
+    const svc = new GDriveSyncService({
+      db: accountDb,
+      vault: personal,
+      rootUserDataPath: tmpDir,
+      resolveVault: async (chatId) => chatId ? shared : personal,
+      getPersonalVault: () => personal,
+    });
+    svc._runPollSync = async () => {};
+    try {
+      await svc.waitForSyncTarget();
+      assert.equal(svc.auth.isConnected(), true);
+      assert.equal(svc.db.gdriveSubscriptionsAll().length, 1);
+      svc.disconnect();
+      await svc.setSyncTargetChatId('222');
+      assert.equal(svc.auth.isConnected(), false);
+      assert.equal(svc.db.gdriveSubscriptionsAll().length, 0);
+      await svc.setSyncTargetChatId('');
+      assert.equal(svc.auth.isConnected(), false);
+      assert.equal(svc.db.gdriveSubscriptionsAll().length, 1);
+    } finally {
+      svc.dispose();
+      accountDb.close();
+    }
+  });
+
+  test('Drive poll for previous Vault cannot write the new Vault cursor', async () => {
+    const accountDb = openIndexDb(path.join(tmpDir, 'account.db'));
+    const personal = { chatId: 111, db: accountDb };
+    const shared = { chatId: 222, db: accountDb };
+    const svc = new GDriveSyncService({
+      db: accountDb,
+      vault: personal,
+      rootUserDataPath: tmpDir,
+      resolveVault: async (chatId) => chatId ? shared : personal,
+      getPersonalVault: () => personal,
+    });
+    svc.startPolling = async () => {};
+    try {
+      await svc.waitForSyncTarget();
+      await svc.setSyncTargetChatId('222');
+      svc.db.gdriveTokenSet('refresh_token', 'shared-credential');
+      svc.db.gdriveStateSet('changes_page_token', 'shared-cursor');
+      await svc.setSyncTargetChatId('');
+      svc.db.gdriveTokenSet('refresh_token', 'personal-credential');
+      let finishPoll;
+      svc.api.getChanges = () => new Promise((resolve) => { finishPoll = resolve; });
+      const poll = svc._runPollSync();
+      await svc.setSyncTargetChatId('222');
+      finishPoll({ newStartPageToken: 'personal-cursor' });
+      await poll;
+      assert.equal(svc.db.gdriveStateGet('changes_page_token'), 'shared-cursor');
+    } finally {
+      svc.dispose();
+      accountDb.close();
+    }
+  });
+
   test('Creator (personal vault -100500, target "") and Admin (shared vault -100500, target "-100500") share the same gdrive-sync.db', async () => {
     const creatorDir = path.join(tmpDir, 'accounts', 'creator');
     const adminDir = path.join(tmpDir, 'accounts', 'admin');

@@ -107,6 +107,13 @@ function materializePaths(nodes) {
  * @param {{ signal?: AbortSignal }} [opts]
  */
 async function fetchFullIndex(api, db, onProgress, opts = {}) {
+  function checkAborted() {
+    if (!opts.signal?.aborted) return;
+    const error = new Error('Indexing aborted');
+    error.name = 'AbortError';
+    throw error;
+  }
+
   db.gdriveStateSet('cache_status', 'indexing');
   if (typeof onProgress === 'function') {
     onProgress({ phase: 'fetching', loadedCount: 0 });
@@ -149,16 +156,11 @@ async function fetchFullIndex(api, db, onProgress, opts = {}) {
       }
     }
   } catch (err) {
-    db.gdriveStateSet('cache_status', 'error');
+    if (!opts.signal?.aborted) db.gdriveStateSet('cache_status', 'error');
     throw err;
   }
 
-  if (opts.signal?.aborted) {
-    db.gdriveStateSet('cache_status', 'idle');
-    const abortErr = new Error('Indexing aborted');
-    abortErr.name = 'AbortError';
-    throw abortErr;
-  }
+  checkAborted();
 
   if (typeof onProgress === 'function') {
     onProgress({ phase: 'materializing', loadedCount: rawNodes.length, totalCount: rawNodes.length });
@@ -179,8 +181,10 @@ async function fetchFullIndex(api, db, onProgress, opts = {}) {
   }));
 
   await new Promise((resolve) => setImmediate(resolve));
+  checkAborted();
   const materializedMap = materializePaths(formattedNodes);
   await new Promise((resolve) => setImmediate(resolve));
+  checkAborted();
   const nodesToSave = Array.from(materializedMap.values());
 
   if (typeof onProgress === 'function') {
@@ -192,23 +196,22 @@ async function fetchFullIndex(api, db, onProgress, opts = {}) {
   // Insert in chunks of 2,000 nodes yielding to the event loop so the app never freezes
   const CHUNK_SIZE = 2000;
   for (let i = 0; i < nodesToSave.length; i += CHUNK_SIZE) {
-    if (opts.signal?.aborted) {
-      const abortErr = new Error('Indexing aborted');
-      abortErr.name = 'AbortError';
-      throw abortErr;
-    }
+    checkAborted();
     const chunk = nodesToSave.slice(i, i + CHUNK_SIZE);
     db.gdriveCacheNodesUpsertBatch(chunk);
     await new Promise((resolve) => setImmediate(resolve));
   }
 
   // Initialize Changes Token
+  checkAborted();
   try {
     const { newStartPageToken } = await api.getChanges(null);
+    checkAborted();
     if (newStartPageToken) {
       db.gdriveStateSet('changes_page_token', newStartPageToken);
     }
   } catch (tokenErr) {
+    checkAborted();
     console.warn('[GDriveCacheIndexer] Failed to obtain initial changes token:', tokenErr?.message || tokenErr);
   }
 

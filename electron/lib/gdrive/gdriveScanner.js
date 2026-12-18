@@ -9,6 +9,7 @@ const {
 const { fetchFullIndex } = require('./gdriveCacheIndexer');
 const { applyChangesToCache, isTokenExpiredError } = require('./gdriveCacheDelta');
 const { isAuthError, FRIENDLY_AUTH_ERROR_MSG } = require('./gdriveFloodController');
+const { isMacOSMetadata } = require('./fileFilters');
 
 const scannerMethods = {
   setPollInterval(ms) {
@@ -21,16 +22,13 @@ const scannerMethods = {
   },
 
   async startPolling() {
-    if (this._pollTimer || this._pollIntervalMs <= 0) return;
-    if (!this.auth.isConnected() || this.isPaused) return;
-
     try {
       await this._syncTargetReady;
     } catch {
       // _applySavedSyncTarget already handles fallback
     }
 
-    if (this._pollTimer || this._pollIntervalMs <= 0) return;
+    if (this._disposed || this._pollTimer || this._pollIntervalMs <= 0) return;
     if (!this.auth.isConnected() || this.isPaused) return;
 
     const requeued = this._requeueOrphanManifests();
@@ -75,7 +73,7 @@ const scannerMethods = {
       this.db.gdriveManifestDelete(manifest.driveFileId);
       if (!already_queued.has(manifest.driveFileId)) {
         const leaf = String(manifest.drivePath || '').split('/').pop() || manifest.drivePath;
-        if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(leaf)) {
+        if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(leaf, manifest.drivePath)) {
           continue;
         }
         this.db.gdriveSyncQueueAdd({
@@ -144,6 +142,9 @@ const scannerMethods = {
 
   async scanNow(opts = {}) {
     const { forceIndex = false } = opts;
+    if (this._syncTargetReady) await this._syncTargetReady;
+    if (this._disposed) return;
+    const captured_generation = this._lifecycleGeneration || 0;
     if (!this.auth.isConnected()) {
       const errMsg = 'Chưa kết nối tài khoản Google Drive hoặc phiên làm việc đã kết thúc. Vui lòng kết nối lại tài khoản.';
       this.status = 'disconnected';
@@ -164,7 +165,8 @@ const scannerMethods = {
       throw new Error('Đồng bộ Google Drive đang tạm dừng.');
     }
 
-    this._activeAbortController = new AbortController();
+    const controller = new AbortController();
+    this._activeAbortController = controller;
     this._syncInProgress = true;
     this.status = 'syncing';
     this.scanPhase = 'preparing';
@@ -177,10 +179,13 @@ const scannerMethods = {
       if (typeof this.auth?.getValidToken === 'function') {
         await this.auth.getValidToken();
       }
+      if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
       if (typeof this.api?.getAbout === 'function') {
         await this.api.getAbout();
       }
     } catch (authErr) {
+      if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
+      this._activeAbortController = null;
       const friendlyErr = isAuthError(authErr)
         ? FRIENDLY_AUTH_ERROR_MSG
         : `Lỗi kết nối Google Drive: ${authErr?.message || authErr}`;
@@ -196,37 +201,12 @@ const scannerMethods = {
       throw new Error(friendlyErr);
     }
 
-    const captured_generation = this._lifecycleGeneration || 0;
-
     try {
-      await this._syncTargetReady;
-    } catch {
-      // Fallback handled
-    }
-    if (!this._isLifecycleCurrent(captured_generation)) {
-      this._syncInProgress = false;
-      this.scanPhase = null;
-      this.scanInfo = null;
-      if (typeof this.onChange === 'function') this.onChange();
-      return;
-    }
-
-    try {
-      await this._awaitTelegramFloodClear({
-        aborted: false,
-        addEventListener() {},
-        removeEventListener() {},
-      });
+      await this._awaitTelegramFloodClear(controller.signal);
     } catch {
       return;
     }
-    if (!this._isLifecycleCurrent(captured_generation)) {
-      this._syncInProgress = false;
-      this.scanPhase = null;
-      this.scanInfo = null;
-      if (typeof this.onChange === 'function') this.onChange();
-      return;
-    }
+    if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
 
     // Stop all active queue workers and downloads immediately so scanning has exclusive access
     if (typeof this._stopActiveWorkersAndClaims === 'function') {
@@ -275,13 +255,15 @@ const scannerMethods = {
               recentItems: p.recentItems || [],
             };
             if (typeof this.onChange === 'function') this.onChange();
-          }, { signal: this._activeAbortController?.signal });
+          }, { signal: controller.signal });
+          if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
         }
       }
 
       const vaultLookup = buildVaultLookupIndex(this._vaultEntries());
 
       for (const sub of subs) {
+        if (isMacOSMetadata(sub.drivePath?.replace(/\/$/, ''))) continue;
         if (canUseCache && this.db.gdriveCacheNodesCount() > 0) {
           if (sub.isFolder) {
             const folderNode = this.db.gdriveCacheNodesGet(sub.driveId);
@@ -299,7 +281,7 @@ const scannerMethods = {
                 await new Promise((resolve) => setImmediate(resolve));
               }
               if (f.mimeType && f.mimeType.startsWith('application/vnd.google-apps.')) continue;
-              if (!this._shouldSyncFile(f.name)) continue;
+              if (!this._shouldSyncFile(f.name, f.drivePath)) continue;
 
               const relativePath = f.drivePath.startsWith(subDrivePath)
                 ? f.drivePath.slice(subDrivePath.length)
@@ -362,7 +344,7 @@ const scannerMethods = {
             if (typeof this.onChange === 'function') this.onChange();
           } else {
             const f = this.db.gdriveCacheNodesGet(sub.driveId);
-            if (f && !f.trashed && !f.mimeType?.startsWith('application/vnd.google-apps.') && this._shouldSyncFile(f.name)) {
+            if (f && !f.trashed && !f.mimeType?.startsWith('application/vnd.google-apps.') && this._shouldSyncFile(f.name, f.drivePath || sub.drivePath)) {
               const manifest = this.db.gdriveManifestGet(sub.driveId);
               if (!manifest) {
                 const match = vaultLookup.findMatch({
@@ -425,7 +407,7 @@ const scannerMethods = {
             },
             onFile: (f) => {
               if (!this._isLifecycleCurrent(captured_generation)) return;
-              if (!this._shouldSyncFile(f.name)) return;
+              if (!this._shouldSyncFile(f.name, f.drivePath)) return;
               const manifest = this.db.gdriveManifestGet(f.id);
               const target_path = `${sub.vaultPath}${f.drivePath}`;
 
@@ -483,7 +465,7 @@ const scannerMethods = {
             const file = await this.api.getFile(sub.driveId);
             if (!this._isLifecycleCurrent(captured_generation)) return;
             if (!file || file.trashed || file.mimeType?.startsWith('application/vnd.google-apps.')) continue;
-            if (!this._shouldSyncFile(file.name)) continue;
+            if (!this._shouldSyncFile(file.name, sub.drivePath)) continue;
             const manifest = this.db.gdriveManifestGet(sub.driveId);
 
             if (!manifest) {
@@ -611,8 +593,10 @@ const scannerMethods = {
       if (typeof this.onChange === 'function') this.onChange();
       throw new Error(friendlyErr);
     } finally {
-      this._activeAbortController = null;
-      if ((this._lifecycleGeneration || 0) === captured_generation) {
+      if (this._activeAbortController === controller) {
+        this._activeAbortController = null;
+      }
+      if ((this._lifecycleGeneration || 0) === captured_generation && !controller.signal.aborted) {
         this.currentSyncFile = null;
         this.currentSyncProgress = 0;
         this.scanPhase = null;
@@ -631,6 +615,9 @@ const scannerMethods = {
         // ignore
       }
       this._activeAbortController = null;
+      if (this.db?.gdriveStateGet?.('cache_status') === 'indexing') {
+        this.db.gdriveStateSet('cache_status', 'stale');
+      }
     }
     this.scanPhase = null;
     this.scanInfo = null;
@@ -640,10 +627,12 @@ const scannerMethods = {
   },
 
   async _runPollSync() {
-    if (this._syncInProgress) return;
+    if (this._disposed || this._syncInProgress || this.isPaused) return;
     if (!this.auth.isConnected()) return;
 
     const captured_generation = this._lifecycleGeneration || 0;
+    const controller = new AbortController();
+    this._pollAbortController = controller;
     this._syncInProgress = true;
     this.status = 'syncing';
     this.lastError = null;
@@ -668,12 +657,13 @@ const scannerMethods = {
         changes = changesRes.changes;
         newStartPageToken = changesRes.newStartPageToken;
       } catch (pollErr) {
+        if (!this._isLifecycleCurrent(captured_generation)) return;
         if (isTokenExpiredError(pollErr)) {
           console.warn('[GDriveSyncService] Changes token expired (410), resetting token...');
           this.db.gdriveStateSet('changes_page_token', '');
           this.db.gdriveStateSet('cache_status', 'stale');
           if (typeof this.api?.listAllFilesFlat === 'function' && typeof this.db?.gdriveCacheNodesUpsertBatch === 'function') {
-            await fetchFullIndex(this.api, this.db, null, { signal: this._activeAbortController?.signal });
+            await fetchFullIndex(this.api, this.db, null, { signal: controller.signal });
           }
           return;
         }
@@ -701,9 +691,11 @@ const scannerMethods = {
         if (!change.file) continue;
         if (change.file.mimeType === 'application/vnd.google-apps.folder') continue;
         if (change.file.mimeType?.startsWith('application/vnd.google-apps.')) continue;
-        if (!this._shouldSyncFile(change.file.name)) continue;
+        const cachedPath = this.db.gdriveCacheNodesGet?.(change.fileId)?.drivePath;
+        if (!this._shouldSyncFile(change.file.name, cachedPath || change.file.drivePath)) continue;
 
         for (const sub of subs) {
+          if (isMacOSMetadata(sub.drivePath?.replace(/\/$/, ''))) continue;
           const manifest = this.db.gdriveManifestGet(change.fileId);
           const is_manifest_match = Boolean(
             manifest && (
@@ -726,7 +718,7 @@ const scannerMethods = {
             }
           }
 
-          if (!discovery_hit) continue;
+          if (!discovery_hit || !this._shouldSyncFile(change.file.name, discovery_hit.drivePath)) continue;
 
           if (!manifest) {
             const match = vaultLookup.findMatch({
@@ -815,6 +807,7 @@ const scannerMethods = {
       this.lastError = String(e.message || e);
       console.error('[GDriveSyncService] poll error:', e);
     } finally {
+      if (this._pollAbortController === controller) this._pollAbortController = null;
       if ((this._lifecycleGeneration || 0) === captured_generation) {
         this._syncInProgress = false;
         if (typeof this.onChange === 'function') this.onChange();
@@ -863,7 +856,7 @@ const scannerMethods = {
         } catch {
           break;
         }
-        if (!parent_meta || parent_meta.trashed) break;
+        if (!parent_meta || parent_meta.trashed || isMacOSMetadata(parent_meta.name)) break;
 
         walked_ids.push(current_parent);
         relative_parts.unshift(parent_meta.name);

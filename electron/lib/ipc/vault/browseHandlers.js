@@ -181,7 +181,8 @@ function getDayBoundsUtc(dateStr, timeZone) {
     if (!ctx.isReady()) return { ok: false, files: [] };
     const db = ctx.getDb();
     const folderTags = db.folderTagsIndex();
-    const files = db.search({ query, tags }).map((e) => serializeEntry(db, e, folderTags));
+    const ignoredFormats = ctx.getIgnoredFormats?.();
+    const files = db.search({ query, tags, ignoredFormats }).map((e) => serializeEntry(db, e, folderTags));
     return { ok: true, files };
   });
 

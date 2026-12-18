@@ -33,6 +33,7 @@ const queueWorkerMethods = {
   },
 
   async _runWorkerLoop() {
+    const db = this.db;
     const workerId = `gdrive-worker-${++this._workerIdSeq}`;
     const abort_controller = new AbortController();
     this._workerControllers.set(workerId, abort_controller);
@@ -41,6 +42,7 @@ const queueWorkerMethods = {
     const finishWorker = () => {
       this._activeWorkersMap?.delete(workerId);
       this._workerControllers.delete(workerId);
+      if (this.db !== db) return;
       if (this._activeWorkersMap && this._activeWorkersMap.size > 0) {
         const remainingTasks = Array.from(this._activeWorkersMap.values());
         this.currentSyncFile = remainingTasks[0].fileName;
@@ -55,6 +57,7 @@ const queueWorkerMethods = {
       if (typeof this._notifyProgress === 'function') this._notifyProgress();
     };
     const releaseClaimedItem = () => {
+      if (this.db !== db) return;
       this._activeWorkersMap?.delete(workerId);
       if (this._activeWorkersMap && this._activeWorkersMap.size > 0) {
         const remainingTasks = Array.from(this._activeWorkersMap.values());
@@ -115,7 +118,11 @@ const queueWorkerMethods = {
         throw flood_wait_error;
       }
 
-      const next = this.db.gdriveSyncQueueClaimNext(workerId);
+      if (abort_controller.signal.aborted) {
+        finishWorker();
+        return;
+      }
+      const next = db.gdriveSyncQueueClaimNext(workerId);
       if (!next) {
         if (this.status === 'syncing' && !this._syncInProgress) {
           this.status = 'idle';
@@ -137,7 +144,7 @@ const queueWorkerMethods = {
         continue;
       }
 
-      if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(next.fileName || next.drivePath)) {
+      if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(next.fileName, db.gdriveCacheNodesGet?.(next.driveFileId)?.drivePath || next.drivePath)) {
         console.log(`[GDriveSyncService] Worker dropping ignored file from queue: ${next.fileName}`);
         this.db.gdriveSyncQueueRemove(next.driveFileId);
         this.pendingCount = this.db.gdriveSyncQueueCount();
@@ -426,7 +433,11 @@ const queueWorkerMethods = {
 
     const errors = this.db.gdriveSyncErrorsAll() || [];
     const targetSet = new Set(idsToRetry);
-    const targets = errors.filter(err => targetSet.has(err.driveFileId));
+    const targets = errors.filter((err) => {
+      if (!targetSet.has(err.driveFileId)) return false;
+      const drivePath = this.db.gdriveCacheNodesGet?.(err.driveFileId)?.drivePath || err.drivePath;
+      return !this._shouldSyncFile || this._shouldSyncFile(err.fileName, drivePath);
+    });
     if (targets.length === 0) return { ok: true, enqueuedCount: 0 };
 
     const queueBatch = targets.map(err => {

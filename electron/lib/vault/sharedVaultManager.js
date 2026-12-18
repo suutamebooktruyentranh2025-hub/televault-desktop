@@ -98,13 +98,13 @@ class SharedVaultManager {
       const chat = await this.client.invoke({ _: 'getChat', chat_id: chatId });
       const type = chat?.type;
       if (type?._ !== 'chatTypeSupergroup' || !type.is_channel) {
-        return previous;
+        return previous && { ...previous, canWrite: false };
       }
       const full = await this.client.invoke({
         _: 'getSupergroupFullInfo',
         supergroup_id: type.supergroup_id,
       });
-      let canWrite = previous?.canWrite ?? true;
+      let canWrite = false;
       try {
         const sg = await this.client.invoke({
           _: 'getSupergroup',
@@ -112,7 +112,7 @@ class SharedVaultManager {
         });
         if (sg?.status) canWrite = isWritableSupergroupStatus(sg.status);
       } catch {
-        // Keep previous/default canWrite when getSupergroup is unavailable
+        // Keep discovery available while write permissions are unknown.
       }
       const description = String(full?.description || '');
       const title = String(chat.title || '');
@@ -126,9 +126,9 @@ class SharedVaultManager {
       }
       return null;
     } catch {
-      if (previous) return previous;
+      if (previous) return { ...previous, canWrite: false };
       if (this._listKnownSharedChatIds().includes(chatId)) {
-        return { chatId, title: previous?.title || `Vault ${chatId}`, canWrite: true };
+        return { chatId, title: `Vault ${chatId}`, canWrite: false };
       }
       return null;
     }
@@ -137,8 +137,7 @@ class SharedVaultManager {
   canWriteVault(chatId) {
     const id = Number(chatId);
     const match = this._vaults.find((v) => Number(v.chatId) === id);
-    if (!match) return true;
-    return match.canWrite !== false;
+    return match?.canWrite === true;
   }
 
   getDiscoveredVaults() {
@@ -260,11 +259,11 @@ class SharedVaultManager {
    * @param {number} chatId
    * @param {string} query
    */
-  search(chatId, query) {
+  search(chatId, query, ignoredFormats = '') {
     const inst = this._instances.get(chatId) || this._ensureInstance(chatId);
     if (!inst) return { ok: false, files: [] };
     const folderTags = inst.db.folderTagsIndex();
-    const files = inst.db.search({ query, tags: [] }).map((e) => ({
+    const files = inst.db.search({ query, tags: [], ignoredFormats }).map((e) => ({
       messageId: e.messageId,
       path: e.path,
       name: entryName(e),
@@ -317,6 +316,11 @@ class SharedVaultManager {
     if (!this._vaults.some((vault_item) => vault_item.chatId === numeric_id)) {
       throw new Error('Shared vault not found or inaccessible');
     }
+    const verified = await this._verifySharedVaultChat(numeric_id);
+    if (verified?.canWrite !== true) {
+      throw new Error('Shared vault write permission could not be confirmed');
+    }
+    this._vaults = this._vaults.map((vault) => vault.chatId === numeric_id ? verified : vault);
     if (!deps?.queue) throw new Error('Transfer queue required for shared vault upload');
 
     await this.scanVault(numeric_id);

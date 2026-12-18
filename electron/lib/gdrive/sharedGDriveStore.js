@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const Database = require('better-sqlite3');
 const { openIndexDb } = require('../db/indexDb');
 
 const TOKEN_KEYS = [
@@ -24,6 +25,7 @@ const STATE_KEYS = [
   'changes_page_token',
   'last_scan_at',
   'cache_ready',
+  'cache_status',
   'cache_last_sync_at',
 ];
 
@@ -36,6 +38,24 @@ const STATE_KEYS = [
  */
 function getSharedGDriveDbPath(rootUserDataPath, vaultChatId) {
   return path.join(rootUserDataPath, 'shared-vaults', String(vaultChatId), 'gdrive-sync.db');
+}
+
+function readVaultIgnoredFormats(rootUserDataPath, vaultChatId) {
+  const id = Number(vaultChatId);
+  if (!Number.isSafeInteger(id) || id === 0) return undefined;
+  const dbPath = getSharedGDriveDbPath(rootUserDataPath, id);
+  if (!fs.existsSync(dbPath)) return undefined;
+  try {
+    const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    try {
+      return db.prepare("SELECT value FROM gdrive_state WHERE key = 'ignored_extensions'").get()?.value;
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    console.warn('[GDrive] Could not read Vault search filters:', error.message);
+    return undefined;
+  }
 }
 
 /**
@@ -53,16 +73,7 @@ function hasSharedGDriveData(db) {
   return false;
 }
 
-function copyTokensIfMissing(accountDb, sharedDb) {
-  if (!accountDb || !sharedDb) return;
-  const sharedHasAuth = Boolean(
-    sharedDb.gdriveTokenGet?.('refresh_token') || sharedDb.gdriveTokenGet?.('access_token'),
-  );
-  if (sharedHasAuth) return;
-  const accountHasAuth = Boolean(
-    accountDb.gdriveTokenGet?.('refresh_token') || accountDb.gdriveTokenGet?.('access_token'),
-  );
-  if (!accountHasAuth) return;
+function copyTokens(accountDb, sharedDb) {
   for (const key of TOKEN_KEYS) {
     const val = accountDb.gdriveTokenGet?.(key);
     if (val != null && val !== '') {
@@ -81,12 +92,18 @@ function copyTokensIfMissing(accountDb, sharedDb) {
 function migrateAccountGDriveToSharedDb(accountDb, sharedDb) {
   if (!accountDb || !sharedDb || accountDb === sharedDb) return;
 
-  copyTokensIfMissing(accountDb, sharedDb);
+  sharedDb.gdriveTransaction(() => {
+    if (sharedDb.gdriveStateGet('account_migration_complete') === '1') return;
+    if (!hasSharedGDriveData(sharedDb) && !sharedDb.gdriveTokenGet('refresh_token')
+      && !sharedDb.gdriveTokenGet('access_token')) {
+      copyAccountGDriveData(accountDb, sharedDb);
+    }
+    sharedDb.gdriveStateSet('account_migration_complete', '1');
+  });
+}
 
-  if (hasSharedGDriveData(sharedDb) || !hasSharedGDriveData(accountDb)) {
-    return;
-  }
-
+function copyAccountGDriveData(accountDb, sharedDb) {
+  copyTokens(accountDb, sharedDb);
   for (const sub of accountDb.gdriveSubscriptionsAll?.() || []) {
     sharedDb.gdriveSubscriptionAdd?.({
       driveId: sub.driveId,
@@ -192,6 +209,7 @@ function findActiveSharedGDriveVaultId(rootUserDataPath, writableChatIds = []) {
 
 module.exports = {
   getSharedGDriveDbPath,
+  readVaultIgnoredFormats,
   hasSharedGDriveData,
   migrateAccountGDriveToSharedDb,
   findActiveSharedGDriveVaultId,

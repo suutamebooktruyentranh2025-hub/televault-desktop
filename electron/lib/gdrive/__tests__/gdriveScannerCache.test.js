@@ -45,6 +45,13 @@ test('scanNow uses local cache nodes instead of remote listFolderRecursive', asy
         md5Checksum: null,
         drivePath: '/Comics/Chapter Notes',
       },
+      {
+        id: 'mac_metadata_child',
+        parentId: 'mac_metadata_folder',
+        name: 'Metadata.cbz',
+        mimeType: 'application/x-cbz',
+        drivePath: '/Comics/__MACOSX/Metadata.cbz',
+      },
     ]);
     db.gdriveStateSet('cache_status', 'ready');
 

@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { app } = require('electron');
 const { URL } = require('url');
 const { verifyDownloadedFile } = require('./downloadIntegrity');
+const { isMacOSMetadata } = require('./fileFilters');
 const { downloadParallelChunks, PARALLEL_DOWNLOAD_THRESHOLD } = require('./gdriveParallelDownloader');
 
 const sharedHttpsAgent = new https.Agent({
@@ -121,6 +122,7 @@ class GDriveApi {
     /** @type {Array<{ id: string, name: string, drivePath: string, size: number, modifiedTime: string, md5Checksum: string|null }>} */
     const result = [];
     for (const item of items) {
+      if (isMacOSMetadata(item.name)) continue;
       if (item.isFolder) {
         const sub = await this.listFolderRecursive(item.id, `${pathPrefix}${item.name}/`, visited, opts);
         result.push(...sub);

@@ -656,12 +656,12 @@ class ChannelService {
         const title = String(chat.title || '');
         console.log(`[TeleVault] Checking channel: ${title} (${chatId}) - Description: ${description}`);
         if (description.includes(VAULT_MARKER) || title.includes(VAULT_MARKER)) {
-          let canWrite = true;
+          let canWrite = false;
           try {
             const sg = await client.invoke({ _: 'getSupergroup', supergroup_id: type.supergroup_id });
             if (sg?.status) canWrite = isWritableSupergroupStatus(sg.status);
           } catch {
-            // Preserve default writable=true if getSupergroup is unavailable
+            // Leave the channel read-only when its write permission is unknown.
           }
           console.log(`[TeleVault] Found Shared Vault: ${title} (${chatId}) [canWrite=${canWrite}]`);
           results.push({ chatId, title: chat.title || `Vault ${chatId}`, canWrite });

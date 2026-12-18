@@ -9,7 +9,7 @@ function isWritableSupergroupStatus(status) {
   if (!status || typeof status !== 'object') return false;
   if (status._ === 'chatMemberStatusCreator') return true;
   if (status._ === 'chatMemberStatusAdministrator') {
-    return status.rights?.can_post_messages !== false;
+    return status.rights?.can_post_messages === true;
   }
   return false;
 }

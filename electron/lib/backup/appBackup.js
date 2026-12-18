@@ -3,9 +3,18 @@ const os = require('os');
 const path = require('path');
 const Database = require('better-sqlite3');
 const { createZipFromDirectory, extractZipToDirectory } = require('./zipStore');
+const { getSharedGDriveDbPath } = require('../gdrive/sharedGDriveStore');
 
 const MANIFEST_NAME = 'manifest.json';
 const BACKUP_FORMAT = 'televault-backup-v1';
+
+function normalizeVaultChatId(chatId) {
+  const id = String(chatId ?? '');
+  if (!/^-?[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) {
+    throw new Error('backup_invalid_vault_chat_id');
+  }
+  return id;
+}
 
 function apiCredentialsFileName(accountId) {
   return `televault-tg-api-${accountId}.json`;
@@ -18,7 +27,8 @@ function apiCredentialsFileName(accountId) {
 function sanitizeDbCopyForSafeBackup(dbPath) {
   const db = new Database(dbPath);
   try {
-    db.exec('DELETE FROM gdrive_tokens');
+    db.pragma('secure_delete = ON');
+    db.exec('DELETE FROM gdrive_tokens; VACUUM');
   } finally {
     db.close();
   }
@@ -55,6 +65,7 @@ function copyDirectoryRecursive(sourceDir, destDir) {
  *   zipPath: string,
  *   includeSessions?: boolean,
  *   appVersion?: string,
+ *   gdriveVaultChatIds?: Array<string|number>,
  * }} opts
  */
 async function createAppBackupArchive(opts) {
@@ -65,6 +76,16 @@ async function createAppBackupArchive(opts) {
     await copyIndexDb(path.join(opts.accountDir, 'index.db'), staged_db);
     if (!include_sessions) {
       sanitizeDbCopyForSafeBackup(staged_db);
+    }
+
+    const gdriveVaultChatIds = [];
+    for (const chatId of new Set((opts.gdriveVaultChatIds || []).map(normalizeVaultChatId))) {
+      const source = getSharedGDriveDbPath(opts.userDataPath, chatId);
+      if (!fs.existsSync(source)) continue;
+      const staged = getSharedGDriveDbPath(staging_dir, chatId);
+      await copyIndexDb(source, staged);
+      if (!include_sessions) sanitizeDbCopyForSafeBackup(staged);
+      gdriveVaultChatIds.push(chatId);
     }
 
     if (include_sessions) {
@@ -84,6 +105,7 @@ async function createAppBackupArchive(opts) {
       accountId: opts.accountId,
       createdAt: new Date().toISOString(),
       includesSessions: include_sessions,
+      ...(gdriveVaultChatIds.length > 0 ? { gdriveVaultChatIds } : {}),
     };
     fs.writeFileSync(path.join(staging_dir, MANIFEST_NAME), JSON.stringify(manifest, null, 2), 'utf8');
 
@@ -119,6 +141,21 @@ async function restoreAppBackupArchive(opts) {
       throw new Error('backup_db_missing');
     }
 
+    const vaultChatIds = manifest.gdriveVaultChatIds ?? [];
+    if (!Array.isArray(vaultChatIds)) throw new Error('backup_invalid_vault_chat_ids');
+    const stagedVaults = [...new Set(vaultChatIds.map(normalizeVaultChatId))].map((chatId) => ({
+      source: getSharedGDriveDbPath(extract_dir, chatId),
+      dest: getSharedGDriveDbPath(opts.userDataPath, chatId),
+    }));
+    for (const dbPath of [staged_db, ...stagedVaults.map(({ source }) => source)]) {
+      const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+      try {
+        if (db.pragma('quick_check', { simple: true }) !== 'ok') throw new Error('backup_db_invalid');
+      } finally {
+        db.close();
+      }
+    }
+
     fs.mkdirSync(opts.accountDir, { recursive: true });
     const dest_db = path.join(opts.accountDir, 'index.db');
     // Remove WAL/SHM leftovers so restored DB opens cleanly.
@@ -128,6 +165,10 @@ async function restoreAppBackupArchive(opts) {
       if (fs.existsSync(stale_path)) fs.unlinkSync(stale_path);
     }
     fs.copyFileSync(staged_db, dest_db);
+
+    for (const { source, dest } of stagedVaults) {
+      await copyIndexDb(source, dest);
+    }
 
     const includes_sessions = Boolean(manifest.includesSessions);
     if (includes_sessions) {

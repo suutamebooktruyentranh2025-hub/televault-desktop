@@ -79,7 +79,9 @@ function computeSyncActions({ localFiles, remoteFiles, manifest, mode }) {
 
       // Local deleted, remote still exists → delete remote
       if (localDeleted && remote) {
-        actions.push({ action: 'delete-remote', relPath, messageId: remote.messageId });
+        if (isTwoWay) {
+          actions.push({ action: 'delete-remote', relPath, messageId: remote.messageId });
+        }
         continue;
       }
 

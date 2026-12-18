@@ -15,12 +15,13 @@ describe('SharedVaultManager', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  function makeMockClient(chatIds, chatMap, supergroupMap) {
+  function makeMockClient(chatIds, chatMap, supergroupMap, statusMap = {}) {
     return {
       invoke: async (req) => {
         if (req._ === 'getChats') return { chat_ids: chatIds };
         if (req._ === 'getChat') return chatMap[req.chat_id] || {};
         if (req._ === 'getSupergroupFullInfo') return supergroupMap[req.supergroup_id] || {};
+        if (req._ === 'getSupergroup') return { status: statusMap[req.supergroup_id] };
         return {};
       },
       on: () => {},
@@ -136,6 +137,7 @@ describe('SharedVaultManager', () => {
       [200],
       { 200: { id: 200, title: 'Friend Vault', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 20 } } },
       { 20: { description: '#televault-v1' } },
+      { 20: { _: 'chatMemberStatusCreator' } },
     );
 
     const mgr = new SharedVaultManager({
@@ -175,6 +177,7 @@ describe('SharedVaultManager', () => {
       [],
       { 300: { id: 300, title: 'Direct Vault', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 30 } } },
       { 30: { description: '#televault-v1' } },
+      { 30: { _: 'chatMemberStatusCreator' } },
     );
 
     const mgr = new SharedVaultManager({
@@ -224,7 +227,28 @@ describe('SharedVaultManager', () => {
     assert.equal(isWritableSupergroupStatus({ _: 'chatMemberStatusRestricted' }), false);
     assert.equal(isWritableSupergroupStatus({ _: 'chatMemberStatusLeft' }), false);
     assert.equal(isWritableSupergroupStatus({ _: 'chatMemberStatusBanned' }), false);
+    assert.equal(isWritableSupergroupStatus({ _: 'chatMemberStatusAdministrator' }), false);
     assert.equal(isWritableSupergroupStatus(null), false);
+  });
+
+  test('cached Vault cannot open for sync when write permission cannot be confirmed', async () => {
+    const client = makeMockClient([], {}, {});
+    client.invoke = async (request) => {
+      if (request._ === 'getChats') return { chat_ids: [] };
+      throw new Error('TDLib unavailable');
+    };
+    const mgr = new SharedVaultManager({ client, ownChatId: 100, userDataPath: tmpDir, onChange: () => {} });
+    const cachedDir = path.join(tmpDir, 'shared-vaults', '200');
+    fs.mkdirSync(cachedDir, { recursive: true });
+    try {
+      await mgr.discover();
+      assert.equal(mgr.canWriteVault(200), false);
+      assert.equal(mgr.canWriteVault(999), false);
+      await assert.rejects(mgr.ensureUploadVault(200, { queue: {} }), /write permission/);
+      assert.equal(fs.existsSync(path.join(cachedDir, 'index.db')), false);
+    } finally {
+      mgr.dispose();
+    }
   });
 
   test('canWriteVault reflects supergroup member status from getSupergroup', async () => {

@@ -116,7 +116,7 @@ class GDriveSyncService {
       ? parseInt(savedPoll, 10) 
       : 5 * 60 * 1000; // default 5 min
 
-    if (this.auth.isConnected()) {
+    if (!this.rootUserDataPath && this.auth.isConnected()) {
       this.pendingCount = this.db.gdriveSyncQueueCount();
       if (!this.isPaused && this.isAutoSyncEnabled()) {
         this._startQueueWorker();
@@ -126,6 +126,9 @@ class GDriveSyncService {
     this._syncTargetReady = this._applySavedSyncTarget().catch((err) => {
       console.warn('[GDriveSyncService] apply sync target failed:', err?.message || err);
     });
+    if (this.rootUserDataPath) {
+      void this._syncTargetReady.then(() => this._resumeTargetQueue());
+    }
   }
 
   isAutoSyncEnabled() {
@@ -199,83 +202,110 @@ class GDriveSyncService {
     return personalChatId != null && String(personalChatId) === normalized;
   }
 
-  _switchActiveDb(targetChatId) {
-    const normalized = targetChatId == null || targetChatId === '' ? '' : String(targetChatId);
-
-    // Abort active workers and release running rows before switching DB handles
-    this._queueWorkerRunning = false;
-    this._activeWorkers = 0;
-    if (this._workerControllers) {
-      for (const active_controller of this._workerControllers.values()) {
-        active_controller.abort();
-      }
-      this._workerControllers.clear();
-    }
-    this.db?.gdriveSyncQueueReleaseAllRunning?.();
-
-    const isPersonal = this._isPersonalTarget(normalized);
-    const effectiveChatId = this._resolveEffectiveVaultChatId(normalized);
-
-    if (!effectiveChatId || !this.rootUserDataPath) {
-      const accountDb = this._getAccountDb();
-      const wasShared = Boolean(this._sharedDb);
-      this._closeSharedDb();
-      this.db = accountDb;
-      if (this.auth) this.auth.db = accountDb;
-      if (wasShared) this._refreshStateFromActiveDb();
-      return;
-    }
-
-    if (!isPersonal && !this._canWriteTarget(normalized)) {
+  _switchActiveDb(targetChatId, nextVault) {
+    if (!this._isPersonalTarget(targetChatId) && !this._canWriteTarget(targetChatId)) {
       throw new Error('Shared vault is read-only for this account');
     }
 
-    if (this._sharedDbChatId === effectiveChatId && this._sharedDb) {
-      this.db = this._sharedDb;
-      if (this.auth) this.auth.db = this._sharedDb;
-      return;
-    }
+    const effectiveChatId = this.rootUserDataPath ? this._resolveEffectiveVaultChatId(targetChatId) : null;
+    if (nextVault === this.vault && (this._sharedDbChatId || null) === (effectiveChatId || null)) return;
 
     const accountDb = this._getAccountDb();
-    const dbPath = getSharedGDriveDbPath(this.rootUserDataPath, effectiveChatId);
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-    const nextSharedDb = openIndexDb(dbPath);
-    try {
-      migrateAccountGDriveToSharedDb(accountDb, nextSharedDb);
-    } catch (err) {
-      try { nextSharedDb.close?.(); } catch {}
-      throw err;
+    let nextSharedDb = this._sharedDb;
+    if (effectiveChatId !== this._sharedDbChatId) {
+      nextSharedDb = null;
+      if (effectiveChatId) {
+        const dbPath = getSharedGDriveDbPath(this.rootUserDataPath, effectiveChatId);
+        fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+        nextSharedDb = openIndexDb(dbPath);
+        try {
+          if (accountDb.gdriveStateGet('legacy_gdrive_migration') === effectiveChatId) {
+            migrateAccountGDriveToSharedDb(accountDb, nextSharedDb);
+            accountDb.gdriveStateSet('legacy_gdrive_migration', 'complete');
+          }
+          if (this._isPersonalTarget(targetChatId)) {
+            for (const key of ['ignored_extensions', 'allowed_extensions']) {
+              const previous = accountDb.gdriveStateGet(key);
+              if (previous != null && nextSharedDb.gdriveStateGet(key) == null) {
+                nextSharedDb.gdriveStateSet(key, previous);
+              }
+            }
+          }
+        } catch (err) {
+          nextSharedDb.close();
+          throw err;
+        }
+      }
     }
 
-    this._closeSharedDb();
+    this._lifecycleGeneration = (this._lifecycleGeneration || 0) + 1;
+    this.stopPolling();
+    this._activeAbortController?.abort();
+    this._pollAbortController?.abort();
+    this._activeAbortController = null;
+    this._retryController?.abort();
+    if (this.db?.gdriveStateGet?.('cache_status') === 'indexing') {
+      this.db.gdriveStateSet('cache_status', 'stale');
+    }
+    this._stopActiveWorkersAndClaims();
+    this._folderIdCache?.clear();
+    this._syncInProgress = false;
+    this.scanPhase = null;
+    this.scanInfo = null;
+    this.currentSyncFile = null;
+    this.currentSyncProgress = 0;
+    this._currentSpeedBps = 0;
+    this._syncPhase = null;
+    this._downloadFraction = 0;
+    this._uploadFraction = 0;
+    this.totalCount = 0;
+    this.lastSyncAt = null;
+
+    if (nextSharedDb !== this._sharedDb) this._closeSharedDb();
     this._sharedDb = nextSharedDb;
-    this._sharedDbChatId = effectiveChatId;
-    this.db = nextSharedDb;
-    if (this.auth) this.auth.db = nextSharedDb;
+    this._sharedDbChatId = effectiveChatId || null;
+    this.db = nextSharedDb || accountDb;
+    this.vault = nextVault;
+    this.auth?.setDb?.(this.db);
     this._refreshStateFromActiveDb();
+  }
+
+  _resumeTargetQueue() {
+    if (this._disposed || !this.auth?.isConnected?.() || this.isPaused || !this.isAutoSyncEnabled()) return;
+    if (this.db?.gdriveSyncQueueCount?.() > 0) this._startQueueWorker();
   }
 
   /**
    * @param {string|number|null|undefined} chatId empty/null = personal vault
    */
-  async setSyncTargetChatId(chatId) {
+  setSyncTargetChatId(chatId) {
+    const previous = this._targetSwitch || this._syncTargetReady;
+    const operation = Promise.resolve(previous).then(() => this._setSyncTargetChatId(chatId));
+    this._targetSwitch = operation.catch(() => {});
+    return operation;
+  }
+
+  waitForSyncTarget() {
+    return this._targetSwitch || this._syncTargetReady;
+  }
+
+  async _setSyncTargetChatId(chatId) {
     const accountDb = this._getAccountDb();
     const normalized = chatId == null || chatId === '' ? '' : String(chatId);
-    accountDb?.gdriveStateSet?.('sync_target_chat_id', normalized);
-    accountDb?.gdriveStateSet?.('sync_target_explicit', '1');
     try {
-      if (normalized && !this._isPersonalTarget(normalized) && !this._canWriteTarget(normalized)) {
-        throw new Error('Shared vault is read-only for this account');
-      }
+      if (this._disposed) throw new Error('Google Drive session closed');
       const next_vault = await this.resolveVault(normalized || null);
+      if (this._disposed) throw new Error('Google Drive session closed');
       if (!next_vault) throw new Error('Vault target unavailable');
-      this.vault = next_vault;
-      this._switchActiveDb(normalized);
+      this._switchActiveDb(normalized, next_vault);
+      accountDb?.gdriveStateSet?.('sync_target_chat_id', normalized);
+      accountDb?.gdriveStateSet?.('sync_target_explicit', '1');
       this.lastError = null;
+      if (this.rootUserDataPath) {
+        this._resumeTargetQueue();
+        void this.startPolling().catch((err) => console.warn('[GDriveSyncService] start polling failed:', err));
+      }
     } catch (e) {
-      accountDb?.gdriveStateSet?.('sync_target_chat_id', '');
-      this.vault = this.getPersonalVault();
-      this._switchActiveDb('');
       this.lastError = String(e.message || e);
       if (typeof this.onChange === 'function') this.onChange();
       throw e;
@@ -286,6 +316,12 @@ class GDriveSyncService {
   async _applySavedSyncTarget() {
     const accountDb = this._getAccountDb();
     let saved = this.getSyncTargetChatId();
+    const legacyChatId = this._resolveEffectiveVaultChatId(saved);
+    if (this.rootUserDataPath && legacyChatId && !accountDb.gdriveStateGet('legacy_gdrive_migration')) {
+      // An existing per-Vault store is already authoritative, including after disconnect.
+      const exists = fs.existsSync(getSharedGDriveDbPath(this.rootUserDataPath, legacyChatId));
+      accountDb.gdriveStateSet('legacy_gdrive_migration', exists ? 'complete' : legacyChatId);
+    }
     if (
       !saved &&
       this.rootUserDataPath &&
@@ -293,8 +329,9 @@ class GDriveSyncService {
       !hasSharedGDriveData(accountDb)
     ) {
       const writableIds = typeof this.listWritableSharedVaultIds === 'function'
-        ? this.listWritableSharedVaultIds()
+        ? await this.listWritableSharedVaultIds()
         : [];
+      if (this._disposed) return;
       const autoTarget = findActiveSharedGDriveVaultId(this.rootUserDataPath, writableIds);
       if (autoTarget != null && autoTarget !== '') {
         saved = String(autoTarget);
@@ -302,23 +339,19 @@ class GDriveSyncService {
       }
     }
     if (!saved) {
-      this.vault = this.getPersonalVault();
-      this._switchActiveDb('');
+      this._switchActiveDb('', this.getPersonalVault());
       return;
     }
     try {
-      if (!this._isPersonalTarget(saved) && !this._canWriteTarget(saved)) {
-        throw new Error('Shared vault is read-only for this account');
-      }
       const next_vault = await this.resolveVault(saved);
+      if (this._disposed) return;
       if (next_vault) {
-        this.vault = next_vault;
-        this._switchActiveDb(saved);
+        this._switchActiveDb(saved, next_vault);
       }
     } catch (e) {
+      if (this._disposed) return;
       console.warn('[GDriveSyncService] saved sync target unavailable, using personal for this session:', e?.message || e);
-      this.vault = this.getPersonalVault();
-      this._switchActiveDb('');
+      this._switchActiveDb('', this.getPersonalVault());
       this.lastError = String(e.message || e);
     }
   }
@@ -421,7 +454,7 @@ class GDriveSyncService {
     let removed = 0;
     for (const item of queued) {
       const fileName = item.fileName || (item.drivePath ? String(item.drivePath).split('/').pop() : '');
-      if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(fileName)) {
+      if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(fileName, this.db.gdriveCacheNodesGet?.(item.driveFileId)?.drivePath || item.drivePath)) {
         this.db.gdriveSyncQueueRemove(item.driveFileId);
         removed += 1;
       }
@@ -445,8 +478,12 @@ class GDriveSyncService {
   }
 
   async connect(clientId, clientSecret, opts = {}) {
+    await this._syncTargetReady;
+    if (this._disposed) return { ok: false, error: 'cancelled' };
+    const generation = this._lifecycleGeneration;
     this.auth.saveCredentials(clientId, clientSecret);
     const result = await this.auth.authorize({ force: opts.force !== false });
+    if (generation !== this._lifecycleGeneration) return { ok: false, error: 'cancelled' };
     if (result.ok) {
       this.status = 'idle';
       const lastEmail = (this.db?.gdriveStateGet?.('last_connected_email', '') || '').trim().toLowerCase();
@@ -472,6 +509,7 @@ class GDriveSyncService {
 
       try {
         const { newStartPageToken } = await this.api.getChanges(null);
+        if (generation !== this._lifecycleGeneration) return { ok: false, error: 'cancelled' };
         if (newStartPageToken) {
           this.db.gdriveStateSet('changes_page_token', newStartPageToken);
         }
@@ -479,6 +517,7 @@ class GDriveSyncService {
         console.warn('[GDriveSyncService] Could not initialize changes_page_token on connect:', err?.message || err);
       }
 
+      if (generation !== this._lifecycleGeneration) return { ok: false, error: 'cancelled' };
       if (!this.isPaused && this.isAutoSyncEnabled()) {
         this._startQueueWorker();
       }
@@ -641,6 +680,8 @@ class GDriveSyncService {
   disconnect({ keepCredentials = true, clearSubscriptions = false } = {}) {
     this._lifecycleGeneration = (this._lifecycleGeneration || 0) + 1;
     this.stopPolling();
+    this._activeAbortController?.abort();
+    this._pollAbortController?.abort();
     this._queueWorkerRunning = false;
     this._activeWorkers = 0;
     if (this._workerControllers) {
@@ -676,8 +717,11 @@ class GDriveSyncService {
   }
 
   dispose() {
+    this._disposed = true;
     this._lifecycleGeneration = (this._lifecycleGeneration || 0) + 1;
     this.stopPolling?.();
+    this._activeAbortController?.abort();
+    this._pollAbortController?.abort();
     this._queueWorkerRunning = false;
     this._activeWorkers = 0;
     if (this._workerControllers) {
@@ -691,7 +735,8 @@ class GDriveSyncService {
     this.db?.gdriveSyncQueueReleaseAllRunning?.();
     this._closeSharedDb();
     this.db = accountDb;
-    if (this.auth) this.auth.db = accountDb;
+    if (this.auth?._active_authorization) this.auth.cancelAuthorization();
+    this.auth?.setDb?.(accountDb);
   }
 }
 
