@@ -1,13 +1,8 @@
-const { BrowserWindow, dialog, shell, app } = require('electron');
+const { shell, app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { isInTrash } = require('@televault/core');
 const { safeBroadcast } = require('./vaultHandlers');
-const {
-  importGdriveProgressFromAccountDir,
-  exportGdriveProgressZip,
-  importGdriveProgressZip,
-} = require('../gdrive/gdriveProgressImport');
 
 /**
  * @param {import('electron').IpcMain} ipcMain
@@ -447,125 +442,6 @@ function registerGDriveHandlers(ipcMain, ctx) {
     svc.db.gdriveManifestDelete(driveFileId);
     broadcastGDriveChanged();
     return { ok: true };
-  });
-
-  ipcMain.handle('gdrive:listProgressImportSources', () => {
-    const activeId = ctx.getActiveAccountId?.();
-    const sources = (ctx.listAccounts?.() || [])
-      .filter((a) => a.id !== activeId)
-      .map((a) => ({ id: a.id, name: a.name || a.id }));
-    return { ok: true, sources };
-  });
-
-  ipcMain.handle('gdrive:importProgressFromAccount', async (_evt, { sourceAccountId } = {}) => {
-    const svc = ctx.getGDriveSyncService();
-    if (!svc) return { ok: false, error: 'gdrive_unavailable' };
-    const activeId = ctx.getActiveAccountId?.();
-    if (!sourceAccountId || sourceAccountId === activeId) {
-      return { ok: false, error: 'invalid_source' };
-    }
-    const sourceDir = ctx.getAccountDir(sourceAccountId);
-    const destDir = ctx.getAccountDir(activeId);
-    if (!fs.existsSync(path.join(sourceDir, 'index.db'))) {
-      return { ok: false, error: 'source_index_db_missing' };
-    }
-    const wasPaused = svc.isPaused;
-    svc.setPaused(true);
-    try {
-      const result = importGdriveProgressFromAccountDir({
-        sourceAccountDir: sourceDir,
-        destAccountDir: destDir,
-        destDb: svc.db,
-      });
-      const ownChatId = ctx.getPersonalVaultChatId?.();
-      const nextTarget = ownChatId != null && Number(result.vaultChatId) === Number(ownChatId)
-        ? ''
-        : String(result.vaultChatId);
-      await svc.setSyncTargetChatId(nextTarget);
-      broadcastGDriveChanged();
-      return { ok: true, ...result };
-    } catch (e) {
-      return { ok: false, error: String(e.message || e) };
-    } finally {
-      if (!wasPaused) svc.setPaused(false);
-    }
-  });
-
-  ipcMain.handle('gdrive:exportProgress', async () => {
-    const svc = ctx.getGDriveSyncService();
-    if (!svc) return { ok: false, error: 'gdrive_unavailable' };
-    const activeId = ctx.getActiveAccountId?.();
-    const sourceDir = ctx.getAccountDir(activeId);
-    if (!fs.existsSync(path.join(sourceDir, 'index.db'))) {
-      return { ok: false, error: 'source_index_db_missing' };
-    }
-
-    const now = new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
-    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-    const save_result = await dialog.showSaveDialog(win, {
-      title: 'Export GDrive sync progress',
-      defaultPath: `televault-gdrive-progress-${stamp}.televault-gdrive-progress.zip`,
-      filters: [{ name: 'TeleVault GDrive Progress', extensions: ['televault-gdrive-progress.zip', 'zip'] }],
-    });
-    if (save_result.canceled || !save_result.filePath) {
-      return { ok: false, cancelled: true };
-    }
-    let zip_path = save_result.filePath;
-    if (!zip_path.endsWith('.zip')) {
-      zip_path = `${zip_path}.televault-gdrive-progress.zip`;
-    }
-
-    try {
-      const result = await exportGdriveProgressZip({
-        sourceAccountDir: sourceDir,
-        zipPath: zip_path,
-        accountId: activeId,
-        appVersion: ctx.getAppVersion?.(),
-      });
-      return { ok: true, ...result };
-    } catch (e) {
-      return { ok: false, error: String(e.message || e) };
-    }
-  });
-
-  ipcMain.handle('gdrive:importProgress', async () => {
-    const svc = ctx.getGDriveSyncService();
-    if (!svc) return { ok: false, error: 'gdrive_unavailable' };
-    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-    const open_result = await dialog.showOpenDialog(win, {
-      title: 'Import GDrive sync progress',
-      properties: ['openFile'],
-      filters: [{ name: 'TeleVault GDrive Progress', extensions: ['televault-gdrive-progress.zip', 'zip'] }],
-    });
-    if (open_result.canceled || !open_result.filePaths?.[0]) {
-      return { ok: false, cancelled: true };
-    }
-
-    const zip_path = open_result.filePaths[0];
-    const activeId = ctx.getActiveAccountId?.();
-    const destDir = ctx.getAccountDir(activeId);
-    const wasPaused = svc.isPaused;
-    svc.setPaused(true);
-    try {
-      const result = await importGdriveProgressZip({
-        zipPath: zip_path,
-        destAccountDir: destDir,
-        destDb: svc.db,
-      });
-      const ownChatId = ctx.getPersonalVaultChatId?.();
-      const nextTarget = ownChatId != null && Number(result.vaultChatId) === Number(ownChatId)
-        ? ''
-        : String(result.vaultChatId);
-      await svc.setSyncTargetChatId(nextTarget);
-      broadcastGDriveChanged();
-      return { ok: true, ...result };
-    } catch (e) {
-      return { ok: false, error: String(e.message || e) };
-    } finally {
-      if (!wasPaused) svc.setPaused(false);
-    }
   });
 
   ipcMain.handle('gdrive:getSyncTargets', async () => {

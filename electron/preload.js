@@ -198,11 +198,6 @@ contextBridge.exposeInMainWorld('televault', {
     clearHistory: () => ipcRenderer.invoke('gdrive:clearHistory'),
     removeErrorItem: (driveFileId) => ipcRenderer.invoke('gdrive:removeErrorItem', { driveFileId }),
     removeHistoryItem: (driveFileId) => ipcRenderer.invoke('gdrive:removeHistoryItem', { driveFileId }),
-    listProgressImportSources: () => ipcRenderer.invoke('gdrive:listProgressImportSources'),
-    importProgressFromAccount: (sourceAccountId) =>
-      ipcRenderer.invoke('gdrive:importProgressFromAccount', { sourceAccountId }),
-    exportProgress: () => ipcRenderer.invoke('gdrive:exportProgress'),
-    importProgress: () => ipcRenderer.invoke('gdrive:importProgress'),
     getSyncTargets: () => ipcRenderer.invoke('gdrive:getSyncTargets'),
     setSyncTarget: (chatId) => ipcRenderer.invoke('gdrive:setSyncTarget', { chatId }),
     clearLastError: () => ipcRenderer.invoke('gdrive:clearLastError'),

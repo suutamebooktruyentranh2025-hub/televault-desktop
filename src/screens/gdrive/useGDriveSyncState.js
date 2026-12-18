@@ -57,9 +57,6 @@ export function useGDriveSyncState() {
     });
     return () => unsub?.();
   }, []);
-  const [progressSources, setProgressSources] = useState([]);
-  const [progressSourceId, setProgressSourceId] = useState('');
-  const [progressBusy, setProgressBusy] = useState(false);
   const [gdriveErrors, setGdriveErrors] = useState([]);
   const [currentThrottle, setCurrentThrottle] = useState(null);
   const [telegramFloodWaitSec, setTelegramFloodWaitSec] = useState(0);
@@ -143,19 +140,6 @@ export function useGDriveSyncState() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  const loadProgressSources = useCallback(async () => {
-    const res = await window.televault?.gdrive?.listProgressImportSources?.();
-    if (res?.ok) {
-      const sources = res.sources || [];
-      setProgressSources(sources);
-      setProgressSourceId((prev) => (sources.some((s) => s.id === prev) ? prev : (sources[0]?.id || '')));
-    }
-  }, []);
-
-  useEffect(() => {
-    if (gdriveConnected) void loadProgressSources();
-  }, [gdriveConnected, loadProgressSources]);
 
   useEffect(() => {
     const unsub = window.televault?.gdrive?.onChanged((snapshot) => {
@@ -490,61 +474,6 @@ export function useGDriveSyncState() {
     }
   }
 
-  async function handleImportProgressFromAccount() {
-    if (!progressSourceId || progressBusy) return;
-    const confirmed = await confirm(t('gdriveProgressImportConfirm'));
-    if (!confirmed) return;
-    setProgressBusy(true);
-    try {
-      const res = await window.televault?.gdrive?.importProgressFromAccount(progressSourceId);
-      if (res?.ok) {
-        showToast(t('gdriveProgressImportSuccess', { manifest: res.manifestCount ?? 0, files: res.filesMerged ?? 0 }));
-        await load();
-        await loadProgressSources();
-      } else {
-        showToast(t('gdriveProgressImportError'), { variant: 'error' });
-      }
-    } finally {
-      setProgressBusy(false);
-    }
-  }
-
-  async function handleExportProgress() {
-    if (progressBusy) return;
-    setProgressBusy(true);
-    try {
-      const res = await window.televault?.gdrive?.exportProgress();
-      if (res?.cancelled) return;
-      if (res?.ok) {
-        showToast(t('downloadDone', { path: res.zipPath }));
-      } else {
-        showToast(res?.error || t('gdriveProgressImportError'), { variant: 'error' });
-      }
-    } finally {
-      setProgressBusy(false);
-    }
-  }
-
-  async function handleImportProgressZip() {
-    if (progressBusy) return;
-    const confirmed = await confirm(t('gdriveProgressImportConfirm'));
-    if (!confirmed) return;
-    setProgressBusy(true);
-    try {
-      const res = await window.televault?.gdrive?.importProgress();
-      if (res?.cancelled) return;
-      if (res?.ok) {
-        showToast(t('gdriveProgressImportSuccess', { manifest: res.manifestCount ?? 0, files: res.filesMerged ?? 0 }));
-        await load();
-        await loadProgressSources();
-      } else {
-        showToast(t('gdriveProgressImportError'), { variant: 'error' });
-      }
-    } finally {
-      setProgressBusy(false);
-    }
-  }
-
   async function handleTogglePause() {
     await window.televault?.gdrive?.setPaused(!gdriveIsPaused);
   }
@@ -738,10 +667,6 @@ export function useGDriveSyncState() {
     isSharedSyncStore,
     syncTargets,
     vaultRescanBusy,
-    progressSources,
-    progressSourceId,
-    setProgressSourceId,
-    progressBusy,
     gdriveErrors,
     currentThrottle,
     telegramFloodWaitSec,
@@ -787,9 +712,6 @@ export function useGDriveSyncState() {
     handleScanNow,
     handleAbortScan,
     handleStartSync,
-    handleImportProgressFromAccount,
-    handleExportProgress,
-    handleImportProgressZip,
     handleTogglePause,
     handleSaveFilters,
     handleAddGDriveSubs,
