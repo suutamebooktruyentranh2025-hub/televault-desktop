@@ -306,12 +306,14 @@ class TelegramCoordinator {
 
     try {
       if (!this.client || !this.db) return;
+      console.log(`[TeleVault sync] start (gen=${gen})`);
       
       this.channel?.dispose();
       const ch = new ChannelService(this.client, this.db);
       let chatId;
       try {
         chatId = await ch.resolveVaultChatId();
+        console.log(`[TeleVault sync] resolveVaultChatId -> ${chatId}`);
       } catch (e) {
         throw new Error(`resolveVaultChatId failed: ${e.message}`);
       }
@@ -319,6 +321,7 @@ class TelegramCoordinator {
       if (gen !== this._syncGen) return;
 
       await ch.sweepStuckSendingMessages(chatId);
+      console.log('[TeleVault sync] sweepStuckSendingMessages done');
       if (gen !== this._syncGen) return;
 
       ch.listenUpdates(chatId);
@@ -326,11 +329,12 @@ class TelegramCoordinator {
       if (gen !== this._syncGen) return;
 
       try {
-        await ch.scanHistory(chatId, (n) => {
+        const scanned = await ch.scanHistory(chatId, (n) => {
           if (gen !== this._syncGen) return;
           this.scannedCount = n;
           this.onChange();
         });
+        console.log(`[TeleVault sync] scanHistory done (${scanned})`);
       } catch (e) {
         throw new Error(`scanHistory failed: ${e.message}`);
       }
@@ -363,6 +367,7 @@ class TelegramCoordinator {
         // Local-only: ~1600 remote caption edits would flood Telegram and freeze boot.
         await this.vault.resolveConflictsNow({ syncRemote: false });
         await this.vault.restorePendingTransfers({ autoStart: this.db.getAutoResumeTransfers() });
+        console.log('[TeleVault sync] vault init done');
       } catch (e) {
         throw new Error(`vault initialization failed: ${e.message}`);
       }
@@ -381,6 +386,7 @@ class TelegramCoordinator {
       this.entryCount = this.db.listVisibleFileCount();
       this.syncComplete = true;
       this.floodWaitSec = 0;
+      console.log(`[TeleVault sync] syncComplete=true (entries=${this.entryCount})`);
       this.onChange();
 
       // Discover shared vaults before onSyncReady so GDrive can target them.

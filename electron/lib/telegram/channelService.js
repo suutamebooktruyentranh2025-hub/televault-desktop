@@ -3,14 +3,33 @@ const { isWritableSupergroupStatus } = require('../vault/sharedVaultPermissions'
 
 const VAULT_MARKER = '#televault-v1';
 
+function invokeWithTimeout(client, req, timeoutMs = 15000) {
+  if (!timeoutMs || timeoutMs <= 0) return client.invoke(req);
+  let timer = null;
+  return Promise.race([
+    client.invoke(req),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`TDLib request timed out after ${timeoutMs}ms (${req?._ || 'unknown'})`);
+        err.code = 'TDLIB_TIMEOUT';
+        reject(err);
+      }, timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 class ChannelService {
   /**
    * @param {import('tdl').Client} client
    * @param {import('../db/indexDb')} db
+   * @param {{ bootTimeoutMs?: number }} [opts]
    */
-  constructor(client, db) {
+  constructor(client, db, opts = {}) {
     this.client = client;
     this.db = db;
+    this._bootTimeoutMs = Number(opts.bootTimeoutMs) > 0 ? Number(opts.bootTimeoutMs) : 15000;
     /** @type {((() => void) | null)} */
     this._onChange = null;
     /** @type {((oldId: number, newId: number) => void) | null} */
@@ -98,37 +117,57 @@ class ChannelService {
   }
 
   async findVaultChannel() {
-    const chats = await this.client.invoke({
-      _: 'getChats',
-      chat_list: { _: 'chatListMain' },
-      limit: 200,
-    });
+    const chats = await invokeWithTimeout(
+      this.client,
+      {
+        _: 'getChats',
+        chat_list: { _: 'chatListMain' },
+        limit: 200,
+      },
+      this._bootTimeoutMs,
+    );
     for (const chatId of chats.chat_ids || []) {
       try {
-        const chat = await this.client.invoke({ _: 'getChat', chat_id: chatId });
+        const chat = await invokeWithTimeout(
+          this.client,
+          { _: 'getChat', chat_id: chatId },
+          this._bootTimeoutMs,
+        );
         const type = chat.type;
         if (type?._ !== 'chatTypeSupergroup' || !type.is_channel) continue;
         
-        const supergroup = await this.client.invoke({
-          _: 'getSupergroup',
-          supergroup_id: type.supergroup_id,
-        });
+        const supergroup = await invokeWithTimeout(
+          this.client,
+          {
+            _: 'getSupergroup',
+            supergroup_id: type.supergroup_id,
+          },
+          this._bootTimeoutMs,
+        );
         if (supergroup.status?._ !== 'chatMemberStatusCreator') continue;
 
-        const full = await this.client.invoke({
-          _: 'getSupergroupFullInfo',
-          supergroup_id: type.supergroup_id,
-        });
+        const full = await invokeWithTimeout(
+          this.client,
+          {
+            _: 'getSupergroupFullInfo',
+            supergroup_id: type.supergroup_id,
+          },
+          this._bootTimeoutMs,
+        );
         if (String(full.description || '').includes(VAULT_MARKER)) {
           // Network check to ensure we ACTUALLY have access
-          await this.client.invoke({
-            _: 'getChatHistory',
-            chat_id: chatId,
-            from_message_id: 0,
-            offset: 0,
-            limit: 1,
-            only_local: false,
-          });
+          await invokeWithTimeout(
+            this.client,
+            {
+              _: 'getChatHistory',
+              chat_id: chatId,
+              from_message_id: 0,
+              offset: 0,
+              limit: 1,
+              only_local: false,
+            },
+            this._bootTimeoutMs,
+          );
           return chatId;
         }
       } catch (e) {
@@ -140,32 +179,52 @@ class ChannelService {
 
   async isVaultChat(chatId) {
     try {
-      const chat = await this.client.invoke({ _: 'getChat', chat_id: chatId });
+      const chat = await invokeWithTimeout(
+        this.client,
+        { _: 'getChat', chat_id: chatId },
+        this._bootTimeoutMs,
+      );
       const type = chat.type;
       if (type?._ !== 'chatTypeSupergroup' || !type.is_channel) return false;
       
-      const supergroup = await this.client.invoke({
-        _: 'getSupergroup',
-        supergroup_id: type.supergroup_id,
-      });
+      const supergroup = await invokeWithTimeout(
+        this.client,
+        {
+          _: 'getSupergroup',
+          supergroup_id: type.supergroup_id,
+        },
+        this._bootTimeoutMs,
+      );
       if (supergroup.status?._ !== 'chatMemberStatusCreator') return false;
 
-      const full = await this.client.invoke({
-        _: 'getSupergroupFullInfo',
-        supergroup_id: type.supergroup_id,
-      });
+      const full = await invokeWithTimeout(
+        this.client,
+        {
+          _: 'getSupergroupFullInfo',
+          supergroup_id: type.supergroup_id,
+        },
+        this._bootTimeoutMs,
+      );
       if (!String(full.description || '').includes(VAULT_MARKER)) return false;
       // Network check to ensure we ACTUALLY have access
-      await this.client.invoke({
-        _: 'getChatHistory',
-        chat_id: chatId,
-        from_message_id: 0,
-        offset: 0,
-        limit: 1,
-        only_local: false,
-      });
+      await invokeWithTimeout(
+        this.client,
+        {
+          _: 'getChatHistory',
+          chat_id: chatId,
+          from_message_id: 0,
+          offset: 0,
+          limit: 1,
+          only_local: false,
+        },
+        this._bootTimeoutMs,
+      );
       return true;
-    } catch {
+    } catch (err) {
+      if (err?.code === 'TDLIB_TIMEOUT' && (this.db?.countEntries?.() || 0) > 0) {
+        console.warn(`[TeleVault] isVaultChat(${chatId}) timed out (${err.message}); using cached local vault`);
+        return true;
+      }
       return false;
     }
   }
@@ -293,16 +352,30 @@ class ChannelService {
     let fromMessageId = 0;
     let scanned = 0;
     let maxId = lastKnown;
+    const timeoutMs = this._bootTimeoutMs < 15000 ? this._bootTimeoutMs : 20000;
 
     while (true) {
-      const page = await this.client.invoke({
-        _: 'getChatHistory',
-        chat_id: chatId,
-        from_message_id: fromMessageId,
-        offset: 0,
-        limit: 100,
-        only_local: false,
-      });
+      let page;
+      try {
+        page = await invokeWithTimeout(
+          this.client,
+          {
+            _: 'getChatHistory',
+            chat_id: chatId,
+            from_message_id: fromMessageId,
+            offset: 0,
+            limit: 100,
+            only_local: false,
+          },
+          timeoutMs,
+        );
+      } catch (err) {
+        if (err?.code === 'TDLIB_TIMEOUT' && fromMessageId === 0 && (this.db?.countEntries?.() || 0) > 0) {
+          console.warn(`[TeleVault] _scanHistoryIncremental(${chatId}) timed out; continuing with local index`);
+          return 0;
+        }
+        throw err;
+      }
       const messages = page.messages || [];
       if (messages.length === 0) break;
 
@@ -475,63 +548,84 @@ class ChannelService {
    * @returns {Promise<number>} Number of swept messages
    */
   async sweepStuckSendingMessages(chatId) {
+    let sweepTimer = null;
     try {
-      const chatIds = new Set();
-      if (chatId) chatIds.add(chatId);
+      const sweepWork = (async () => {
+        const chatIds = new Set();
+        if (chatId) chatIds.add(chatId);
 
-      const chats = await this.client.invoke({
-        _: 'getChats',
-        chat_list: { _: 'chatListMain' },
-        limit: 100,
-      }).catch(() => null);
-      for (const id of chats?.chat_ids || []) chatIds.add(id);
-
-      let totalSwept = 0;
-      for (const id of chatIds) {
-        let fromMessageId = 0;
-        const toDelete = [];
-
-        while (true) {
-          const page = await this.client.invoke({
-            _: 'getChatHistory',
-            chat_id: id,
-            from_message_id: fromMessageId,
-            offset: 0,
+        const chats = await invokeWithTimeout(
+          this.client,
+          {
+            _: 'getChats',
+            chat_list: { _: 'chatListMain' },
             limit: 100,
-            only_local: true,
-          }).catch(() => null);
+          },
+          Math.min(this._bootTimeoutMs, 10000),
+        ).catch(() => null);
+        for (const id of chats?.chat_ids || []) chatIds.add(id);
 
-          if (!page?.messages || page.messages.length === 0) break;
+        let totalSwept = 0;
+        for (const id of chatIds) {
+          let fromMessageId = 0;
+          const toDelete = [];
+          let pages = 0;
 
-          for (const msg of page.messages) {
-            if (msg.sending_state) {
-              toDelete.push(msg.id);
-            }
-          }
-
-          const nextFrom = page.messages[page.messages.length - 1].id;
-          if (nextFrom === fromMessageId) break;
-          fromMessageId = nextFrom;
-        }
-
-        if (toDelete.length > 0) {
-          for (let i = 0; i < toDelete.length; i += 100) {
-            const chunk = toDelete.slice(i, i + 100);
-            await this.client.invoke({
-              _: 'deleteMessages',
+          while (pages < 50) {
+            pages += 1;
+            const page = await this.client.invoke({
+              _: 'getChatHistory',
               chat_id: id,
-              message_ids: chunk,
-              revoke: true,
-            }).catch(() => {});
+              from_message_id: fromMessageId,
+              offset: 0,
+              limit: 100,
+              only_local: true,
+            }).catch(() => null);
+
+            if (!page?.messages || page.messages.length === 0) break;
+
+            for (const msg of page.messages) {
+              if (msg.sending_state) {
+                toDelete.push(msg.id);
+              }
+            }
+
+            const nextFrom = page.messages[page.messages.length - 1].id;
+            if (nextFrom === fromMessageId) break;
+            fromMessageId = nextFrom;
           }
-          console.log(`[TeleVault] Swept ${toDelete.length} stuck sending messages in chat ${id}`);
-          totalSwept += toDelete.length;
+
+          if (toDelete.length > 0) {
+            for (let i = 0; i < toDelete.length; i += 100) {
+              const chunk = toDelete.slice(i, i + 100);
+              await this.client.invoke({
+                _: 'deleteMessages',
+                chat_id: id,
+                message_ids: chunk,
+                revoke: true,
+              }).catch(() => {});
+            }
+            console.log(`[TeleVault] Swept ${toDelete.length} stuck sending messages in chat ${id}`);
+            totalSwept += toDelete.length;
+          }
         }
-      }
-      return totalSwept;
+        return totalSwept;
+      })();
+
+      return await Promise.race([
+        sweepWork,
+        new Promise((resolve) => {
+          sweepTimer = setTimeout(() => {
+            console.warn('[TeleVault] sweepStuckSendingMessages timed out; continuing boot');
+            resolve(0);
+          }, this._bootTimeoutMs);
+        }),
+      ]);
     } catch (e) {
       console.warn(`[TeleVault] sweepStuckSendingMessages warning:`, e.message);
       return 0;
+    } finally {
+      if (sweepTimer) clearTimeout(sweepTimer);
     }
   }
 

@@ -21,7 +21,7 @@ function FloatingTooltip({ label }) {
   return (
     <div
       role="tooltip"
-      className="pointer-events-none absolute right-0 top-full mt-1.5 z-40 hidden group-hover/tip:flex flex-col items-center whitespace-nowrap rounded-md bg-zinc-900/95 dark:bg-zinc-800/95 px-2.5 py-1 text-xs font-medium text-white shadow-lg border border-white/10 backdrop-blur-xs"
+      className="pointer-events-none absolute right-0 top-full mt-1.5 z-40 hidden group-hover/tip:flex flex-col items-start w-max max-w-[260px] whitespace-normal text-left leading-snug rounded-md bg-zinc-900/95 dark:bg-zinc-800/95 px-3 py-1.5 text-xs font-medium text-white shadow-lg border border-white/10 backdrop-blur-xs"
     >
       <span className="absolute -top-1 right-3 h-2 w-2 rotate-45 bg-zinc-900/95 dark:bg-zinc-800/95 border-t border-l border-white/10" />
       <span className="relative z-10">{label}</span>
