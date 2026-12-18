@@ -33,7 +33,7 @@ contextBridge.exposeInMainWorld('televault', {
     getStats: () => ipcRenderer.invoke('vault:getStats'),
     getDashboard: (rangeDays, topN) => ipcRenderer.invoke('vault:getDashboard', { rangeDays, topN }),
     getDayFiles: (date, limit) => ipcRenderer.invoke('vault:getDayFiles', { date, limit }),
-    search: (query, tags) => ipcRenderer.invoke('vault:search', { query, tags }),
+    search: (query, tags, cursor) => ipcRenderer.invoke('vault:search', { query, tags, cursor }),
     allTags: (opts) => ipcRenderer.invoke('vault:allTags', opts),
     getFolderTags: (folderPath) => ipcRenderer.invoke('vault:getFolderTags', { folderPath }),
     allFolders: () => ipcRenderer.invoke('vault:allFolders'),
@@ -128,7 +128,7 @@ contextBridge.exposeInMainWorld('televault', {
     rescan: (chatId) => ipcRenderer.invoke('vault:rescanHistory', { chatId }),
     getListing: (chatId, folder, sortField, sortDirection) =>
       ipcRenderer.invoke('sharedVault:getListing', { chatId, folder, sortField, sortDirection }),
-    search: (chatId, query) => ipcRenderer.invoke('sharedVault:search', { chatId, query }),
+    search: (chatId, query, cursor) => ipcRenderer.invoke('sharedVault:search', { chatId, query, cursor }),
     downloadFolder: (chatId, folderPath) => ipcRenderer.invoke('sharedVault:downloadFolder', { chatId, folderPath }),
     download: (chatId, messageId) => ipcRenderer.invoke('sharedVault:download', { chatId, messageId }),
     getStats: (chatId) => ipcRenderer.invoke('sharedVault:getStats', { chatId }),

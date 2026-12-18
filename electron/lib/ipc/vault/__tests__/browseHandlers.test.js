@@ -2,8 +2,74 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
-const { dirMarker, createVaultEntry } = require('@televault/core');
+const { dirMarker, createVaultEntry, pathInTrash } = require('@televault/core');
+const { openIndexDb } = require('../../../db/indexDb');
 const { registerBrowseHandlers } = require('../browseHandlers');
+
+test('Vault search pages matching paths and inherited tags using the saved ignore list', async () => {
+  const db = openIndexDb(':memory:');
+  try {
+    for (let i = 0; i < 105; i++) {
+      db.upsert({ messageId: i + 1, path: `/Books/${String(i).padStart(3, '0')}.cbz`, size: 1, sha256: 'hash', mtime: new Date() });
+    }
+    db.upsert({ messageId: 200, path: '/Books/000.cbz', size: 2, sha256: 'newer', mtime: new Date() });
+    db.upsert({ messageId: 201, path: '/Books/ignored.pdf', size: 1, sha256: 'hash', mtime: new Date() });
+    db.setFolderTags('/Books/', ['Truyện']);
+    const handlers = new Map();
+    registerBrowseHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+      isReady: () => true,
+      getDb: () => db,
+      getIgnoredFormats: () => 'pdf',
+    });
+
+    const search = handlers.get('vault:search');
+    const first = await search({}, { query: 'truyen', tags: ['Truyện'] });
+    assert.equal(first.files.length, 100);
+    assert.equal(first.files[0].messageId, 200);
+    assert.equal(first.nextCursor, '/Books/099.cbz');
+    const last = await search({}, { query: 'truyen', tags: ['Truyện'], cursor: first.nextCursor });
+    assert.deepEqual(last.files.map((file) => file.path), [
+      '/Books/100.cbz', '/Books/101.cbz', '/Books/102.cbz', '/Books/103.cbz', '/Books/104.cbz',
+    ]);
+    assert.equal(last.nextCursor, null);
+
+    db.upsert({
+      messageId: 200,
+      path: pathInTrash(first.files[0].path),
+      size: 2,
+      sha256: 'newer',
+      mtime: new Date(),
+    });
+    const refreshed = await search({}, { query: 'truyen', tags: ['Truyện'] });
+    assert.equal(refreshed.files.some((file) => file.messageId === 200), false);
+    assert.equal(refreshed.files.length, 100);
+    assert.equal(refreshed.nextCursor, '/Books/100.cbz');
+  } finally {
+    db.close();
+  }
+});
+
+test('an older Vault search stops between batches when superseded', async () => {
+  const db = openIndexDb(':memory:');
+  const handlers = new Map();
+  const sender = { isDestroyed: () => false };
+  try {
+    for (let i = 0; i < 520; i++) {
+      db.upsert({ messageId: i + 1, path: `/Books/${i}.cbz`, size: 1, sha256: 'hash', mtime: new Date() });
+    }
+    registerBrowseHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+      isReady: () => true,
+      getDb: () => db,
+    });
+    const search = handlers.get('vault:search');
+    const previous = search({ sender }, { query: 'not-present' });
+    const current = search({ sender }, { query: 'Books' });
+    assert.equal((await previous).cancelled, true);
+    assert.equal((await current).files.length, 100);
+  } finally {
+    db.close();
+  }
+});
 
 test('vault:getFoldersDetails returns metadata for requested folder paths', async () => {
   const all = [

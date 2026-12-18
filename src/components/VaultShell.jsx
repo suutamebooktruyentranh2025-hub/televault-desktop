@@ -53,7 +53,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const hasUploadTasks = transfers?.tasks?.some((t) => t.status !== 'cancelled') ?? false;
 
   const selection = useVaultSelection();
-  const navigation = useVaultNavigation({ t, vault, sharedVaults });
+  const navigation = useVaultNavigation({ t, vault, sharedVaults, clearSelection: selection.clearSelection });
   const isSharedSection = navigation.section === 'shared-vault';
   const tagFilter = useTagFilter({
     chatId: isSharedSection ? sharedVaults.activeVaultId : null,
@@ -162,7 +162,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
       selection.clearSelection();
       navigation.setSection('vault');
       navigation.setVaultView?.('files');
-      navigation.setSearchQuery('');
+      navigation.clearSearch();
       if (targetFilePath) {
         setPendingTarget({ folder: targetFolder, filePath: targetFilePath });
       } else {
@@ -172,7 +172,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
     }
     window.addEventListener('gd-navigate', onGdNavigate);
     return () => window.removeEventListener('gd-navigate', onGdNavigate);
-  }, [vault.goTo, selection.clearSelection, navigation.setSection, navigation.setVaultView, navigation.setSearchQuery]);
+  }, [vault.goTo, selection.clearSelection, navigation.setSection, navigation.setVaultView, navigation.clearSearch]);
 
   useEffect(() => {
     if (!pendingTarget) return;
@@ -492,13 +492,13 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           onNavigate={(folder) => {
             navigation.setSection('vault');
             navigation.setVaultView?.('files');
-            navigation.setSearchQuery('');
+            navigation.clearSearch();
             selection.clearSelection();
             vault.goTo(folder);
           }}
           onSectionChange={(next) => {
             navigation.setSection(next);
-            navigation.setSearchQuery('');
+            navigation.clearSearch();
             if (next === 'shared-vault' || navigation.section === 'shared-vault') {
               selection.clearSelection();
             }
@@ -511,7 +511,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           onDiscoverSharedVaults={sharedVaults.discover}
           onSharedVaultSelect={(chatId) => {
             navigation.setSection('shared-vault');
-            navigation.setSearchQuery('');
+            navigation.clearSearch();
             selection.clearSelection();
             sharedVaults.openVault(chatId);
           }}
@@ -524,14 +524,16 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           syncStatus={navigation.syncStatus}
           onNavigateSection={(sec) => {
             navigation.setSection(sec);
-            navigation.setSearchQuery('');
+            navigation.clearSearch();
           }}
         />
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <DriveTopBar
             searchQuery={navigation.searchQuery}
-            onSearchChange={navigation.setSearchQuery}
+            searchInputKey={navigation.searchInputKey}
+            onSearchSubmit={navigation.submitSearch}
+            onSearchClear={navigation.clearSubmittedSearch}
             showSearch={navigation.showSearch}
             helpAction={() => actions.setShowHelpDialog(true)}
             leftContent={topBarLeftContent}

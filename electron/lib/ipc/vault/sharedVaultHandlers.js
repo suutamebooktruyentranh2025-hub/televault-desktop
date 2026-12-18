@@ -3,6 +3,7 @@ const fs = require('fs');
 const { shell } = require('electron');
 const { resolveSaveAsDirectory, folderExportName, copyToSaveDirectory, uniqueDestPath } = require('../../vault/fileExport');
 const { TransferTask } = require('../../transfer/transferQueue');
+const { beginVaultSearch } = require('./vaultShared');
 
 async function downloadSharedEntry(client, chatId, entry, report, signal, task) {
   if (Array.isArray(entry.parts) && entry.parts.length > 1) {
@@ -119,10 +120,15 @@ function registerSharedVaultHandlers(ipcMain, ctx) {
     return mgr.getListing(chatId, folder, sortField, sortDirection);
   });
 
-  ipcMain.handle('sharedVault:search', (_evt, { chatId, query }) => {
+  ipcMain.handle('sharedVault:search', (event, { chatId, query, cursor }) => {
     const mgr = ctx.getSharedVaults();
     if (!mgr) return { ok: false, files: [] };
-    return mgr.search(chatId, query, ctx.getIgnoredFormats?.(chatId));
+    const isSuperseded = beginVaultSearch(event?.sender);
+    return mgr.search(chatId, query, {
+      cursor,
+      ignoredFormats: ctx.getIgnoredFormats?.(chatId),
+      isCancelled: () => isSuperseded() || ctx.getSharedVaults() !== mgr,
+    });
   });
 
   ipcMain.handle('sharedVault:getStats', (_evt, { chatId }) => {

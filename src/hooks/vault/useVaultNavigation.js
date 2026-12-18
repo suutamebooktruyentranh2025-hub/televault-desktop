@@ -22,7 +22,7 @@ export function parentFolderOfPath(path) {
   return lastSlash <= 0 ? '/' : `${trimmed.slice(0, lastSlash + 1)}`;
 }
 
-export function useVaultNavigation({ t, vault, sharedVaults }) {
+export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
   const [section, setSectionState] = useState(() => localStorage.getItem('televault_section') || 'vault');
   const [vaultView, setVaultView] = useState('files'); // 'files' | 'duplicates'
 
@@ -35,9 +35,9 @@ export function useVaultNavigation({ t, vault, sharedVaults }) {
     localStorage.setItem('televault_section', section);
   }, [section]);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
-  const [searchLoading, setSearchLoading] = useState(false);
+  const [submittedSearch, setSubmittedSearch] = useState(null);
+  const [completedSearch, setCompletedSearch] = useState(null);
+  const [searchInputVersion, setSearchInputVersion] = useState(0);
   const [localSyncStatus, setLocalSyncStatus] = useState(null);
   const [gdriveSyncStatus, setGDriveSyncStatus] = useState(null);
 
@@ -174,45 +174,92 @@ export function useVaultNavigation({ t, vault, sharedVaults }) {
   }, [t, trash_root, vault.currentFolder]);
 
   const showSearch = (section === 'vault' && !isTrash && vaultView !== 'duplicates') || section === 'shared-vault';
-  const isSearching = showSearch && searchQuery.trim().length > 0;
+  const sharedChatId = section === 'shared-vault' ? sharedVaults.activeVaultId : null;
+  const searchScope = section === 'shared-vault' ? `shared:${sharedChatId}` : section;
+  const search = showSearch && submittedSearch?.scope === searchScope ? submittedSearch : null;
+  const result = search && completedSearch?.request === search ? completedSearch : null;
+  const isSearching = Boolean(search);
+
+  const clearSearch = useCallback(() => {
+    setSubmittedSearch(null);
+    setSearchInputVersion((value) => value + 1);
+  }, []);
+
+  function submitSearch(value) {
+    const query = value.trim();
+    if (!query || !showSearch || (section === 'shared-vault' && !sharedChatId)) return;
+    clearSelection();
+    setSubmittedSearch({ query, scope: searchScope, cursors: [null] });
+  }
+
+  function goToSearchPage(direction) {
+    if (!result) return;
+    const cursors = direction === 'next'
+      ? [...search.cursors, result.nextCursor]
+      : search.cursors.slice(0, -1);
+    clearSelection();
+    setSubmittedSearch({ ...search, cursors });
+  }
+
   const pageTitle = isSearching ? t('searchHint') : sectionTitle(section, t, isTrash, vaultView);
 
   useEffect(() => {
-    if (!isSearching) {
-      setSearchResults((prev) => (prev.length === 0 ? prev : []));
-      return undefined;
-    }
+    if (!search) return undefined;
     let cancelled = false;
-    const timer = setTimeout(async () => {
-      setSearchLoading(true);
+    let requestId = 0;
+    let refreshTimer;
+    const api = sharedChatId ? window.televault?.sharedVault : window.televault?.vault;
+
+    async function runSearch() {
+      const id = ++requestId;
       try {
-        let result;
-        if (section === 'shared-vault' && sharedVaults.activeVaultId) {
-          result = await window.televault?.sharedVault?.search(sharedVaults.activeVaultId, searchQuery.trim());
-        } else {
-          result = await window.televault?.vault?.search(searchQuery.trim(), []);
+        const cursor = search.cursors.at(-1);
+        const page = sharedChatId
+          ? await api?.search(sharedChatId, search.query, cursor)
+          : await api?.search(search.query, [], cursor);
+        if (cancelled || id !== requestId) return;
+        if (page?.ok && page.files.length === 0 && search.cursors.length > 1) {
+          setSubmittedSearch((current) => current === search
+            ? { ...search, cursors: search.cursors.slice(0, -1) }
+            : current);
+          return;
         }
-        if (!cancelled && result?.ok) setSearchResults(result.files);
-      } finally {
-        if (!cancelled) setSearchLoading(false);
+        setCompletedSearch({ ...page, request: search });
+      } catch {
+        if (!cancelled && id === requestId) setCompletedSearch({ ok: false, request: search });
       }
-    }, 250);
+    }
+
+    const unsubscribe = api?.onChanged?.(() => {
+      requestId += 1;
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => void runSearch(), 250);
+    });
+    void runSearch();
+
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      clearTimeout(refreshTimer);
+      unsubscribe?.();
     };
-  }, [searchQuery, isSearching, section, sharedVaults.activeVaultId]);
+  }, [search, sharedChatId]);
 
   return {
     section,
     setSection,
     vaultView,
     setVaultView,
-    searchQuery,
-    setSearchQuery,
-    searchResults,
-    setSearchResults,
-    searchLoading,
+    searchQuery: search?.query || '',
+    searchInputKey: `${searchScope}:${searchInputVersion}`,
+    submitSearch,
+    clearSearch,
+    clearSubmittedSearch: () => setSubmittedSearch(null),
+    searchResults: result?.files || [],
+    searchLoading: isSearching && !result,
+    searchFailed: Boolean(result && !result.ok),
+    searchPage: search?.cursors.length || 1,
+    searchPrevious: search?.cursors.length > 1 ? () => goToSearchPage('previous') : null,
+    searchNext: result?.nextCursor ? () => goToSearchPage('next') : null,
     syncStatus,
     trash_root,
     isTrash,

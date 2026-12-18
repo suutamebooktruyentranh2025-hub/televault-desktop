@@ -21,6 +21,7 @@ const {
   broadcastVaultChanged,
   broadcastSharedVaultsChanged,
   safeBroadcast,
+  beginVaultSearch,
 } = require('./vaultShared');
 
 function registerBrowseHandlers(ipcMain, ctx) {
@@ -177,13 +178,16 @@ function getDayBoundsUtc(dateStr, timeZone) {
     };
   });
 
-  ipcMain.handle('vault:search', (_evt, { query, tags = [] }) => {
+  ipcMain.handle('vault:search', async (event, { query, tags = [], cursor }) => {
     if (!ctx.isReady()) return { ok: false, files: [] };
     const db = ctx.getDb();
+    const isSuperseded = beginVaultSearch(event?.sender);
+    const isCancelled = () => isSuperseded() || ctx.getDb() !== db;
     const folderTags = db.folderTagsIndex();
     const ignoredFormats = ctx.getIgnoredFormats?.();
-    const files = db.search({ query, tags, ignoredFormats }).map((e) => serializeEntry(db, e, folderTags));
-    return { ok: true, files };
+    const result = await db.searchPage({ query, tags, cursor, ignoredFormats, folderTags, isCancelled });
+    if (result.cancelled || isCancelled()) return { ok: false, cancelled: true, files: [] };
+    return { ok: true, files: result.files.map((e) => serializeEntry(db, e, folderTags)), nextCursor: result.nextCursor };
   });
 
   ipcMain.handle('vault:getFolderTags', (_evt, { folderPath }) => {

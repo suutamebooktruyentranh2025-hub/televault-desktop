@@ -5,6 +5,7 @@ const {
   isInTrash,
   effectiveTagsForPath,
   entryMatchesSearch,
+  normalizeForSearch,
 } = require('@televault/core');
 
 function createSchema(db) {
@@ -727,6 +728,53 @@ function openIndexDb(dbPath) {
 
       results.sort((a, b) => a.path.localeCompare(b.path));
       return results;
+    },
+
+    async searchPage({ query, tags = [], ignoredFormats = '', cursor, folderTags = folderTagsIndex(), isCancelled } = {}) {
+      const trimmedQuery = typeof query === 'string' ? query.trim() : '';
+      if (!trimmedQuery && tags.length === 0) return { files: [], nextCursor: null };
+
+      const pageSize = 100;
+      const batchSize = 512;
+      const needle = normalizeForSearch(trimmedQuery);
+      const isIgnored = createIgnoredFormatFilter(ignoredFormats);
+      const matchingTags = new Set(
+        Object.values(folderTags).flat().filter((tag) => needle && normalizeForSearch(tag).includes(needle)),
+      );
+      const files = [];
+      // The path index lets each batch resume from the last scanned path.
+      const batch = db.prepare(`
+        SELECT path, MAX(message_id) AS messageId
+        FROM files
+        WHERE path > ? AND message_id > 0
+        GROUP BY path
+        ORDER BY path
+        LIMIT ?
+      `);
+      const readEntry = db.prepare('SELECT * FROM files WHERE message_id = ?');
+      let after = typeof cursor === 'string' ? cursor : '';
+
+      while (db.open && !isCancelled?.()) {
+        const rows = batch.all(after, batchSize);
+        for (const row of rows) {
+          if (row.path.endsWith('/') || isInTrash(row.path) || isIgnored(row.path)) continue;
+          const pathMatches = !needle || normalizeForSearch(row.path).includes(needle);
+          if (!pathMatches && matchingTags.size === 0) continue;
+          if (tags.length || !pathMatches) {
+            const effectiveTags = effectiveTagsForPath(row.path, folderTags);
+            if (!tags.every((tag) => effectiveTags.includes(tag))) continue;
+            if (!pathMatches && !effectiveTags.some((tag) => matchingTags.has(tag))) continue;
+          }
+
+          if (files.length === pageSize) return { files, nextCursor: files.at(-1).path };
+          files.push(rowToEntry(db, readEntry.get(row.messageId)));
+        }
+        if (rows.length < batchSize) return { files, nextCursor: null };
+
+        after = rows.at(-1).path;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      return { files: [], nextCursor: null, cancelled: true };
     },
 
     allTags() {

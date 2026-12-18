@@ -259,11 +259,13 @@ class SharedVaultManager {
    * @param {number} chatId
    * @param {string} query
    */
-  search(chatId, query, ignoredFormats = '') {
+  async search(chatId, query, { cursor, ignoredFormats, isCancelled } = {}) {
     const inst = this._instances.get(chatId) || this._ensureInstance(chatId);
     if (!inst) return { ok: false, files: [] };
     const folderTags = inst.db.folderTagsIndex();
-    const files = inst.db.search({ query, tags: [], ignoredFormats }).map((e) => ({
+    const result = await inst.db.searchPage({ query, cursor, ignoredFormats, folderTags, isCancelled });
+    if (result.cancelled || isCancelled?.()) return { ok: false, cancelled: true, files: [] };
+    const files = result.files.map((e) => ({
       messageId: e.messageId,
       path: e.path,
       name: entryName(e),
@@ -274,7 +276,7 @@ class SharedVaultManager {
       localPath: null,
       isDir: isDir(e),
     }));
-    return { ok: true, files };
+    return { ok: true, files, nextCursor: result.nextCursor };
   }
 
   /** @param {number} chatId */

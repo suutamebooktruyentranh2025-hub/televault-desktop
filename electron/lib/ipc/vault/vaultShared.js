@@ -9,6 +9,15 @@ const {
   pathFromTrash,
 } = require('@televault/core');
 
+const activeSearchBySender = new WeakMap();
+
+function beginVaultSearch(sender) {
+  if (!sender) return () => false;
+  const request = {};
+  activeSearchBySender.set(sender, request);
+  return () => sender.isDestroyed() || activeSearchBySender.get(sender) !== request;
+}
+
 /** 
  * @param {import('../../db/indexDb').ReturnType<import('../../db/indexDb').openIndexDb>} db 
  * @param {any} e
@@ -91,6 +100,7 @@ function broadcastMoveProgress(payload) {
 }
 
 module.exports = {
+  beginVaultSearch,
   serializeEntry,
   walkFilesEntries,
   safeSend,

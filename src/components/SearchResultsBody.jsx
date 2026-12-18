@@ -29,6 +29,10 @@ function openMenu(setMenu, e, items, anchor = null) {
 export function SearchResultsBody({
   files,
   loading,
+  failed,
+  page,
+  onPrevious,
+  onNext,
   selectedIds,
   onToggleSelect,
   onOpenFile,
@@ -52,10 +56,10 @@ export function SearchResultsBody({
     );
   }
 
-  if (files.length === 0) {
+  if (failed || (files.length === 0 && !onPrevious)) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-[var(--gd-text-secondary)]">
-        {t('emptySearch')}
+        {t(failed ? 'errorGeneric' : 'emptySearch')}
       </div>
     );
   }
@@ -117,7 +121,7 @@ export function SearchResultsBody({
     window.dispatchEvent(new CustomEvent('gd-navigate', { detail: vaultDir + '/' }));
   }
 
-  return (
+  const list = (
     <div className={`min-h-0 flex-1 overflow-auto ${viewMode === 'grid' ? '' : 'px-2 pb-4'} ${selectedIds.size > 0 ? 'gd-list-has-selection' : ''}`}>
       {viewMode === 'grid' ? (
         <div className="gd-grid flex-1 overflow-auto px-6 pt-4 pb-6">
@@ -263,6 +267,23 @@ export function SearchResultsBody({
           onClose={() => setMenu(null)}
         />
       )}
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {(onPrevious || onNext) && (
+        <div className="flex shrink-0 items-center justify-end gap-3 border-b border-[var(--gd-border)] px-4 py-2 text-xs text-[var(--gd-text-secondary)]">
+          <button type="button" onClick={onPrevious} disabled={!onPrevious} className="rounded px-2 py-1 hover:bg-[var(--gd-hover)] disabled:opacity-40">
+            {t('vaultSearchPrevious')}
+          </button>
+          <span>{t('vaultSearchPage', { page })}</span>
+          <button type="button" onClick={onNext} disabled={!onNext} className="rounded px-2 py-1 hover:bg-[var(--gd-hover)] disabled:opacity-40">
+            {t('vaultSearchNext')}
+          </button>
+        </div>
+      )}
+      {list}
     </div>
   );
 }

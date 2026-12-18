@@ -31,8 +31,11 @@ export function VaultContentArea({
     isSearching,
     searchResults,
     searchLoading,
+    searchFailed,
+    searchPage,
+    searchPrevious,
+    searchNext,
     setSection,
-    setSearchQuery,
     vaultView,
     setVaultView,
   } = navigation;
@@ -209,8 +212,13 @@ export function VaultContentArea({
     if (isSearching) {
       return (
         <SearchResultsBody
+          key={searchPage}
           files={searchResults}
           loading={searchLoading}
+          failed={searchFailed}
+          page={searchPage}
+          onPrevious={searchPrevious}
+          onNext={searchNext}
           selectedIds={selectedIds}
           onToggleSelect={toggleSelect}
           onOpenFile={noop}
@@ -577,8 +585,13 @@ export function VaultContentArea({
       {section === 'vault' && isSearching && (
         <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
           <SearchResultsBody
+            key={searchPage}
             files={searchResults}
             loading={searchLoading}
+            failed={searchFailed}
+            page={searchPage}
+            onPrevious={searchPrevious}
+            onNext={searchNext}
             selectedIds={selectedIds}
             onToggleSelect={toggleSelect}
             onOpenFile={handleOpenFile}

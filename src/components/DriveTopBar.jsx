@@ -1,10 +1,50 @@
+import { useState } from 'react';
 import { useI18n } from '../context/I18nContext';
 import { IconSearch } from './DriveIcons';
 import { TelegramRateLimitBadge } from './TelegramRateLimitBadge';
 
+function VaultSearchForm({ initialQuery, onSubmit, onClear, t }) {
+  const [query, setQuery] = useState(initialQuery);
+
+  return (
+    <form
+      role="search"
+      className="gd-search flex h-9 w-full max-w-[420px] items-center gap-2.5 rounded-full bg-[var(--gd-surface-container)] px-3.5 focus-within:ring-2 focus-within:ring-[var(--gd-primary)]/30"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit(query);
+      }}
+    >
+      <input
+        type="search"
+        aria-label={t('searchHint')}
+        value={query}
+        onChange={(event) => {
+          const value = event.target.value;
+          setQuery(value);
+          if (!value.trim()) onClear();
+        }}
+        placeholder={t('searchHint')}
+        className="min-w-0 flex-1 bg-transparent text-xs text-[var(--gd-text)] outline-none placeholder:text-[var(--gd-text-secondary)]"
+      />
+      <button
+        type="submit"
+        aria-label={t('vaultSearchSubmit')}
+        title={t('vaultSearchSubmit')}
+        disabled={!query.trim()}
+        className="shrink-0 rounded-full p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] disabled:opacity-50"
+      >
+        <IconSearch className="h-4 w-4" />
+      </button>
+    </form>
+  );
+}
+
 export function DriveTopBar({
   searchQuery,
-  onSearchChange,
+  searchInputKey,
+  onSearchSubmit,
+  onSearchClear,
   title,
   icon,
   showSearch = true,
@@ -54,16 +94,13 @@ export function DriveTopBar({
               {centerContent !== undefined ? (
                 centerContent
               ) : (
-                <div className="gd-search flex h-9 w-full max-w-[420px] items-center gap-2.5 rounded-full bg-[var(--gd-surface-container)] px-3.5 transition-all focus-within:bg-[var(--gd-surface)] focus-within:ring-2 focus-within:ring-[var(--gd-primary)]/30 focus-within:shadow-sm">
-                  <IconSearch className="h-4 w-4 shrink-0 text-[var(--gd-text-secondary)]" />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => onSearchChange(e.target.value)}
-                    placeholder={t('searchHint')}
-                    className="w-full bg-transparent text-xs text-[var(--gd-text)] outline-none placeholder:text-[var(--gd-text-secondary)]"
-                  />
-                </div>
+                <VaultSearchForm
+                  key={searchInputKey}
+                  initialQuery={searchQuery}
+                  onSubmit={onSearchSubmit}
+                  onClear={onSearchClear}
+                  t={t}
+                />
               )}
             </div>
           )}
