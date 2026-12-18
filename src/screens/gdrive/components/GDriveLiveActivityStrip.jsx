@@ -1,4 +1,5 @@
 import React from 'react';
+import { getGDriveActivityStripContainerClass } from '../../../utils/gdriveWorkspaceState';
 
 function formatSpeed(bps) {
   if (!bps || bps <= 0) return '';
@@ -48,8 +49,7 @@ export function GDriveLiveActivityStrip({
   gdriveCurrentSyncSpeedBps = 0,
   gdriveActiveTasks = [],
   telegramFloodWaitSec = 0,
-  showProcessInspector,
-  onToggleProcessInspector,
+  inlineHeader = false,
 }) {
   const activeCount = Array.isArray(gdriveActiveTasks) ? gdriveActiveTasks.length : 0;
   const hasSyncActivity = isSyncing || gdriveIsPaused || activeCount > 0 || telegramFloodWaitSec > 0;
@@ -62,8 +62,8 @@ export function GDriveLiveActivityStrip({
     const currentFolder = gdriveScanInfo?.currentFolder;
 
     return (
-      <div className="shrink-0 px-4 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+      <div className={getGDriveActivityStripContainerClass(inlineHeader)}>
+        <div className={`flex items-center gap-2 min-w-0 ${inlineHeader ? '' : 'flex-1'}`}>
           <svg className="animate-spin h-4 w-4 text-[var(--gd-primary)] shrink-0" viewBox="0 0 24 24" fill="none">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
             <path className="opacity-80" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
@@ -91,17 +91,17 @@ export function GDriveLiveActivityStrip({
           <button
             type="button"
             onClick={onToggleLiveScanFeed}
-            className="text-[var(--gd-primary)] font-semibold hover:opacity-80 transition-opacity inline-flex items-center gap-1 cursor-pointer"
+            className="text-[var(--gd-primary)] font-semibold hover:bg-[var(--gd-primary-light)] px-2 py-1 rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
           >
             <span>{showLiveScanFeed ? t('gdriveLiveScanDetailsHide') : t('gdriveLiveScanDetailsShow')}</span>
             <svg
-              className={`w-3.5 h-3.5 transition-transform ${showLiveScanFeed ? 'rotate-180' : ''}`}
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${showLiveScanFeed ? 'rotate-180' : ''}`}
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
               strokeWidth={2}
             >
-              <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
             </svg>
           </button>
           <button
@@ -120,8 +120,8 @@ export function GDriveLiveActivityStrip({
   const speedText = formatSpeed(gdriveCurrentSyncSpeedBps);
 
   return (
-    <div className="shrink-0 px-4 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-xs flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+    <div className={getGDriveActivityStripContainerClass(inlineHeader)}>
+      <div className={`flex items-center gap-2 min-w-0 ${inlineHeader ? '' : 'flex-1'}`}>
         {gdriveIsPaused ? (
           <svg className="h-4 w-4 text-amber-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M10 9v6m4-6v6" />
@@ -166,7 +166,7 @@ export function GDriveLiveActivityStrip({
       <div className="flex items-center gap-3 shrink-0">
         {gdriveTotalCount > 0 && (
           <div className="hidden sm:flex items-center gap-2">
-            <div className="w-24 h-1.5 rounded-full bg-[var(--gd-border)] overflow-hidden">
+            <div className={`${inlineHeader ? 'w-16' : 'w-24'} h-1.5 rounded-full bg-[var(--gd-border)] overflow-hidden`}>
               <div
                 className="h-full bg-[var(--gd-primary)] rounded-full transition-all duration-300"
                 style={{ width: `${pct}%` }}
@@ -175,27 +175,6 @@ export function GDriveLiveActivityStrip({
             <span className="font-mono font-semibold text-[var(--gd-primary)] tabular-nums">{pct}%</span>
           </div>
         )}
-
-        <button
-          type="button"
-          onClick={onToggleProcessInspector}
-          className="text-[var(--gd-primary)] font-semibold hover:opacity-80 transition-opacity inline-flex items-center gap-1 cursor-pointer"
-        >
-          <span>
-            {showProcessInspector
-              ? t('gdriveLiveDetailsHide')
-              : t('gdriveLiveDetailsShow', { count: activeCount })}
-          </span>
-          <svg
-            className={`w-3.5 h-3.5 transition-transform ${showProcessInspector ? 'rotate-180' : ''}`}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={2}
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
-          </svg>
-        </button>
       </div>
     </div>
   );

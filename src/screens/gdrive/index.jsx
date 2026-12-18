@@ -1,4 +1,5 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { GDriveFilePicker } from '../../components/GDriveFilePicker';
 import { useGDriveSyncState } from './useGDriveSyncState';
 import { GDriveAuthForm } from './tabs/GDriveAuthForm';
@@ -7,13 +8,13 @@ import { GDriveErrorsTab } from './tabs/GDriveErrorsTab';
 import { GDriveHistoryTab } from './tabs/GDriveHistoryTab';
 import { GDriveCacheExplorerTab } from './tabs/GDriveCacheExplorerTab';
 import { GDriveLiveScanFeed } from './components/GDriveLiveScanFeed';
-import { GDriveProcessInspector } from './components/GDriveProcessInspector';
 import { GDriveSettingsDrawer } from './components/GDriveSettingsDrawer';
 import { GDriveLiveActivityStrip } from './components/GDriveLiveActivityStrip';
 import {
   resolveGDriveTargetLabel,
   resolveGDriveHeaderMode,
   mapTabToWorkspace,
+  resolveGDriveHeaderSlot,
 } from '../../utils/gdriveWorkspaceState';
 
 function FloatingTooltip({ label }) {
@@ -123,14 +124,20 @@ export function GDriveSyncScreen() {
     liveScannedItems,
     handleAbortScan,
     gdriveActiveTasks,
-    handleSkipItem,
     isSyncing,
   } = state;
 
   const [showLiveScanFeed, setShowLiveScanFeed] = useState(false);
-  const [showProcessInspector, setShowProcessInspector] = useState(false);
   const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
   const [lastActivitySubTab, setLastActivitySubTab] = useState('queue');
+  const [headerSlotEl, setHeaderSlotEl] = useState(() =>
+    typeof document !== 'undefined' ? resolveGDriveHeaderSlot(document) : null,
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    setHeaderSlotEl(resolveGDriveHeaderSlot(document));
+  }, [gdriveConnected]);
 
   const isScanning = scanBusy || (Boolean(gdriveScanPhase) && gdriveScanPhase !== 'vault-scanning');
   const mappedTab = mapTabToWorkspace(activeSyncTab);
@@ -187,10 +194,28 @@ export function GDriveSyncScreen() {
     queueLength: gdriveQueue.length,
   });
   const totalExplorerFiles = folderExplorer?.summary?.totalFiles || 0;
-  const hasActiveInspector =
-    !isScanning &&
-    showProcessInspector &&
-    (isSyncing || (gdriveActiveTasks && gdriveActiveTasks.length > 0) || telegramFloodWaitSec > 0);
+
+  const liveActivityNode = (
+    <GDriveLiveActivityStrip
+      t={t}
+      isScanning={isScanning}
+      isSyncing={isSyncing}
+      gdriveIsPaused={gdriveIsPaused}
+      gdriveScanPhase={gdriveScanPhase}
+      gdriveScanInfo={gdriveScanInfo}
+      liveScannedCount={liveScannedItems?.length || 0}
+      showLiveScanFeed={showLiveScanFeed}
+      onToggleLiveScanFeed={() => setShowLiveScanFeed((prev) => !prev)}
+      onAbortScan={handleAbortScan}
+      gdriveTotalCount={gdriveTotalCount}
+      gdriveSyncedCount={gdriveSyncedCount}
+      gdriveCurrentSyncFile={gdriveCurrentSyncFile}
+      gdriveCurrentSyncSpeedBps={gdriveCurrentSyncSpeedBps}
+      gdriveActiveTasks={gdriveActiveTasks}
+      telegramFloodWaitSec={telegramFloodWaitSec}
+      inlineHeader={Boolean(headerSlotEl)}
+    />
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)]">
@@ -457,27 +482,19 @@ export function GDriveSyncScreen() {
             );
           })()}
 
-          {/* Single Slim Live Activity Strip */}
-          <GDriveLiveActivityStrip
-            t={t}
-            isScanning={isScanning}
-            isSyncing={isSyncing}
-            gdriveIsPaused={gdriveIsPaused}
-            gdriveScanPhase={gdriveScanPhase}
-            gdriveScanInfo={gdriveScanInfo}
-            liveScannedCount={liveScannedItems?.length || 0}
-            showLiveScanFeed={showLiveScanFeed}
-            onToggleLiveScanFeed={() => setShowLiveScanFeed((prev) => !prev)}
-            onAbortScan={handleAbortScan}
-            gdriveTotalCount={gdriveTotalCount}
-            gdriveSyncedCount={gdriveSyncedCount}
-            gdriveCurrentSyncFile={gdriveCurrentSyncFile}
-            gdriveCurrentSyncSpeedBps={gdriveCurrentSyncSpeedBps}
-            gdriveActiveTasks={gdriveActiveTasks}
-            telegramFloodWaitSec={telegramFloodWaitSec}
-            showProcessInspector={showProcessInspector}
-            onToggleProcessInspector={() => setShowProcessInspector((prev) => !prev)}
-          />
+          {/* Live Activity Strip: portaled next to Google Drive in DriveTopBar when available */}
+          {headerSlotEl ? createPortal(liveActivityNode, headerSlotEl) : liveActivityNode}
+
+          {/* Attached Expandable Scan Details (directly below the strip) */}
+          {isScanning && showLiveScanFeed && (
+            <GDriveLiveScanFeed
+              t={t}
+              items={liveScannedItems}
+              filesFound={gdriveScanInfo?.filesFound || 0}
+              scanPhase={gdriveScanPhase}
+              onClose={() => setShowLiveScanFeed(false)}
+            />
+          )}
 
           {/* Main Workspace Area */}
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-3">
@@ -652,34 +669,6 @@ export function GDriveSyncScreen() {
               </div>
             )}
           </div>
-
-          {/* Collapsible Bottom Inspector Drawer */}
-          {isScanning && showLiveScanFeed && (
-            <div className="shrink-0 border-t border-[var(--gd-border)]">
-              <GDriveLiveScanFeed
-                t={t}
-                items={liveScannedItems}
-                filesFound={gdriveScanInfo?.filesFound || 0}
-                scanPhase={gdriveScanPhase}
-                onClose={() => setShowLiveScanFeed(false)}
-              />
-            </div>
-          )}
-
-          {hasActiveInspector && (
-            <div className="shrink-0 border-t border-[var(--gd-border)]">
-              <GDriveProcessInspector
-                t={t}
-                activeTasks={gdriveActiveTasks}
-                telegramFloodWaitSec={telegramFloodWaitSec}
-                gdriveStatus={state.gdriveStatus}
-                currentSyncSpeedBps={gdriveCurrentSyncSpeedBps}
-                onSkipItem={handleSkipItem}
-                isOpen={true}
-                onToggle={() => setShowProcessInspector(false)}
-              />
-            </div>
-          )}
 
           {/* Slide-over Settings Drawer */}
           <GDriveSettingsDrawer

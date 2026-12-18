@@ -256,9 +256,12 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
     );
   } else if (navigation.section === 'gdrive') {
     topBarLeftContent = (
-      <div className="flex items-center gap-2.5 min-w-0">
-        <IconGDriveLogo className="h-5 w-5 shrink-0" />
-        <h1 className="text-sm font-semibold text-[var(--gd-text)] truncate">{t('gdriveSection')}</h1>
+      <div className="flex items-center gap-3 min-w-0 flex-1">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <IconGDriveLogo className="h-5 w-5 shrink-0" />
+          <h1 className="text-sm font-semibold text-[var(--gd-text)] truncate">{t('gdriveSection')}</h1>
+        </div>
+        <div id="tv-gdrive-header-slot" className="min-w-0 flex-1 flex items-center" />
       </div>
     );
   } else if (navigation.section === 'dashboard') {

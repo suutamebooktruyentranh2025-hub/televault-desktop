@@ -31,7 +31,11 @@ export function DriveTopBar({
       ) : (
         <>
           {/* Left Slot: Breadcrumb / Title / Custom */}
-          <div className="flex min-w-0 items-center gap-2 shrink-0 max-w-[55%]">
+          <div
+            className={`flex min-w-0 items-center gap-2 ${
+              centerContent === undefined && !showSearch ? 'flex-1' : 'shrink-0 max-w-[55%]'
+            }`}
+          >
             {leftContent ? (
               leftContent
             ) : (
@@ -45,22 +49,24 @@ export function DriveTopBar({
           </div>
 
           {/* Center Slot: Search or custom */}
-          <div className="flex flex-1 items-center justify-center min-w-0 px-2">
-            {centerContent !== undefined ? (
-              centerContent
-            ) : showSearch ? (
-              <div className="gd-search flex h-9 w-full max-w-[420px] items-center gap-2.5 rounded-full bg-[var(--gd-surface-container)] px-3.5 transition-all focus-within:bg-[var(--gd-surface)] focus-within:ring-2 focus-within:ring-[var(--gd-primary)]/30 focus-within:shadow-sm">
-                <IconSearch className="h-4 w-4 shrink-0 text-[var(--gd-text-secondary)]" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => onSearchChange(e.target.value)}
-                  placeholder={t('searchHint')}
-                  className="w-full bg-transparent text-xs text-[var(--gd-text)] outline-none placeholder:text-[var(--gd-text-secondary)]"
-                />
-              </div>
-            ) : null}
-          </div>
+          {(centerContent !== undefined || showSearch) && (
+            <div className="flex flex-1 items-center justify-center min-w-0 px-2">
+              {centerContent !== undefined ? (
+                centerContent
+              ) : (
+                <div className="gd-search flex h-9 w-full max-w-[420px] items-center gap-2.5 rounded-full bg-[var(--gd-surface-container)] px-3.5 transition-all focus-within:bg-[var(--gd-surface)] focus-within:ring-2 focus-within:ring-[var(--gd-primary)]/30 focus-within:shadow-sm">
+                  <IconSearch className="h-4 w-4 shrink-0 text-[var(--gd-text-secondary)]" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => onSearchChange(e.target.value)}
+                    placeholder={t('searchHint')}
+                    className="w-full bg-transparent text-xs text-[var(--gd-text)] outline-none placeholder:text-[var(--gd-text-secondary)]"
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Right Slot: Action buttons (Trùng lặp, List/Grid, Help) */}
           <div className="flex shrink-0 items-center gap-2">

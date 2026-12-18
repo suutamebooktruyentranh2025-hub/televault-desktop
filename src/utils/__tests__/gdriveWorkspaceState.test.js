@@ -4,6 +4,8 @@ import {
   resolveGDriveTargetLabel,
   resolveGDriveHeaderMode,
   mapTabToWorkspace,
+  getGDriveActivityStripContainerClass,
+  resolveGDriveHeaderSlot,
 } from '../gdriveWorkspaceState.js';
 
 test('resolveGDriveTargetLabel returns personalLabel when chatId is empty or personal', () => {
@@ -61,4 +63,21 @@ test('mapTabToWorkspace maps legacy 5-tab names cleanly', () => {
     openSettings: true,
   });
   assert.deepEqual(mapTabToWorkspace('unknown'), { workspaceTab: 'cache', activitySubTab: null });
+});
+
+test('getGDriveActivityStripContainerClass returns compact pill vs full-width strip classes', () => {
+  const inlineCls = getGDriveActivityStripContainerClass(true);
+  const stripCls = getGDriveActivityStripContainerClass(false);
+  assert.ok(inlineCls.includes('rounded-full'));
+  assert.ok(!inlineCls.includes('border-b'));
+  assert.ok(stripCls.includes('border-b'));
+  assert.ok(!stripCls.includes('rounded-full'));
+});
+
+test('resolveGDriveHeaderSlot returns matching element or null safely', () => {
+  const fakeEl = { id: 'tv-gdrive-header-slot' };
+  const fakeDoc = { getElementById: (id) => (id === 'tv-gdrive-header-slot' ? fakeEl : null) };
+  assert.equal(resolveGDriveHeaderSlot(fakeDoc, 'tv-gdrive-header-slot'), fakeEl);
+  assert.equal(resolveGDriveHeaderSlot(fakeDoc, 'missing'), null);
+  assert.equal(resolveGDriveHeaderSlot(null, 'tv-gdrive-header-slot'), null);
 });

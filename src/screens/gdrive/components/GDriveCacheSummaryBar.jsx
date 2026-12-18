@@ -164,19 +164,6 @@ export function GDriveCacheSummaryBar({ summary = {}, t, onRescanVault, onCancel
 
   return (
     <div className="shrink-0 mb-3">
-      <div className="flex items-center justify-end mb-1.5">
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          title={t('gdriveSummaryToggleCollapse')}
-          className="text-[11px] px-2 py-0.5 rounded-md border border-[var(--gd-border)]/60 bg-[var(--gd-surface)] hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] flex items-center gap-1 cursor-pointer transition-colors"
-        >
-          <span>{t('gdriveSummaryToggleCollapse')}</span>
-          <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
-          </svg>
-        </button>
-      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
       {/* Card 1: Tổng mục */}
       <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-3 shadow-xs flex flex-col justify-between">

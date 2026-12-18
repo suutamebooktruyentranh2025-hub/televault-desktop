@@ -237,33 +237,39 @@ export function DashboardUploadChart({
           </svg>
 
           {/* Floating Tooltip */}
-          {activeCoord && activeCoord.data && (
-            <div
-              className="gd-dashboard-tooltip"
-              style={{
-                left: `${(activeCoord.x / width) * 100}%`,
-                top: `${(Math.max(padTop, activeCoord.y - 14) / height) * 100}%`,
-              }}
-            >
-              <div className="gd-dashboard-tooltip-header">
-                <span className="gd-dashboard-tooltip-date">
-                  {formatFullDate(activeCoord.data.date)}
-                </span>
+          {activeCoord && activeCoord.data && (() => {
+            const xPct = (activeCoord.x / width) * 100;
+            const yPct = (Math.max(padTop, activeCoord.y - 14) / height) * 100;
+            const translateX = xPct < 15 ? '0%' : xPct > 85 ? '-100%' : '-50%';
+            return (
+              <div
+                className="gd-dashboard-tooltip"
+                style={{
+                  left: `${xPct}%`,
+                  top: `${yPct}%`,
+                  transform: `translate(${translateX}, -100%)`,
+                }}
+              >
+                <div className="gd-dashboard-tooltip-header">
+                  <span className="gd-dashboard-tooltip-date">
+                    {formatFullDate(activeCoord.data.date)}
+                  </span>
+                </div>
+                <div className="gd-dashboard-tooltip-row">
+                  <span className="gd-dashboard-tooltip-label">{t('dashboardTooltipFiles')}:</span>
+                  <span className="gd-dashboard-tooltip-val">
+                    {activeCoord.data.fileCount}
+                  </span>
+                </div>
+                <div className="gd-dashboard-tooltip-row">
+                  <span className="gd-dashboard-tooltip-label">{t('dashboardTooltipSize')}:</span>
+                  <span className="gd-dashboard-tooltip-val">
+                    {formatSize(activeCoord.data.bytes)}
+                  </span>
+                </div>
               </div>
-              <div className="gd-dashboard-tooltip-row">
-                <span className="gd-dashboard-tooltip-label">{t('dashboardTooltipFiles')}:</span>
-                <span className="gd-dashboard-tooltip-val">
-                  {activeCoord.data.fileCount}
-                </span>
-              </div>
-              <div className="gd-dashboard-tooltip-row">
-                <span className="gd-dashboard-tooltip-label">{t('dashboardTooltipSize')}:</span>
-                <span className="gd-dashboard-tooltip-val">
-                  {formatSize(activeCoord.data.bytes)}
-                </span>
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
       <div className="gd-dashboard-chart-footer">

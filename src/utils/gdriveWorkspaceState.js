@@ -46,3 +46,30 @@ export function mapTabToWorkspace(tab) {
   }
   return { workspaceTab: 'cache', activitySubTab: null };
 }
+
+/**
+ * Return container classes for GDriveLiveActivityStrip depending on whether it
+ * is rendered inline in the top DriveTopBar or as a standalone strip below.
+ *
+ * @param {boolean} inlineHeader
+ * @returns {string}
+ */
+export function getGDriveActivityStripContainerClass(inlineHeader) {
+  if (inlineHeader) {
+    return 'px-3 py-1 rounded-full border border-[var(--gd-border)] bg-[var(--gd-surface-container)] text-xs flex items-center gap-2.5 min-w-0 max-w-full';
+  }
+  return 'shrink-0 px-4 py-2 border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-xs flex flex-wrap items-center justify-between gap-3';
+}
+
+/**
+ * Safely resolve the DOM slot element used to portal the GDrive status pill
+ * into the top DriveTopBar.
+ *
+ * @param {Document | null | undefined} doc
+ * @param {string} [slotId]
+ * @returns {HTMLElement | null}
+ */
+export function resolveGDriveHeaderSlot(doc, slotId = 'tv-gdrive-header-slot') {
+  if (!doc || typeof doc.getElementById !== 'function' || !slotId) return null;
+  return doc.getElementById(slotId) || null;
+}
