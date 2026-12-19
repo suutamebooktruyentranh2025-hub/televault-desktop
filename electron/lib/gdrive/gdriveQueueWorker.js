@@ -204,7 +204,7 @@ const queueWorkerMethods = {
             finishWorker();
             return;
           }
-          const errorType = this._classifyError(e);
+          const errorType = e.uploadPaused ? 'throttle' : this._classifyError(e);
           lastErrorType = errorType;
           lastError = e;
           if (errorType === 'throttle') {
@@ -212,6 +212,7 @@ const queueWorkerMethods = {
           }
           this.throttleController.reportError(errorType);
 
+          if (e.uploadPaused) break;
           const { retry, delayMs } = this.throttleController.shouldRetry(attempt, errorType);
           if (!retry) {
             console.error(`[GDriveSyncService] Permanent fail ${next.drivePath} (${errorType}):`, e.message);
@@ -297,7 +298,7 @@ const queueWorkerMethods = {
 
         // Circuit Breaker: If retried >= 3 times or severe flood wait (>60s), auto-pause the sync queue
         // to protect the Telegram account/channel from escalated punishment or temporary bans.
-        if ((next.retryCount || 0) >= 3 || (floodWaitSec && floodWaitSec > 60)) {
+        if (lastError?.uploadPaused || (next.retryCount || 0) >= 3 || (floodWaitSec && floodWaitSec > 60)) {
           console.warn(`[GDriveSyncService] Telegram flood threshold exceeded (${floodWaitSec || 16}s, retry ${next.retryCount || 0}). Auto-pausing sync to protect account.`);
           if (typeof this.setPaused === 'function') {
             this.setPaused(true);

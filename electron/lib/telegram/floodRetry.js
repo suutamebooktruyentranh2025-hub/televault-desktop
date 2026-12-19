@@ -7,19 +7,12 @@
  * @returns {number | null} seconds to wait, or null if not a flood error
  */
 function parseFloodWaitSeconds(error) {
-  const code = error && typeof error === 'object' ? /** @type {{ code?: number }} */ (error).code : undefined;
-  const msg = String(
-    (error && typeof error === 'object' && 'message' in error && error.message) || error || '',
-  );
-  const isFlood =
-    code === 429 || /too many requests/i.test(msg) || /FLOOD_WAIT/i.test(msg);
-  if (!isFlood) return null;
-
-  const match =
-    msg.match(/retry after\s+(\d+)/i) ||
-    msg.match(/FLOOD_WAIT[_\s:-]*(\d+)/i);
-  if (match) return Number.parseInt(match[1], 10);
-  return 1;
+  const msg = String(error?.message || error || '');
+  if (Number(error?.code) !== 429 && !/too many requests|FLOOD_(?:PREMIUM_)?WAIT/i.test(msg)) return null;
+  const match = msg.match(/(?:retry after|FLOOD_(?:PREMIUM_)?WAIT)[_\s:-]*(\d+)/i);
+  const waits = [error?.retry_after, error?.parameters?.retry_after, error?.waitSec, match?.[1]]
+    .map(Number).filter(n => Number.isFinite(n) && n > 0);
+  return waits.length ? Math.ceil(Math.max(...waits)) : 30;
 }
 
 class FloodWaitError extends Error {
@@ -40,6 +33,7 @@ class FloodWaitError extends Error {
  * @param {(request: object) => Promise<unknown>} invokeFn
  * @param {object} request
  * @param {{
+ *   uploadGate?: import('./uploadGate').UploadGate,
  *   maxRetries?: number,
  *   maxWaitSec?: number,
  *   sleep?: (ms: number) => Promise<void>,
@@ -64,7 +58,9 @@ async function invokeWithFloodRetry(invokeFn, request, opts = {}) {
       return result;
     } catch (e) {
       const waitSec = parseFloodWaitSeconds(e);
-      if (waitSec == null || attempt >= maxRetries) throw e;
+      if (waitSec == null) throw e;
+      opts.uploadGate?.defer(waitSec);
+      if (attempt >= maxRetries) throw e;
       attempt += 1;
       onWait({ waitSec, attempt, error: e });
       if (waitSec > maxWaitSec) {
@@ -79,6 +75,7 @@ async function invokeWithFloodRetry(invokeFn, request, opts = {}) {
  * Patch client.invoke to auto-retry on TDLib flood wait.
  * @param {{ invoke: (request: object) => Promise<unknown> }} client
  * @param {{
+ *   uploadGate?: import('./uploadGate').UploadGate,
  *   maxRetries?: number,
  *   maxWaitSec?: number,
  *   sleep?: (ms: number) => Promise<void>,
@@ -88,7 +85,15 @@ async function invokeWithFloodRetry(invokeFn, request, opts = {}) {
  */
 function wrapClientWithFloodRetry(client, opts = {}) {
   const rawInvoke = client.invoke.bind(client);
-  client.invoke = (request) => invokeWithFloodRetry(rawInvoke, request, opts);
+  client.invoke = async (request, signal) => {
+    if (opts.uploadGate && request._ === 'sendMessage' &&
+        request.input_message_content?._ === 'inputMessageDocument') {
+      await opts.uploadGate.wait(signal, true);
+      // TransferQueue owns retries for documents, including asynchronous failures.
+      return invokeWithFloodRetry(rawInvoke, request, { ...opts, maxRetries: 0 });
+    }
+    return invokeWithFloodRetry(rawInvoke, request, opts);
+  };
   return client;
 }
 

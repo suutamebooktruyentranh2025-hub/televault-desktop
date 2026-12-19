@@ -133,3 +133,55 @@ test('applies pacing delay on successful upload', async () => {
   assert.equal(task.status, 'done');
   assert.deepEqual(sleeps, [1500]);
 });
+
+test('long upload waits pause immediately and resume respects the deadline', async () => {
+  const { UploadGate } = require('../../telegram/uploadGate');
+  let now = 0;
+  const uploadGate = new UploadGate({ now: () => now, sleep: async ms => { now += ms; } });
+  const queue = new TransferQueue({ uploadGate, pacingMs: 0 });
+  let calls = 0;
+  const task = new TransferTask({ id: 'long', kind: 'upload', run: async () => {
+    if (++calls === 1) throw new Error('FLOOD_WAIT_90');
+  } });
+  await assert.rejects(queue.add(task), e => e.uploadPaused);
+  assert.equal(calls, 1);
+  assert.ok(queue.isPaused);
+  queue.resume();
+  await queue.add(new TransferTask({ id: 'next', kind: 'upload', run: async () => assert.equal(now, 92000) }));
+});
+
+test('parallel uploads and a retry respect an extended account cooldown', async () => {
+  const { UploadGate } = require('../../telegram/uploadGate');
+  const { wrapClientWithFloodRetry } = require('../../telegram/floodRetry');
+  let now = 0;
+  const wakeups = [];
+  const uploadGate = new UploadGate({
+    now: () => now,
+    sleep: ms => new Promise(resolve => wakeups.push({ at: now + ms, resolve })),
+  });
+  const queue = new TransferQueue({ uploadGate, pacingMs: 0 });
+  const starts = [];
+  const client = wrapClientWithFloodRetry({ invoke: async () => {
+    starts.push(now);
+    if (starts.length === 1) throw new Error('FLOOD_WAIT_4');
+  } }, { uploadGate });
+  const tasks = [1, 2].map(id => new TransferTask({
+    id, kind: 'upload', run: (_, signal) => client.invoke({
+      _: 'sendMessage', input_message_content: { _: 'inputMessageDocument' },
+    }, signal),
+  }));
+  const done = Promise.all(tasks.map(task => queue.add(task)));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(starts, [0]);
+  assert.equal(uploadGate.until, 6000);
+  uploadGate.defer(9);
+  while (wakeups.length) {
+    const next = wakeups.sort((a, b) => a.at - b.at).shift();
+    now = next.at;
+    next.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await done;
+  assert.deepEqual(starts, [0, 11000, 12500]);
+  assert.ok(tasks.every(task => task.status === 'done' && !task.error));
+});

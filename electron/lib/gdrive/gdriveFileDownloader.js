@@ -12,8 +12,12 @@ const downloaderMethods = {
     return Date.now();
   },
 
+  _telegramFloodRemainingMs() {
+    return Math.max(this._telegramFloodUntil || 0, this.vault?.queue?.uploadGate?.until || 0) - this._now();
+  },
+
   _telegramFloodWaitSecRemaining() {
-    const remaining_ms = (this._telegramFloodUntil || 0) - this._now();
+    const remaining_ms = this._telegramFloodRemainingMs();
     if (remaining_ms <= 0) return 0;
     return Math.ceil(remaining_ms / 1000);
   },
@@ -30,9 +34,9 @@ const downloaderMethods = {
   },
 
   async _awaitTelegramFloodClear(abort_signal) {
-    while (this._now() < (this._telegramFloodUntil || 0)) {
+    while (this._telegramFloodWaitSecRemaining() > 0) {
       if (typeof this.onChange === 'function') this.onChange();
-      const remaining_ms = this._telegramFloodUntil - this._now();
+      const remaining_ms = this._telegramFloodRemainingMs();
       await this._sleep(Math.min(Math.max(remaining_ms, 1), 1000), abort_signal);
     }
     if (this._telegramFloodUntil) {

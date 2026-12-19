@@ -45,6 +45,7 @@ class TransferTask {
 class TransferQueue {
   /**
    * @param {{
+   *   uploadGate?: import('../telegram/uploadGate').UploadGate,
    *   maxConcurrent?: number,
    *   baseBackoffMs?: number,
    *   maxAttempts?: number,
@@ -53,12 +54,14 @@ class TransferQueue {
    * }} [opts]
    */
   constructor(opts = {}) {
+    this.uploadGate = opts.uploadGate;
     this.maxConcurrent = opts.maxConcurrent ?? 2;
     this.baseBackoffMs = opts.baseBackoffMs ?? 2000;
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.onChange = opts.onChange || (() => {});
     this.onStatusChange = opts.onStatusChange || null;
     this.isPaused = false;
+    this.pausedForFlood = false;
     this.pacingMs = opts.pacingMs ?? 1500;
     this._sleep = opts.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     /** @type {TransferTask[]} */
@@ -91,6 +94,7 @@ class TransferQueue {
   resume() {
     if (!this.isPaused) return;
     this.isPaused = false;
+    this.pausedForFlood = false;
     this.onChange();
     this._pump();
   }
@@ -233,6 +237,8 @@ class TransferQueue {
           task.speedTracker.reset();
           task.abortController = new AbortController();
         }
+        if (task.kind === 'upload' && this.uploadGate) await this.uploadGate.wait(task.abortController.signal);
+        task.error = null;
         await task.run((f) => {
           task._report(f);
           this._touchProgressNotify();
@@ -249,13 +255,20 @@ class TransferQueue {
         if (task.status === 'cancelled') return;
         task.error = e;
         const floodWaitSec = parseFloodWaitSeconds(e);
-        if (attempt === this.maxAttempts) {
+        const gated = floodWaitSec != null && this.uploadGate;
+        if (gated) this.uploadGate.defer(floodWaitSec);
+        if (attempt === this.maxAttempts || (gated && floodWaitSec > 60)) {
           task.status = 'failed';
-          if (floodWaitSec != null || e?.code === 429 || (typeof e?.message === 'string' && e.message.includes('Too Many Requests'))) {
+          if (floodWaitSec != null) {
+            this.pausedForFlood = true;
+            if (gated && task.kind === 'upload') task.error = Object.assign(new Error(e.message || String(e), { cause: e }), {
+              uploadPaused: true, code: 429, waitSec: floodWaitSec,
+            });
             this.pause();
           }
           return;
         }
+        if (gated && task.kind === 'upload') continue;
         const delayMs = floodWaitSec != null
           ? floodWaitSec * 1000
           : this.baseBackoffMs * attempt;

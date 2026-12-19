@@ -142,6 +142,19 @@ describe('VaultService.enqueueUpload', () => {
     await assert.rejects(res.done, /Simulated network error/);
   });
 
+  test('send failure retains the Telegram code and server wait for all uploads', async () => {
+    vault.client = new (require('node:events').EventEmitter)();
+    let wait;
+    vault.queue.uploadGate = { defer: seconds => { wait = seconds; } };
+    const done = vault._awaitUploadComplete(100, () => {});
+    vault.client.emit('update', {
+      _: 'updateMessageSendFailed', old_message_id: 100,
+      error: { code: 429, message: 'Limit' }, message: { sending_state: { retry_after: 93 } },
+    });
+    await assert.rejects(done, { code: 429, retry_after: 93 });
+    assert.equal(wait, 93);
+  });
+
   test('_awaitUploadComplete resolves immediately when updateMessageSendSucceeded arrives without updateFile', async () => {
     let updateHandler = null;
     vault.client = {

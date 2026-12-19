@@ -1,3 +1,4 @@
+const { parseFloodWaitSeconds } = require('../telegram/floodRetry');
 const fs = require('fs');
 const path = require('path');
 const {
@@ -1000,7 +1001,7 @@ class VaultService {
           captionText: encodeCaption(entry),
           disableContentTypeDetection: shouldDisableContentTypeDetection(localPath),
         }),
-      });
+      }, signal);
       tempId = this._tdId(sent.id ?? sent.message?.id);
       if (tempId < 0) throw new Error('sendMessage không trả message id');
       this.channel.markUploadPending(tempId);
@@ -1014,24 +1015,19 @@ class VaultService {
           priority: 32,
         }).catch(() => {});
       }
+      let confirmedMessage;
       messageId = await this._awaitUploadComplete(
         tempId,
         (f) => report(0.05 + 0.95 * f),
         uploadFileId,
         signal,
+        msg => { confirmedMessage = msg; },
       );
-      const msg = await this.client.invoke({
-        _: 'getMessage',
-        chat_id: this.chatId,
-        message_id: messageId,
-      });
-      const indexed = this.channel.entryFromMessage(
-        /** @type {Record<string, unknown>} */ (msg),
-      );
-      if (indexed) {
-        this.db.upsert(indexed);
-        this.onChange();
-      }
+      // The success update already contains the message. A second getMessage
+      // could cause the queue to resend a confirmed upload on a read failure.
+      const indexed = confirmedMessage && this.channel.entryFromMessage(confirmedMessage);
+      this.db.upsert(indexed || { ...entry, messageId });
+      this.onChange();
       if (task) task.phase = 'done';
     } catch (err) {
       if (tempId != null && messageId == null) {
@@ -1058,7 +1054,7 @@ class VaultService {
    * @param {AbortSignal} [signal]
    * @returns {Promise<number>}
    */
-  _awaitUploadComplete(tempMessageId, report, uploadFileId = null, signal = undefined) {
+  _awaitUploadComplete(tempMessageId, report, uploadFileId = null, signal = undefined, onConfirmed = undefined) {
     return new Promise((resolve, reject) => {
       let realMessageId = null;
       let uploadComplete = false;
@@ -1130,6 +1126,7 @@ class VaultService {
             if (this._tdId(u.old_message_id) === tempMessageId) {
               const msg = /** @type {Record<string, unknown>} */ (u.message || {});
               realMessageId = this._tdId(msg.id);
+              onConfirmed?.(msg);
               uploadComplete = true;
               lastProgressAt = Date.now();
               tryFinish();
@@ -1139,7 +1136,13 @@ class VaultService {
           case 'updateMessageSendFailed':
             if (this._tdId(u.old_message_id) === tempMessageId) {
               const err = /** @type {Record<string, unknown>} */ (u.error || {});
-              fail(new Error(String(err.message || u.error_message || 'Gửi Telegram thất bại')));
+              const failure = Object.assign(new Error(String(err.message || u.error_message || 'Gửi Telegram thất bại')), {
+                code: err.code ?? u.error_code,
+                retry_after: err.retry_after ?? err.parameters?.retry_after ?? u.message?.sending_state?.retry_after,
+              });
+              const wait = parseFloodWaitSeconds(failure);
+              if (wait != null) this.queue.uploadGate?.defer(wait);
+              fail(failure);
             }
             break;
           default:

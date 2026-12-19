@@ -1,3 +1,4 @@
+const { UploadGate } = require('./uploadGate');
 const { bootstrapTelegram } = require('./bootstrap');
 const { createInteractiveAuth } = require('./authService');
 const { ChannelService } = require('./channelService');
@@ -65,7 +66,26 @@ class TelegramCoordinator {
     this._floodInterval = null;
   }
 
+  _initUploadGate(db) {
+    const key = 'telegram_upload_wait_until';
+    const until = Number(this.db.getSetting(key, '0')) || 0;
+    this.uploadGate = new UploadGate({
+      until,
+      onWait: deadline => {
+        if (this.db !== db) return;
+        this.setFloodWait(Math.ceil((deadline - Date.now()) / 1000));
+        try {
+          db.setSetting(key, String(deadline));
+        } catch (error) {
+          console.warn('[TeleVault] Cannot save Telegram cooldown', error.message);
+        }
+      },
+    });
+    if (until > Date.now()) this.setFloodWait(Math.ceil((until - Date.now()) / 1000));
+  }
+
   setFloodWait(waitSec) {
+    if (waitSec < this.floodWaitSec) return;
     if (this._floodInterval) {
       clearInterval(this._floodInterval);
       this._floodInterval = null;
@@ -74,11 +94,13 @@ class TelegramCoordinator {
     this.onChange();
 
     if (this.floodWaitSec > 0) {
+      const deadline = Date.now() + waitSec * 1000;
       this._floodInterval = setInterval(() => {
-        this.floodWaitSec = Math.max(0, this.floodWaitSec - 1);
+        this.floodWaitSec = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
         this.onChange();
         if (this.floodWaitSec <= 0) {
           this.clearFloodWait();
+          if (this.queue?.pausedForFlood) this.queue.resume();
         }
       }, 1000);
     }
@@ -248,15 +270,9 @@ class TelegramCoordinator {
         apiId: creds.apiId,
         apiHash: creds.apiHash,
       });
-      this.client = wrapClientWithFloodRetry(boot.client, {
-        onWait: ({ waitSec }) => {
-          this.setFloodWait(waitSec);
-        },
-        onResume: () => {
-          this.clearFloodWait();
-        },
-      });
       this.db = boot.db;
+      this._initUploadGate(boot.db);
+      this.client = wrapClientWithFloodRetry(boot.client, { uploadGate: this.uploadGate });
 
       this.auth = createInteractiveAuth(boot.client, (state, detail) => {
         this.authState = state;
@@ -301,7 +317,6 @@ class TelegramCoordinator {
     this.syncError = null;
     this.syncComplete = false;
     this.scannedCount = 0;
-    this.floodWaitSec = 0;
     this.onChange();
 
     try {
@@ -344,6 +359,7 @@ class TelegramCoordinator {
       this.channel = ch;
       this.chatId = chatId;
       this.queue = new TransferQueue({
+        uploadGate: this.uploadGate,
         maxConcurrent: Number(this.db.getSetting('max_concurrent_transfers', '2')),
         onChange: () => {
           this.onChange();
@@ -385,7 +401,6 @@ class TelegramCoordinator {
       });
       this.entryCount = this.db.listVisibleFileCount();
       this.syncComplete = true;
-      this.floodWaitSec = 0;
       console.log(`[TeleVault sync] syncComplete=true (entries=${this.entryCount})`);
       this.onChange();
 
@@ -414,7 +429,6 @@ class TelegramCoordinator {
       if (gen !== this._syncGen) return;
       this.syncError = formatAuthError(e);
       this.syncComplete = false;
-      this.floodWaitSec = 0;
       console.error('[TeleVault sync]', e);
       this.onChange();
     }

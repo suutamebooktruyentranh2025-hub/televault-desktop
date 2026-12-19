@@ -136,10 +136,13 @@ test('getSnapshot exposes remaining telegramFloodWaitSec', () => {
   assert.equal(snap.telegramFloodWaitSec, 13);
 });
 
-test('_runWorkerLoop auto-pauses when retryCount >= 3 on telegram flood throttle', async () => {
+test('_runWorkerLoop auto-pauses when retryCount >= 3 on telegram flood throttle', () => checkDrivePause(false));
+test('Drive respects a stopped upload without another retry', () => checkDrivePause(true));
+
+async function checkDrivePause(uploadPaused) {
   const sync_service = Object.create(GDriveSyncService.prototype);
   let queueItems = [
-    { driveFileId: 'f1', drivePath: 'book.cbz', retryCount: 3 },
+    { driveFileId: 'f1', drivePath: 'book.cbz', retryCount: uploadPaused ? 0 : 3 },
   ];
   let pausedSet = false;
   sync_service._workerIdSeq = 0;
@@ -170,13 +173,16 @@ test('_runWorkerLoop auto-pauses when retryCount >= 3 on telegram flood throttle
   sync_service.throttleController = {
     reportError: () => {},
     reportSuccess: () => {},
-    shouldRetry: () => ({ retry: false, delayMs: 0 }),
+    shouldRetry: () => {
+      assert.equal(uploadPaused, false);
+      return { retry: false, delayMs: 0 };
+    },
     getConcurrency: () => 1,
   };
   sync_service._classifyError = () => 'throttle';
   sync_service._noteTelegramFlood = () => 16;
   sync_service._syncFile = async () => {
-    throw Object.assign(new Error('Too Many Requests: retry after 16'), { code: 429 });
+    throw Object.assign(new Error('Too Many Requests: retry after 16'), { code: 429, uploadPaused });
   };
   sync_service._adjustWorkers = () => {};
 
@@ -186,4 +192,4 @@ test('_runWorkerLoop auto-pauses when retryCount >= 3 on telegram flood throttle
   assert.equal(sync_service.isPaused, true);
   assert.equal(sync_service.status, 'paused');
   assert.match(sync_service.lastError, /FLOOD_WAIT/);
-});
+}

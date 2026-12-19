@@ -96,7 +96,7 @@ async function runMultiPartUpload(ctx) {
           captionText: encodeCaption(entry),
           disableContentTypeDetection: shouldDisableContentTypeDetection(localPath),
         }),
-      });
+      }, signal);
       const tempId = tdId(sent.id ?? sent.message?.id);
       if (tempId < 0) throw new Error('sendMessage không trả message id');
       channel.markUploadPending(tempId);
@@ -134,7 +134,7 @@ async function runMultiPartUpload(ctx) {
           captionText: encodePartCaption(manifestId, i),
           disableContentTypeDetection: shouldDisableContentTypeDetection(localPath),
         }),
-      });
+      }, signal);
       const tempId = tdId(sent.id ?? sent.message?.id);
       if (tempId < 0) throw new Error('sendMessage không trả message id');
       channel.markUploadPending(tempId);

@@ -72,3 +72,28 @@ test('logOutTelegram removes index.db along with -wal and -shm files', async () 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('upload cooldown survives restarting the coordinator and unblocks the queue after expiry', async () => {
+  const db = { getSetting: key => db[key], setSetting: (key, value) => { db[key] = value; } };
+  const first = new TelegramCoordinator({ userDataPath: '' });
+  first.db = db;
+  first._initUploadGate(db);
+  first.uploadGate.defer(90);
+  first.clearFloodWait();
+  const next = new TelegramCoordinator({ userDataPath: '' });
+  next.db = db;
+  next._initUploadGate(db);
+  try {
+    assert.equal(next.uploadGate.until, first.uploadGate.until);
+    assert.ok(next.floodWaitSec >= 90);
+    next.clearFloodWait();
+    next.uploadGate.until = 0;
+    let resumed = false;
+    next.queue = { pausedForFlood: true, resume: () => { resumed = true; } };
+    next.setFloodWait(1);
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.equal(resumed, true);
+  } finally {
+    next.clearFloodWait();
+  }
+});
