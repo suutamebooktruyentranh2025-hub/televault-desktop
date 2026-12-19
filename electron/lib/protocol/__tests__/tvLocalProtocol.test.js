@@ -12,9 +12,10 @@ function makeTempDir() {
 
 test('resolves encoded query path with special characters inside allowed root', () => {
   const root = makeTempDir();
-  const specialFile = path.join(root, 'Tiếng Việt #1 ?% test.png');
-  fs.writeFileSync(specialFile, 'png');
+  const name = process.platform === 'win32' ? 'Tiếng Việt #1 &% test.png' : 'Tiếng Việt #1 ?% test.png';
+  const specialFile = path.join(root, name);
   try {
+    fs.writeFileSync(specialFile, 'png');
     const url = `tv-local://file?path=${encodeURIComponent(specialFile)}`;
     const res = resolveTvLocalFilePath(url, [root]);
     assert.equal(res.ok, true);
@@ -63,17 +64,20 @@ test('rejects paths outside allowed roots and prefix collisions with 403', () =>
   }
 });
 
-test('rejects symlink escaping allowed root with 403', () => {
+test('rejects a directory link escaping allowed root with 403', () => {
   const base = makeTempDir();
   const root = path.join(base, 'vault');
-  const outside = path.join(base, 'outside.txt');
-  fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(outside, 'secret');
-  const linkPath = path.join(root, 'link.txt');
-  fs.symlinkSync(outside, linkPath);
+  const outside = path.join(base, 'outside');
+  const linkPath = path.join(root, 'link');
 
   try {
-    const res = resolveTvLocalFilePath(`tv-local://file?path=${encodeURIComponent(linkPath)}`, [root]);
+    fs.mkdirSync(root);
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret');
+    // Windows junctions work without the symbolic link privilege.
+    fs.symlinkSync(outside, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    const linkedFile = path.join(linkPath, 'secret.txt');
+    const res = resolveTvLocalFilePath(`tv-local://file?path=${encodeURIComponent(linkedFile)}`, [root]);
     assert.deepEqual(res, { ok: false, status: 403 });
   } finally {
     fs.rmSync(base, { recursive: true, force: true });

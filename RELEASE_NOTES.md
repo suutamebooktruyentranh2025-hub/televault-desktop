@@ -1,15 +1,23 @@
-# Release Notes - TeleVault Desktop v0.7.0
+# Release Notes - TeleVault Desktop v1.0.0
 
 **Ngày phát hành / Release Date** 2026-12-19
 
-## 🌟 Điểm nổi bật v0.7.0
+Quản lý tệp trên Telegram và đồng bộ dữ liệu từ Google Drive ngay trên Windows và macOS.
 
-- ⚡ **Duyệt thư mục lớn nhanh hơn.** MyVault, Chia sẻ với tôi và Thùng rác hiển thị 100 mục mỗi trang ở chế độ danh sách. Khi cuộn, ứng dụng chỉ dựng các hàng gần vùng đang xem. Khi quay lại từ thư mục con, bạn trở về đúng trang và vị trí cuộn trước đó.
-- 🔎 **Tìm kiếm trong Vault.** Kết quả được phân trang và làm mới khi dữ liệu thay đổi.
-- 🐛 **Di chuyển và đổi tên tệp.** Ứng dụng báo rõ những mục chưa cập nhật được trên Telegram. Bản này cũng sửa lỗi tên tệp xuất hiện ký tự thay thế khi tải lên.
-- ✨ **Thùng rác.** Có thể chuyển chế độ xem như trong MyVault và dùng nút “Dọn sạch thùng rác” ở cả ba chế độ.
-- 🔄 **Đồng bộ Google Drive.** Các tài khoản có quyền ghi vào cùng một Vault có thể dùng chung tiến trình đồng bộ. Bộ lọc tệp được áp dụng nhất quán hơn khi quét và tải tệp.
-- ⏳ **Xử lý giới hạn tải lên của Telegram.** Khi gặp lỗi 429 hoặc FLOOD_WAIT, ứng dụng tạm ngưng các lượt gửi mới trên cùng tài khoản, kể cả tệp nhiều phần và tệp từ Google Drive. Thời hạn chờ được lưu khi đóng ứng dụng.
+## Tính năng chính
+
+- 📂 **MyVault và Chia sẻ với tôi.** Tìm kiếm, đổi tên và di chuyển tệp. Khi mở một thư mục rồi quay lại, bạn tiếp tục từ trang và vị trí cuộn trước đó.
+- ⚡ **Duyệt thư mục lớn.** Chế độ danh sách chia mỗi trang thành 100 mục và chỉ hiển thị các hàng gần vùng đang xem để giảm độ trễ khi cuộn.
+- 🔄 **Đồng bộ Google Drive.** Chọn thư mục, thiết lập bộ lọc và theo dõi tiến trình trong tab Hoạt động.
+- ⏳ **Kiểm soát tải lên.** Khi Telegram giới hạn tần suất, các lượt gửi mới trên cùng tài khoản cùng chờ. Ứng dụng ghi nhớ thời hạn này ngay cả khi khởi động lại.
+- 🗑️ **Thùng rác.** Xem lại các mục đã xóa, khôi phục mục cần giữ hoặc dọn sạch thùng rác.
+
+## Cải tiến và sửa lỗi
+
+- Kết quả tìm kiếm trong Vault được phân trang và làm mới khi dữ liệu thay đổi.
+- Khi di chuyển hoặc đổi tên, ứng dụng báo rõ những mục chưa cập nhật được trên Telegram. Tên tệp tải lên không còn xuất hiện ký tự thay thế.
+- Các tài khoản có quyền ghi vào cùng một Vault có thể dùng chung tiến trình đồng bộ Google Drive. Bộ lọc được áp dụng khi quét và tải tệp.
+- Nút **Dọn sạch thùng rác** có mặt ở cả ba chế độ xem.
 
 ## Khi Telegram giới hạn tần suất
 
@@ -17,7 +25,7 @@
 
 Nếu thời gian Telegram yêu cầu vượt 60 giây hoặc tệp vẫn lỗi sau 3 lần gửi, hàng đợi tạm dừng. Khi hết thời gian chờ, các tệp đang xếp hàng sẽ tiếp tục. Với tệp đã báo lỗi, chọn **Thử lại** trong **Truyền tải**. Nếu Google Drive đã tự tạm dừng, hãy tiếp tục đồng bộ sau khi hết thời gian chờ.
 
-[Toàn bộ thay đổi từ v0.6.0 đến v0.7.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v0.6.0...v0.7.0)
+[Toàn bộ thay đổi từ v0.6.0 đến v1.0.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v0.6.0...v1.0.0)
 
 ---
 
