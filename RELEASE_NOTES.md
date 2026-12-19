@@ -1,3 +1,26 @@
+# Release Notes - TeleVault Desktop v0.7.0
+
+**Ngày phát hành / Release Date** 2026-12-19
+
+## 🌟 Điểm nổi bật v0.7.0
+
+- ⚡ **Duyệt thư mục lớn nhanh hơn.** MyVault, Chia sẻ với tôi và Thùng rác hiển thị 100 mục mỗi trang ở chế độ danh sách. Khi cuộn, ứng dụng chỉ dựng các hàng gần vùng đang xem. Khi quay lại từ thư mục con, bạn trở về đúng trang và vị trí cuộn trước đó.
+- 🔎 **Tìm kiếm trong Vault.** Kết quả được phân trang và làm mới khi dữ liệu thay đổi.
+- 🐛 **Di chuyển và đổi tên tệp.** Ứng dụng báo rõ những mục chưa cập nhật được trên Telegram. Bản này cũng sửa lỗi tên tệp xuất hiện ký tự thay thế khi tải lên.
+- ✨ **Thùng rác.** Có thể chuyển chế độ xem như trong MyVault và dùng nút “Dọn sạch thùng rác” ở cả ba chế độ.
+- 🔄 **Đồng bộ Google Drive.** Các tài khoản có quyền ghi vào cùng một Vault có thể dùng chung tiến trình đồng bộ. Bộ lọc tệp được áp dụng nhất quán hơn khi quét và tải tệp.
+- ⏳ **Xử lý giới hạn tải lên của Telegram.** Khi gặp lỗi 429 hoặc FLOOD_WAIT, ứng dụng tạm ngưng các lượt gửi mới trên cùng tài khoản, kể cả tệp nhiều phần và tệp từ Google Drive. Thời hạn chờ được lưu khi đóng ứng dụng.
+
+## Khi Telegram giới hạn tần suất
+
+Ứng dụng giãn cách các lượt gửi mới ít nhất 1,5 giây và chờ thêm 2 giây sau thời hạn Telegram yêu cầu. Nếu Telegram không nêu thời hạn, ứng dụng chờ 32 giây.
+
+Nếu thời gian Telegram yêu cầu vượt 60 giây hoặc tệp vẫn lỗi sau 3 lần gửi, hàng đợi tạm dừng. Khi hết thời gian chờ, các tệp đang xếp hàng sẽ tiếp tục. Với tệp đã báo lỗi, chọn **Thử lại** trong **Truyền tải**. Nếu Google Drive đã tự tạm dừng, hãy tiếp tục đồng bộ sau khi hết thời gian chờ.
+
+[Toàn bộ thay đổi từ v0.6.0 đến v0.7.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v0.6.0...v0.7.0)
+
+---
+
 # Release Notes - TeleVault Desktop v0.6.0
 
 **Ngày phát hành / Release Date:** 2026-12-11  
