@@ -219,8 +219,7 @@ export function useVaultActions({
 
   async function handleDownloadSelected() {
     for (const messageId of selectedIds) {
-      const file = vault.files.find((f) => f.messageId === messageId);
-      if (file) await handleDownload(file);
+      await handleDownload({ messageId });
     }
     for (const folderPath of selectedFolders) {
       await handleDownloadFolderByPath(folderPath);

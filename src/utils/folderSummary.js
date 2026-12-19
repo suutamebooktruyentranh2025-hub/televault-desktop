@@ -6,15 +6,16 @@
  * @param {Array<{ folderCount?: number, totalFolders?: number, fileCount?: number, totalFiles?: number }>} [options.folders]
  * @param {Array<any>} [options.files]
  * @param {{ folderCount?: number, totalFolders?: number, fileCount?: number, totalFiles?: number } | null} [options.counts]
+ * @param {boolean} [options.paginated]
  * @param {(key: string, params?: Record<string, any>) => string} options.t
  * @returns {{ text: string, tooltip: string }}
  */
-export function formatFolderSummary({ folders = [], files = [], counts = null, t }) {
-  const directFiles = files.length;
+export function formatFolderSummary({ folders = [], files = [], counts = null, paginated = false, t }) {
+  const directFiles = paginated ? counts?.fileCount ?? files.length : files.length;
   const totalNestedFiles = folders.reduce((sum, f) => sum + (f.totalFiles ?? f.fileCount ?? 0), 0);
   const totalFiles = counts?.totalFiles ?? (directFiles + totalNestedFiles);
 
-  const directFolders = folders.length;
+  const directFolders = paginated ? counts?.folderCount ?? folders.length : folders.length;
   const totalNestedFolders = folders.reduce((sum, f) => sum + (f.totalFolders ?? f.folderCount ?? 0), 0);
   const totalFolders = counts?.totalFolders ?? (directFolders + totalNestedFolders);
 

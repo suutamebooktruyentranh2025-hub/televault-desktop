@@ -114,10 +114,10 @@ function registerSharedVaultHandlers(ipcMain, ctx) {
     }
   });
 
-  ipcMain.handle('sharedVault:getListing', (_evt, { chatId, folder, sortField, sortDirection }) => {
+  ipcMain.handle('sharedVault:getListing', (_evt, { chatId, folder, sortField, sortDirection, version, page }) => {
     const mgr = ctx.getSharedVaults();
     if (!mgr) return { ok: false, folders: [], files: [] };
-    return mgr.getListing(chatId, folder, sortField, sortDirection);
+    return mgr.getListing(chatId, folder, sortField, sortDirection, version, page);
   });
 
   ipcMain.handle('sharedVault:search', (event, { chatId, query, cursor }) => {

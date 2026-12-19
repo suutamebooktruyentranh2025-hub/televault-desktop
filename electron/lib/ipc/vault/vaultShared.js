@@ -1,13 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { BrowserWindow } = require('electron');
-const {
-  entryName,
-  isDir,
-  effectiveTagsForPath,
-  isInTrash,
-  pathFromTrash,
-} = require('@televault/core');
+const { serializeEntry } = require('../../vault/listing');
 
 const activeSearchBySender = new WeakMap();
 
@@ -16,31 +10,6 @@ function beginVaultSearch(sender) {
   const request = {};
   activeSearchBySender.set(sender, request);
   return () => sender.isDestroyed() || activeSearchBySender.get(sender) !== request;
-}
-
-/** 
- * @param {import('../../db/indexDb').ReturnType<import('../../db/indexDb').openIndexDb>} db 
- * @param {any} e
- * @param {Record<string, string[]>|null} [preloadedFolderTags=null]
- */
-function serializeEntry(db, e, preloadedFolderTags = null) {
-  const folderTags = preloadedFolderTags || db.folderTagsIndex();
-  const tags = e.path.endsWith('/')
-    ? e.tags || []
-    : effectiveTagsForPath(e.path, folderTags);
-  const inTrash = isInTrash(e.path);
-  return {
-    messageId: e.messageId,
-    path: e.path,
-    name: entryName(e),
-    size: e.size,
-    sha256: e.sha256,
-    mtime: e.mtime instanceof Date ? e.mtime.toISOString() : new Date(e.mtime).toISOString(),
-    tags,
-    localPath: e.localPath ?? null,
-    isDir: isDir(e),
-    originalPath: inTrash ? pathFromTrash(e.path) : null,
-  };
 }
 
 /** @param {string} dir @returns {Array<{ rel: string, full: string }>} */

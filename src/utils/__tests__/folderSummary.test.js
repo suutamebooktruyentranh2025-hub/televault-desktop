@@ -83,3 +83,9 @@ test('formatFolderSummary: shows 0 tệp when subfolders exist but all are compl
   const summary = formatFolderSummary({ folders, files, t });
   assert.equal(summary.text, '2 thư mục con • 0 tệp');
 });
+
+test('paginated summaries use counts for the entire folder, including items on other pages', () => {
+  const counts = { fileCount: 0, folderCount: 150, totalFiles: 7305, totalFolders: 1181 };
+  const summary = formatFolderSummary({ folders: [{ name: 'A' }], counts, paginated: true, t });
+  assert.equal(summary.text, '150 thư mục con • 7,305 tệp');
+});

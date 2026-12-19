@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TooltipButton } from './TooltipButton';
 import { DriveSidebar } from './DriveSidebar';
 import { DriveBreadcrumb } from './DriveBreadcrumb';
@@ -49,7 +49,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const { prompt, confirm, alert } = useDialog();
   const { showToast } = useToast();
   const vault = useVault({ rootLabel: t('navVault') });
-  const sharedVaults = useSharedVaults();
+  const sharedVaults = useSharedVaults(vault.viewMode);
   const transfers = useTransfers({ enabled: true });
   const hasUploadTasks = transfers?.tasks?.some((t) => t.status !== 'cancelled') ?? false;
 
@@ -72,6 +72,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   });
 
   const [dragOver, setDragOver] = useState(false);
+  const revealFileRef = useRef(null);
   const [pendingTarget, setPendingTarget] = useState(null);
   const [vaultRescanBusy, setVaultRescanBusy] = useState(false);
   const [rescanProgress, setRescanProgress] = useState(0);
@@ -170,7 +171,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
       } else {
         setPendingTarget(null);
       }
-      vault.goTo(targetFolder);
+      vault.goTo(targetFolder, targetFilePath);
     }
     window.addEventListener('gd-navigate', onGdNavigate);
     return () => window.removeEventListener('gd-navigate', onGdNavigate);
@@ -190,10 +191,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
     if (matched) {
       selection.setSelectedIds(new Set([matched.messageId]));
       selection.setLastSelectedKey(`file:${matched.messageId}`);
-      setTimeout(() => {
-        const el = document.getElementById(`vault-file-${matched.messageId}`);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }, 50);
+      revealFileRef.current?.(matched.messageId);
     }
     setPendingTarget(null);
   }, [pendingTarget, vault.currentFolder, vault.files, vault.loading, selection]);
@@ -203,6 +201,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const folderSummary = formatFolderSummary({
     folders: isSharedSection ? sharedVaults.folders : vault.folders,
     files: isSharedSection ? sharedVaults.files : vault.files,
+    paginated: (isSharedSection ? sharedVaults : vault).pagination?.pages > 1,
     counts: isSharedSection ? sharedVaults.currentFolderCounts : vault.currentFolderCounts,
     t,
   });
@@ -377,7 +376,13 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
       <div className="flex items-center gap-1.5">
         {sharedVaults.activeVaultId && (
           <>
-            <BrowseScopeDropdown scope={sharedVaults.browseScope} onSelectScope={sharedVaults.setBrowseScope} />
+            <BrowseScopeDropdown
+              scope={sharedVaults.browseScope}
+              onSelectScope={(scope) => {
+                if (scope !== sharedVaults.browseScope) selection.clearSelection();
+                sharedVaults.setBrowseScope(scope);
+              }}
+            />
             <TagSelectDropdown tagFilter={tagFilter} />
           </>
         )}
@@ -453,8 +458,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             void window.televault?.sharedVault?.download(sharedVaults.activeVaultId, messageId);
           }
           for (const folderPath of selection.selectedFolders) {
-            const folderName = folderPath.slice(sharedVaults.currentFolder.length, -1);
-            if (folderName) void window.televault?.sharedVault?.downloadFolder(sharedVaults.activeVaultId, folderPath);
+            void window.televault?.sharedVault?.downloadFolder(sharedVaults.activeVaultId, folderPath);
           }
           selection.clearSelection();
         } else {
@@ -581,6 +585,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             )}
             <main className="flex min-h-0 flex-1 flex-col">
               <VaultContentArea
+                revealFileRef={revealFileRef}
                 section={navigation.section}
                 navigation={navigation}
                 vault={vault}

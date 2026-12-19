@@ -3,18 +3,19 @@ import { sanitizeFolderPath } from '../utils/pathUtils';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../constants/vaultConstants';
 
 const vaultApi = window.televault?.vault;
-
-// In-memory SWR cache across folder navigations
-const folderListingCache = new Map();
+const sharedApi = window.televault?.sharedVault;
 
 function listingKey(scope, folder, field, direction) {
   const location = scope === 'folders' ? folder : `scope:${isTrashPath(folder) ? 'trash' : 'vault'}:${scope}`;
   return `${location}:${field}:${direction}`;
 }
 
-export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
+export function useVault({ enabled = true, rootLabel = 'My Vault', sharedId, sharedViewMode } = {}) {
+  const shared = sharedId !== undefined;
+  const source = shared ? sharedApi : vaultApi;
+  const storageKey = shared ? 'televault_shared_current_folder' : 'televault_current_folder';
   const [currentFolder, setCurrentFolder] = useState(() => {
-    const saved = localStorage.getItem('televault_current_folder') || '/';
+    const saved = localStorage.getItem(storageKey) || '/';
     const sanitized = sanitizeFolderPath(saved);
     if (!sanitized || isTrashPath(sanitized)) {
       return '/';
@@ -23,25 +24,38 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
   });
   useEffect(() => {
     if (currentFolder && !isTrashPath(currentFolder)) {
-      localStorage.setItem('televault_current_folder', currentFolder);
+      localStorage.setItem(storageKey, currentFolder);
     }
-  }, [currentFolder]);
+  }, [currentFolder, storageKey]);
 
-  const [expandedFolders, setExpandedFolders] = useState(['/']);
   const [browseScope, setBrowseScopeState] = useState('folders');
   const [sortField, setSortField] = useState('name');
   const [sortDirection, setSortDirection] = useState('asc');
-  const [viewMode, setViewMode] = useState('list');
+  const [personalViewMode, setViewMode] = useState('list');
+  const viewMode = sharedViewMode ?? personalViewMode;
+  const namespace = `${sharedId ?? 'personal'}:${viewMode}:`;
   const [allFolders, setAllFolders] = useState([]);
-  const [folders, setFolders] = useState([]);
-  const [files, setFiles] = useState([]);
-  const [currentFolderCounts, setCurrentFolderCounts] = useState(null);
-  const [treeRows, setTreeRows] = useState([]);
+  const [listing, setListing] = useState(null);
+  const [request, setRequest] = useState(null);
+  const pageHistory = useRef(new Map());
+  const cacheKey = namespace + listingKey(browseScope, currentFolder, sortField, sortDirection);
   const [stats, setStats] = useState({ count: 0, trashFolder: DEFAULT_TRASH_FOLDER });
   const [loading, setLoading] = useState(true);
   const activeFetchIdRef = useRef(0);
+  const [folderListingCache] = useState(() => new Map());
+  const current = listing?.key === cacheKey ? listing : folderListingCache.get(cacheKey);
+  const folders = current?.folders ?? [];
+  const files = current?.files ?? [];
+  const pagination = current?.pagination;
+  const currentFolderCounts = current?.counts ?? null;
+  const changePage = useCallback((page) => {
+    activeFetchIdRef.current += 1;
+    setLoading(true);
+    setRequest({ key: cacheKey, page });
+  }, [cacheKey]);
 
   const setBrowseScope = useCallback((newScope) => {
+    setRequest(null);
     setBrowseScopeState((prev) => {
       if (prev === newScope) return prev;
       if (newScope !== 'folders' && sortField === 'name') {
@@ -56,13 +70,13 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
     if (browseScope === 'stories') {
       return [
         { label: rootLabel, path: '/' },
-        { label: '', labelKey: 'scopeStoriesBreadcrumb', labelParams: { n: folders.length }, path: null },
+        { label: '', labelKey: 'scopeStoriesBreadcrumb', labelParams: { n: pagination?.total ?? folders.length }, path: null },
       ];
     }
     if (browseScope === 'files') {
       return [
         { label: rootLabel, path: '/' },
-        { label: '', labelKey: 'scopeFilesBreadcrumb', labelParams: { n: files.length }, path: null },
+        { label: '', labelKey: 'scopeFilesBreadcrumb', labelParams: { n: pagination?.total ?? files.length }, path: null },
       ];
     }
     if (currentFolder === '/') return [{ label: rootLabel, path: '/' }];
@@ -75,71 +89,48 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
       });
     }
     return crumbs;
-  }, [browseScope, folders.length, files.length, currentFolder, rootLabel]);
+  }, [browseScope, folders.length, files.length, currentFolder, rootLabel, pagination?.total]);
 
-  // Load listing for current folder or scope (with SWR caching)
-  const reloadListing = useCallback(async ({
-    scope = browseScope,
-    folder = currentFolder,
-    field = sortField,
-    direction = sortDirection,
-    showLoading = false,
-  } = {}) => {
-    if (!enabled || !vaultApi) {
+  const reloadListing = useCallback(async (navigation = null) => {
+    if (!enabled || !source) {
       setLoading(false);
       return;
     }
 
-    const targetFolder = sanitizeFolderPath(folder);
-    const cacheKey = listingKey(scope, targetFolder, field, direction);
     const cached = folderListingCache.get(cacheKey);
-    if (cached) {
-      setFolders(cached.folders);
-      setFiles(cached.files);
-      setCurrentFolderCounts(cached.counts);
+    const page = viewMode === 'list'
+      ? navigation?.page ?? pageHistory.current.get(cacheKey) ?? 1
+      : undefined;
+    const targetPath = navigation?.targetPath;
+    const canReuse = cached && cached.pagination?.page === page && !targetPath;
+    if (canReuse) {
+      setListing(cached);
       setLoading(false);
-    } else if (showLoading) {
-      setLoading(true);
     }
-
+    const version = canReuse ? cached.version : undefined;
     const fetchId = ++activeFetchIdRef.current;
-    const options = { trash: isTrashPath(targetFolder), sortField: field, sortDirection: direction };
+    const options = { chatId: sharedId, trash: !shared && isTrashPath(currentFolder), sortField, sortDirection, page, version };
     try {
-      const result = scope === 'stories'
-        ? await vaultApi.getFlatStories?.(options)
-        : scope === 'files'
-        ? await vaultApi.getFlatFiles?.(options)
-        : await vaultApi.getListing?.(targetFolder, field, direction);
-      if (fetchId !== activeFetchIdRef.current || !result?.ok) return;
-      const listing = {
-        folders: result.folders || [],
-        files: result.files || [],
-        counts: result.counts || null,
-        timestamp: Date.now(),
-      };
-      folderListingCache.set(cacheKey, listing);
-      setFolders(listing.folders);
-      setFiles(listing.files);
-      setCurrentFolderCounts(listing.counts);
+      let result;
+      if (browseScope === 'stories') result = await vaultApi.getFlatStories(options);
+      else if (browseScope === 'files') result = await vaultApi.getFlatFiles(options);
+      else if (shared) result = await source.getListing(sharedId, currentFolder, sortField, sortDirection, version, page);
+      else result = await source.getListing(currentFolder, sortField, sortDirection, version, page, targetPath);
+      if (fetchId !== activeFetchIdRef.current || !result?.ok || result.unchanged) return;
+      const next = { ...result, key: cacheKey };
+      if (next.pagination) pageHistory.current.set(cacheKey, next.pagination.page);
+      folderListingCache.delete(cacheKey);
+      if (folderListingCache.size >= 32) folderListingCache.delete(folderListingCache.keys().next().value);
+      folderListingCache.set(cacheKey, next);
+      setListing(next);
     } finally {
       if (fetchId === activeFetchIdRef.current) setLoading(false);
     }
-  }, [enabled, browseScope, currentFolder, sortField, sortDirection]);
-
-  // Reload tree only when expandedFolders changes
-  const reloadTree = useCallback(async () => {
-    if (!enabled || !vaultApi?.getTree) return;
-    try {
-      const tree = await vaultApi.getTree([...expandedFolders]);
-      if (tree?.ok) setTreeRows(tree.rows);
-    } catch {
-      // Ignore tree fetch error
-    }
-  }, [enabled, expandedFolders]);
+  }, [enabled, browseScope, currentFolder, sortField, sortDirection, viewMode, cacheKey, folderListingCache, sharedId, shared, source]);
 
   // Reload global stats & allFolders list (rarely changes)
   const reloadMetadata = useCallback(async () => {
-    if (!enabled || !vaultApi) return;
+    if (!enabled || shared || !vaultApi) return;
     try {
       const foldersPromise = typeof vaultApi.allFolders === 'function'
         ? vaultApi.allFolders().catch(() => ({ ok: false, folders: [] }))
@@ -154,43 +145,28 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
     } catch {
       // Ignore metadata fetch error
     }
-  }, [enabled]);
+  }, [enabled, shared]);
 
-  // Initial load: fetch metadata + tree once
+  // Initial load: fetch metadata once
   useEffect(() => {
     void reloadMetadata();
-    void reloadTree();
-  }, [reloadMetadata, reloadTree]);
+  }, [reloadMetadata]);
 
-  // Fetch listing when scope, folder, or sort changes
   useEffect(() => {
-    const cacheKey = listingKey(browseScope, currentFolder, sortField, sortDirection);
-    const hasCache = folderListingCache.has(cacheKey);
-    void reloadListing({
-      scope: browseScope,
-      folder: currentFolder,
-      field: sortField,
-      direction: sortDirection,
-      showLoading: !hasCache,
-    });
-  }, [browseScope, currentFolder, sortField, sortDirection, reloadListing]);
+    const navigation = request?.key === cacheKey ? request : null;
+    if (!folderListingCache.has(cacheKey)) setLoading(true);
+    void reloadListing(navigation);
+  }, [cacheKey, reloadListing, request, folderListingCache]);
 
   // When backend database changes, clear cache and reload all (debounced to avoid event storming)
   useEffect(() => {
-    if (!enabled || !vaultApi?.onChanged) return undefined;
+    if (!enabled || !source?.onChanged) return undefined;
     let debounceTimer = null;
-    const unsub = vaultApi.onChanged(() => {
+    const unsub = source.onChanged(() => {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         folderListingCache.clear();
-        void reloadListing({
-          scope: browseScope,
-          folder: currentFolder,
-          field: sortField,
-          direction: sortDirection,
-          showLoading: false,
-        });
-        void reloadTree();
+        void reloadListing();
         void reloadMetadata();
       }, 300);
     });
@@ -198,43 +174,21 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
       if (debounceTimer) clearTimeout(debounceTimer);
       unsub();
     };
-  }, [enabled, browseScope, currentFolder, sortField, sortDirection, reloadListing, reloadTree, reloadMetadata]);
+  }, [enabled, source, folderListingCache, reloadListing, reloadMetadata]);
 
-  const goTo = useCallback((folder) => {
+  const goTo = useCallback((folder, targetPath = null) => {
     const nextFolder = sanitizeFolderPath(folder);
-    if (browseScope !== 'folders') {
-      setBrowseScopeState('folders');
-    }
-    if (nextFolder === currentFolder && browseScope === 'folders') return;
-
-    const cacheKey = listingKey('folders', nextFolder, sortField, sortDirection);
-    const cached = folderListingCache.get(cacheKey);
-
-    if (cached) {
-      // 0ms instant display from cache
-      setFolders(cached.folders);
-      setFiles(cached.files);
-      setCurrentFolderCounts(cached.counts);
-      setLoading(false);
-    } else {
-      setLoading(true);
-      setFolders([]);
-      setFiles([]);
-      setCurrentFolderCounts(null);
-    }
+    if (nextFolder === currentFolder && browseScope === 'folders' && !targetPath) return;
+    activeFetchIdRef.current += 1;
+    const key = namespace + listingKey('folders', nextFolder, sortField, sortDirection);
+    setBrowseScopeState('folders');
+    setRequest(targetPath ? { key, targetPath } : null);
+    setLoading(Boolean(targetPath) || !folderListingCache.has(key));
     setCurrentFolder(nextFolder);
-  }, [currentFolder, sortField, sortDirection, browseScope]);
-
-  const toggleFolderExpanded = useCallback((folderPath) => {
-    setExpandedFolders((prev) => {
-      const next = new Set(prev);
-      if (next.has(folderPath)) next.delete(folderPath);
-      else next.add(folderPath);
-      return [...next];
-    });
-  }, []);
+  }, [currentFolder, sortField, sortDirection, browseScope, namespace, folderListingCache]);
 
   const toggleSort = useCallback((field) => {
+    setRequest(null);
     if (sortField === field) {
       setSortDirection((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -244,23 +198,14 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
   }, [sortField]);
 
   const toggleViewMode = useCallback(() => {
+    setRequest(null);
     setViewMode((m) => (m === 'list' ? 'grid' : 'list'));
   }, []);
 
   const reloadAll = useCallback(async () => {
     folderListingCache.clear();
-    await Promise.all([
-      reloadListing({
-        scope: browseScope,
-        folder: currentFolder,
-        field: sortField,
-        direction: sortDirection,
-        showLoading: true,
-      }),
-      reloadTree(),
-      reloadMetadata(),
-    ]);
-  }, [browseScope, currentFolder, sortField, sortDirection, reloadListing, reloadTree, reloadMetadata]);
+    await Promise.all([reloadListing(), reloadMetadata()]);
+  }, [folderListingCache, reloadListing, reloadMetadata]);
 
   return {
     currentFolder,
@@ -269,17 +214,16 @@ export function useVault({ enabled = true, rootLabel = 'My Vault' } = {}) {
     folders,
     files,
     currentFolderCounts,
+    pagination,
+    changePage,
     allFolders,
-    treeRows,
     breadcrumbs,
     stats,
     loading,
     sortField,
     sortDirection,
     viewMode,
-    expandedFolders,
     goTo,
-    toggleFolderExpanded,
     toggleSort,
     toggleViewMode,
     refresh: reloadAll,

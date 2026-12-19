@@ -4,12 +4,8 @@ const { ChannelService } = require('../telegram/channelService');
 const { openIndexDb } = require('../db/indexDb');
 const { VaultService } = require('./vaultService');
 const { isWritableSupergroupStatus } = require('./sharedVaultPermissions');
+const { readListing, buildListing } = require('./listing');
 const {
-  listFolder,
-  sortFolderListing,
-  folderMtime,
-  folderSize,
-  folderCounts,
   entryName,
   isDir,
   effectiveTagsForPath,
@@ -215,44 +211,11 @@ class SharedVaultManager {
     return filesInVaultFolder(inst.db.getAll(), folderPath);
   }
 
-  getListing(chatId, folder = '/', sortField = 'name', sortDirection = 'asc') {
-    const inst = this._instances.get(chatId) || this._ensureInstance(chatId);
+  getListing(chatId, folder = '/', sortField = 'name', sortDirection = 'asc', version, page) {
+    const inst = this.getInstance(chatId);
     if (!inst) return { ok: false, error: 'not_found', folders: [], files: [] };
-    const all = inst.db.getAll();
-    const listing = listFolder(all, folder);
-    const sorted = sortFolderListing(listing, all, folder, {
-      field: sortField,
-      direction: sortDirection,
-    });
-    const folderItems = sorted.folders.map((name) => {
-      const folderPath = `${folder}${name}/`;
-      const mtime = folderMtime(all, folderPath);
-      const counts = folderCounts(all, folderPath);
-      return {
-        name,
-        path: folderPath,
-        mtime: mtime.toISOString(),
-        size: folderSize(all, folderPath),
-        fileCount: counts.fileCount,
-        folderCount: counts.folderCount,
-        totalFiles: counts.totalFiles,
-        totalFolders: counts.totalFolders,
-      };
-    });
-    const folderTags = inst.db.folderTagsIndex();
-    const files = sorted.files.map((e) => ({
-      messageId: e.messageId,
-      path: e.path,
-      name: entryName(e),
-      size: e.size,
-      sha256: e.sha256,
-      mtime: e.mtime.toISOString(),
-      tags: effectiveTagsForPath(e.path, folderTags),
-      localPath: null,
-      isDir: isDir(e),
-    }));
-    const currentCounts = folderCounts(all, folder);
-    return { ok: true, folders: folderItems, files, counts: currentCounts };
+    const options = { chatId, folder, sortField, sortDirection, version, page };
+    return readListing(inst.db, 'folders', options, () => buildListing(inst.db, options));
   }
 
   /**

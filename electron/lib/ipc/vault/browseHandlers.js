@@ -1,8 +1,6 @@
+const { readListing, buildListing } = require('../../vault/listing');
 const {
-  listFolder,
   listAllFolders,
-  sortFolderListing,
-  buildFolderListingMetadata,
   buildVisibleTreeRows,
   folderMtime,
   folderSize,
@@ -26,47 +24,10 @@ const {
 } = require('./vaultShared');
 
 function registerBrowseHandlers(ipcMain, ctx) {
-  ipcMain.handle('vault:getListing', (_evt, { folder, sortField = 'name', sortDirection = 'asc' }) => {
+  ipcMain.handle('vault:getListing', (_evt, options) => {
     if (!ctx.isReady()) return { ok: false, error: 'not_ready', folders: [], files: [] };
     const db = ctx.getDb();
-    const all = db.getAll();
-    const base = folder || '/';
-    const listing = listFolder(all, base);
-    const { folderMetadataMap, currentCounts } = buildFolderListingMetadata(all, base, listing.folders);
-    const sorted = sortFolderListing(listing, all, base, {
-      field: sortField,
-      direction: sortDirection,
-      folderMetadataMap,
-    });
-    const folderItems = sorted.folders.map((name) => {
-      const meta = folderMetadataMap.get(name) || {
-        name,
-        path: `${base}${name}/`,
-        mtime: new Date(0),
-        size: 0,
-        fileCount: 0,
-        folderCount: 0,
-        totalFiles: 0,
-        totalFolders: 0,
-      };
-      return {
-        name: meta.name,
-        path: meta.path,
-        mtime: meta.mtime instanceof Date ? meta.mtime.toISOString() : new Date(meta.mtime).toISOString(),
-        size: meta.size,
-        fileCount: meta.fileCount,
-        folderCount: meta.folderCount,
-        totalFiles: meta.totalFiles,
-        totalFolders: meta.totalFolders,
-      };
-    });
-    const folderTags = db.folderTagsIndex();
-    return {
-      ok: true,
-      folders: folderItems,
-      files: sorted.files.map((e) => serializeEntry(db, e, folderTags)),
-      counts: currentCounts,
-    };
+    return readListing(db, 'folders', options, () => buildListing(db, options));
   });
 
   ipcMain.handle('vault:getTree', (_evt, { expanded = [] }) => {
@@ -210,7 +171,7 @@ function getDayBoundsUtc(dateStr, timeZone) {
   ipcMain.handle('vault:allFolders', () => {
     if (!ctx.isReady()) return { ok: false, folders: [] };
     const db = ctx.getDb();
-    return { ok: true, folders: listAllFolders(db.getAll()) };
+    return { ok: true, folders: listAllFolders(db.getBrowseEntries?.() ?? db.getAll()) };
   });
 
   ipcMain.handle('vault:getFoldersDetails', (_evt, { paths = [], chatId } = {}) => {
@@ -237,7 +198,7 @@ function getDayBoundsUtc(dateStr, timeZone) {
   });
 
   function flatListing(db, trash) {
-    const all = db.getAll();
+    const all = db.getBrowseEntries?.() ?? db.getAll();
     if (!trash) return { files: visibleFiles(all) };
     const entries = all.filter((e) => isInTrash(e.path));
     return {
@@ -246,9 +207,13 @@ function getDayBoundsUtc(dateStr, timeZone) {
     };
   }
 
-  ipcMain.handle('vault:getFlatStories', (_evt, { chatId, trash = false, sortField = 'size', sortDirection = 'desc' } = {}) => {
-    const db = resolveDb(chatId);
-    if (!db) return { ok: false, folders: [] };
+  ipcMain.handle('vault:getFlatStories', (_evt, options = {}) => {
+    const db = resolveDb(options.chatId);
+    if (!db) return { ok: false, folders: [], files: [] };
+    return readListing(db, 'stories', options, () => buildStories(db, options));
+  });
+
+  function buildStories(db, { trash = false, sortField = 'size', sortDirection = 'desc' }) {
     const { files, counts } = flatListing(db, trash);
     const folderMap = new Map();
 
@@ -282,6 +247,7 @@ function getDayBoundsUtc(dateStr, timeZone) {
     }
 
     const folders = [...folderMap.values()];
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
     folders.sort((a, b) => {
       let cmp = 0;
       if (sortField === 'size') {
@@ -289,26 +255,28 @@ function getDayBoundsUtc(dateStr, timeZone) {
       } else if (sortField === 'mtime') {
         cmp = a.mtime.getTime() - b.mtime.getTime();
       } else {
-        cmp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+        cmp = collator.compare(a.name, b.name);
       }
       return sortDirection === 'desc' ? -cmp : cmp;
     });
 
     return {
-      ok: true,
-      counts,
-      folders: folders.map((f) => ({
-        ...f,
-        mtime: f.mtime.toISOString(),
-      })),
+      counts: { ...counts, folderCount: folders.length, fileCount: 0, totalFiles: folders.reduce((sum, f) => sum + f.totalFiles, 0) },
+      folders: folders.map((f) => ({ ...f, mtime: f.mtime.toISOString() })),
+      files: [],
     };
+  }
+
+  ipcMain.handle('vault:getFlatFiles', (_evt, options = {}) => {
+    const db = resolveDb(options.chatId);
+    if (!db) return { ok: false, folders: [], files: [] };
+    return readListing(db, 'files', options, () => buildFiles(db, options));
   });
 
-  ipcMain.handle('vault:getFlatFiles', (_evt, { chatId, trash = false, sortField = 'size', sortDirection = 'desc' } = {}) => {
-    const db = resolveDb(chatId);
-    if (!db) return { ok: false, files: [] };
+  function buildFiles(db, { trash = false, sortField = 'size', sortDirection = 'desc' }) {
     const { files, counts } = flatListing(db, trash);
 
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
     files.sort((a, b) => {
       let cmp = 0;
       if (sortField === 'size') {
@@ -320,18 +288,13 @@ function getDayBoundsUtc(dateStr, timeZone) {
       } else {
         const an = entryName(a);
         const bn = entryName(b);
-        cmp = an.localeCompare(bn, undefined, { numeric: true, sensitivity: 'base' });
+        cmp = collator.compare(an, bn);
       }
       return sortDirection === 'desc' ? -cmp : cmp;
     });
 
-    const folderTags = db.folderTagsIndex();
-    return {
-      ok: true,
-      counts,
-      files: files.map((e) => serializeEntry(db, e, folderTags)),
-    };
-  });
+    return { folders: [], files, counts: { ...counts, folderCount: 0, fileCount: files.length } };
+  }
 
   let activeScanAbortController = null;
 

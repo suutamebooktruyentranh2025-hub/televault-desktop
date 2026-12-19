@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TooltipButton } from './TooltipButton';
 import { formatDate, formatSize } from '../utils/format';
 import { formatFolderSummary } from '../utils/folderSummary';
@@ -16,6 +16,7 @@ import { ContextMenu } from './ContextMenu';
 import { DriveSelectionBar } from './DriveSelectionBar';
 import {
   fileTypeIcon,
+  IconChevronRight,
   IconDeleteForever,
   IconDownload,
   IconDuplicate,
@@ -100,6 +101,17 @@ function formatFolderTooltip(folder, t) {
 }
 
 const EMPTY_SET = new Set();
+const ROW_HEIGHT = 60;
+const OVERSCAN = 10;
+
+function ListSpacer({ rows }) {
+  if (rows <= 0) return null;
+  return (
+    <tr aria-hidden="true">
+      <td colSpan={5} style={{ height: rows * ROW_HEIGHT, padding: 0 }} />
+    </tr>
+  );
+}
 
 export function BrowserScreen({
   folders,
@@ -112,6 +124,11 @@ export function BrowserScreen({
   sortDirection,
   trashFolder,
   currentFolder,
+  browseScope = 'folders',
+  vaultId = 'personal',
+  revealFileRef,
+  pagination,
+  onChangePage,
   selectedIds = EMPTY_SET,
   selectedFolders = EMPTY_SET,
   onOpenFolder,
@@ -160,6 +177,7 @@ export function BrowserScreen({
   const folderSummary = formatFolderSummary({
     folders,
     files,
+    paginated: pagination?.pages > 1,
     counts: currentFolderCounts,
     t,
   });
@@ -175,21 +193,126 @@ export function BrowserScreen({
   const [visibleFileCount, setVisibleFileCount] = useState(INITIAL_VISIBLE_COUNT);
   const [visibleFolderCount, setVisibleFolderCount] = useState(INITIAL_VISIBLE_COUNT);
 
-  useEffect(() => {
-    setVisibleFileCount(INITIAL_VISIBLE_COUNT);
-    setVisibleFolderCount(INITIAL_VISIBLE_COUNT);
-  }, [currentFolder, sortField, sortDirection, files.length, folders.length]);
+  const scrollContainer = useRef(null);
+  const returnPositions = useRef(new Map());
+  const listingKey = JSON.stringify([vaultId, currentFolder, browseScope, viewMode, sortField, sortDirection, pagination?.page]);
+  const [windowStart, setWindowStart] = useState({ key: listingKey, row: 0 });
+  const [viewportRows, setViewportRows] = useState(20);
+  const rowCount = folders.length + files.length;
+  const hasRows = rowCount > 0;
+  // Mount the saved window immediately, before the browser paints the parent.
+  const firstRow = windowStart.key === listingKey
+    ? windowStart.row
+    : Math.floor((returnPositions.current.get(listingKey)?.top ?? 0) / ROW_HEIGHT);
+  const startRow = Math.max(0, Math.min(firstRow, rowCount - viewportRows) - OVERSCAN);
+  const endRow = Math.min(rowCount, startRow + viewportRows + OVERSCAN * 2);
+
+  function updateWindow(top) {
+    const row = Math.floor(top / ROW_HEIGHT);
+    setWindowStart((prev) => prev.key === listingKey && prev.row === row ? prev : { key: listingKey, row });
+  }
+
+  useLayoutEffect(() => {
+    const container = scrollContainer.current;
+    if (viewMode !== 'list' || !container) return;
+    if (!returnPositions.current.has(listingKey)) updateWindow(container.scrollTop);
+    const measure = () => {
+      setViewportRows(Math.ceil(container.clientHeight / ROW_HEIGHT) + 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [listingKey, hasRows, viewMode]);
+
+  useImperativeHandle(revealFileRef, () => (messageId) => {
+    const container = scrollContainer.current;
+    if (!container) return;
+    const target = container.querySelector(`#vault-file-${messageId}`);
+    if (target) {
+      target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      return;
+    }
+    const index = files.findIndex((file) => file.messageId === messageId);
+    if (index < 0) return;
+    if (viewMode === 'list') {
+      container.scrollTop = (folders.length + index) * ROW_HEIGHT;
+      updateWindow(container.scrollTop);
+    } else {
+      setVisibleFileCount((count) => Math.max(count, index + 1));
+      requestAnimationFrame(() => container.querySelector(`#vault-file-${messageId}`)?.scrollIntoView({ block: 'nearest' }));
+    }
+  }, [files, folders.length, viewMode, listingKey]);
+
+  function openFolder(name, path) {
+    const container = scrollContainer.current;
+    if (container) {
+      const target = viewMode === 'grid' && container.querySelector(`[data-folder-path="${CSS.escape(path)}"]`);
+      returnPositions.current.set(listingKey, {
+        path,
+        top: container.scrollTop,
+        index: folders.findIndex((folder) => folder.path ? folder.path === path : folder.name === name),
+        offset: target ? target.getBoundingClientRect().top - container.getBoundingClientRect().top : null,
+        folderCount: visibleFolderCount,
+        fileCount: visibleFileCount,
+      });
+    }
+    onOpenFolder(name, path);
+  }
+
+  useLayoutEffect(() => {
+    const saved = returnPositions.current.get(listingKey);
+    setVisibleFileCount(saved?.fileCount ?? INITIAL_VISIBLE_COUNT);
+    setVisibleFolderCount(saved?.folderCount ?? INITIAL_VISIBLE_COUNT);
+  }, [listingKey]);
+
+  useLayoutEffect(() => {
+    const container = scrollContainer.current;
+    const saved = returnPositions.current.get(listingKey);
+    if (!container || !saved || loading) return;
+    const index = folders.findIndex((folder) =>
+      (folder.path || sanitizeFolderPath(`${currentFolder}${folder.name}/`)) === saved.path);
+    if (viewMode === 'list') {
+      const movedRows = index >= 0 && saved.index >= 0 ? index - saved.index : 0;
+      container.scrollTop = saved.top + movedRows * ROW_HEIGHT;
+      updateWindow(container.scrollTop);
+      returnPositions.current.delete(listingKey);
+      return;
+    }
+    // Render the saved grid page before measuring the card.
+    const required = Math.max(saved.folderCount, index + 1);
+    if (visibleFolderCount < required || visibleFileCount < saved.fileCount) {
+      setVisibleFolderCount(required);
+      setVisibleFileCount(saved.fileCount);
+      return;
+    }
+    const target = container.querySelector(`[data-folder-path="${CSS.escape(saved.path)}"]`);
+    if (target && saved.offset !== null) {
+      container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - saved.offset;
+    } else {
+      container.scrollTop = saved.top;
+    }
+    returnPositions.current.delete(listingKey);
+  }, [listingKey, loading, folders, currentFolder, visibleFolderCount, visibleFileCount, viewMode]);
 
   const handleListScroll = (e) => {
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+    if (viewMode === 'list') {
+      if (e.currentTarget === scrollContainer.current) updateWindow(scrollTop);
+      return;
+    }
     if (scrollHeight - scrollTop - clientHeight < 400) {
       setVisibleFileCount((prev) => (prev < files.length ? Math.min(prev + 100, files.length) : prev));
       setVisibleFolderCount((prev) => (prev < folders.length ? Math.min(prev + 100, folders.length) : prev));
     }
   };
 
-  const visibleFiles = files.length > INITIAL_VISIBLE_COUNT ? files.slice(0, visibleFileCount) : files;
-  const visibleFolders = folders.length > INITIAL_VISIBLE_COUNT ? folders.slice(0, visibleFolderCount) : folders;
+  const visibleFolders = viewMode === 'grid'
+    ? folders.slice(0, visibleFolderCount)
+    : folders.slice(startRow, endRow);
+  const visibleFiles = viewMode === 'grid'
+    ? files.slice(0, visibleFileCount)
+    : files.slice(Math.max(0, startRow - folders.length), Math.max(0, endRow - folders.length));
 
   const orderedKeys = useMemo(() => [
     ...folders.map((folder) => `folder:${folder.path || sanitizeFolderPath(`${currentFolder}${folder.name}/`)}`),
@@ -451,7 +574,7 @@ export function BrowserScreen({
           {
             label: t('open'),
             icon: <IconOpen className={menuIconClass} />,
-            action: () => onOpenFolder(name, folderPath),
+            action: () => openFolder(name, folderPath),
           },
           {
             label: t('restore'),
@@ -586,14 +709,14 @@ export function BrowserScreen({
             </div>
           )}
           {viewMode === 'grid' ? (
-            <div onScroll={handleListScroll} className="gd-grid flex-1 overflow-auto px-6 pt-4 pb-6">
+            <div key={listingKey} ref={scrollContainer} onScroll={handleListScroll} className="gd-grid flex-1 overflow-auto px-6 pt-4 pb-6">
           {visibleFolders.map((folder) => {
             const folderPath = folder.path || sanitizeFolderPath(`${currentFolder}${folder.name}/`);
             return (
               <FolderGridCard
                 key={folder.path || folder.name}
                 name={folder.name}
-                path={folder.path}
+                path={folderPath}
                 countText={formatFolderItemCount(folder, t)}
                 tooltip={formatFolderTooltip(folder, t) || folder.path}
                 selected={selectedFolders?.has(folderPath)}
@@ -607,7 +730,7 @@ export function BrowserScreen({
                 isDragging={draggingItemKey === `folder:${folderPath}`}
                 onMouseDown={handleItemMouseDown}
                 onClick={(e) => handleItemClick(e, `folder:${folderPath}`)}
-                onDoubleClick={() => handleOpen(() => onOpenFolder(folder.name, folderPath))}
+                onDoubleClick={() => handleOpen(() => openFolder(folder.name, folderPath))}
                 onContextMenu={(e) => showFolderMenu(e, folder.name, null, folderPath)}
                 onMenu={
                   readonly || isTrash
@@ -678,7 +801,7 @@ export function BrowserScreen({
           )}
         </div>
       ) : (
-        <div onScroll={handleListScroll} className={`min-h-0 flex-1 overflow-auto px-2 pb-4 ${selectionCount > 0 ? 'gd-list-has-selection' : ''}`}>
+        <div key={listingKey} ref={scrollContainer} onScroll={handleListScroll} className={`min-h-0 flex-1 overflow-auto [overflow-anchor:none] px-2 pb-4 ${selectionCount > 0 ? 'gd-list-has-selection' : ''}`}>
           <table className="w-full table-fixed border-collapse text-sm">
             <thead>
               <tr className="bg-[var(--gd-surface-elevated)] text-left text-xs font-medium text-[var(--gd-text-secondary)]">
@@ -717,6 +840,7 @@ export function BrowserScreen({
               </tr>
             </thead>
             <tbody>
+              <ListSpacer rows={startRow} />
               {visibleFolders.map((folder) => {
                 const folderPath = folder.path || sanitizeFolderPath(`${currentFolder}${folder.name}/`);
                 return (
@@ -740,7 +864,7 @@ export function BrowserScreen({
                     onDrop={(e) => handleFolderDrop(e, folder.name, folderPath)}
                     onMouseDown={handleItemMouseDown}
                     onClick={(e) => handleItemClick(e, `folder:${folderPath}`)}
-                    onDoubleClick={() => handleOpen(() => onOpenFolder(folder.name, folderPath))}
+                    onDoubleClick={() => handleOpen(() => openFolder(folder.name, folderPath))}
                     onContextMenu={(e) => showFolderMenu(e, folder.name, null, folderPath)}
                     onToggleFolderSelect={() => onToggleFolderSelect(folder.name, folderPath)}
                     onRenameFolder={() => onRenameFolder(folder.name, folderPath)}
@@ -750,19 +874,6 @@ export function BrowserScreen({
                   />
                 );
               })}
-              {visibleFolderCount < folders.length && (
-                <tr className="border-b border-[var(--gd-border)]">
-                  <td colSpan={5} className="py-2 text-center">
-                    <button
-                      type="button"
-                      onClick={() => setVisibleFolderCount((prev) => Math.min(prev + 100, folders.length))}
-                      className="rounded-lg px-4 py-1.5 bg-[var(--gd-surface-elevated)] hover:bg-[var(--gd-surface)] border border-[var(--gd-border)] text-xs font-medium text-[var(--gd-text)] shadow-xs transition-colors cursor-pointer"
-                    >
-                      {t('loadMoreFolders', { remaining: folders.length - visibleFolderCount })}
-                    </button>
-                  </td>
-                </tr>
-              )}
               {visibleFiles.map((file) => (
                 <FileTableRow
                   key={file.messageId}
@@ -788,24 +899,16 @@ export function BrowserScreen({
                   onShowFileMenu={(e) => showFileMenu(e, file, e.currentTarget)}
                 />
               ))}
-              {visibleFileCount < files.length && (
-                <tr className="border-b border-[var(--gd-border)]">
-                  <td colSpan={5} className="py-4 text-center">
-                    <button
-                      type="button"
-                      onClick={() => setVisibleFileCount((prev) => Math.min(prev + 200, files.length))}
-                      className="rounded-lg px-4 py-2 bg-[var(--gd-surface-elevated)] hover:bg-[var(--gd-surface)] border border-[var(--gd-border)] text-xs font-medium text-[var(--gd-text)] shadow-xs transition-colors cursor-pointer"
-                    >
-                      {t('loadMoreFiles', { remaining: files.length - visibleFileCount })}
-                    </button>
-                  </td>
-                </tr>
-              )}
+              <ListSpacer rows={rowCount - endRow} />
             </tbody>
           </table>
         </div>
       )}
       </>
+      )}
+
+      {pagination?.pages > 1 && (
+        <ListingPager pagination={pagination} onChange={onChangePage} loading={loading} />
       )}
 
       {menu && (
@@ -818,6 +921,58 @@ export function BrowserScreen({
         />
       )}
     </div>
+  );
+}
+
+function ListingPager({ pagination, onChange, loading }) {
+  const { t } = useI18n();
+  const { page, size, total, pages } = pagination;
+  const start = (page - 1) * size + 1;
+  const end = Math.min(page * size, total);
+  const buttonClass = 'inline-flex h-8 w-8 items-center justify-center rounded-full hover:bg-[var(--gd-hover)] disabled:opacity-30 disabled:cursor-default cursor-pointer';
+
+  return (
+    <nav className="flex shrink-0 items-center justify-end gap-2 bg-[var(--gd-surface)] px-4 py-1.5 text-xs text-[var(--gd-text-secondary)] tabular-nums">
+      <span className="mr-auto" aria-live="polite">{t('dashboardPaginationRange', { start, end, total })}</span>
+      <TooltipButton
+        tooltip={t('vaultSearchPrevious')}
+        className={buttonClass}
+        disabled={loading || page <= 1}
+        onClick={() => onChange(page - 1)}
+      >
+        <IconChevronRight className="h-4 w-4 rotate-180" />
+      </TooltipButton>
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const next = event.currentTarget.elements.page.valueAsNumber;
+          if (Number.isInteger(next) && next !== page && next >= 1 && next <= pages) onChange(next);
+        }}
+      >
+        <input
+          key={page}
+          name="page"
+          type="number"
+          min={1}
+          max={pages}
+          defaultValue={page}
+          aria-label={t('vaultSearchPage', { page })}
+          disabled={loading}
+          onBlur={(event) => { event.currentTarget.value = String(page); }}
+          className="h-7 w-14 rounded-md border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-center text-[var(--gd-text)] focus:border-[var(--gd-primary)]"
+        />
+        <span>/ {pages}</span>
+      </form>
+      <TooltipButton
+        tooltip={t('vaultSearchNext')}
+        className={buttonClass}
+        disabled={loading || page >= pages}
+        onClick={() => onChange(page + 1)}
+      >
+        <IconChevronRight className="h-4 w-4" />
+      </TooltipButton>
+    </nav>
   );
 }
 
@@ -973,6 +1128,8 @@ const FolderTableRow = memo(function FolderTableRow({
 }) {
   return (
     <tr
+      data-folder-path={folderPath}
+      style={{ height: ROW_HEIGHT }}
       className={`gd-row cursor-pointer border-b border-[var(--gd-border)] ${selected ? 'selected' : ''} ${isDropTarget ? 'drop-target' : ''} ${isDragging ? 'gd-drag-source' : ''}`}
       draggable={!readonly && !isTrash}
       onDragStart={onDragStart}
@@ -1085,6 +1242,7 @@ const FileTableRow = memo(function FileTableRow({
   return (
     <tr
       id={`vault-file-${file.messageId}`}
+      style={{ height: ROW_HEIGHT }}
       className={`gd-row cursor-pointer border-b border-[var(--gd-border)] ${selected ? 'selected' : ''} ${isDragging ? 'gd-drag-source' : ''}`}
       draggable={!readonly && !isTrash}
       onDragStart={onDragStart}
@@ -1191,6 +1349,7 @@ const FolderGridCard = memo(function FolderGridCard({
       role="button"
       tabIndex={0}
       title={tooltip}
+      data-folder-path={path}
       className={`gd-grid-folder ${selected ? 'selected' : ''} ${isDropTarget ? 'drop-target' : ''} ${isDragging ? 'gd-drag-source' : ''}`}
       draggable={draggable}
       onDragStart={onDragStart}

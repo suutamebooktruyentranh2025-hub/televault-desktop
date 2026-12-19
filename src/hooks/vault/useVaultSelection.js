@@ -75,15 +75,11 @@ export function useVaultSelection() {
   }, [applyItemSelection]);
 
   const selectAllInView = useCallback((vault) => {
-    const orderedKeys = [
-      ...vault.folders.map((folder) => `folder:${vault.currentFolder}${folder.name}/`),
-      ...vault.files.map((file) => `file:${file.messageId}`),
-    ];
-    const newIds = new Set(vault.files.map((file) => file.messageId));
-    const newFolders = new Set(vault.folders.map((folder) => `${vault.currentFolder}${folder.name}/`));
-    setSelectedIds(newIds);
-    setSelectedFolders(newFolders);
-    setLastSelectedKey(orderedKeys.at(-1) ?? null);
+    const paths = vault.folders.map((folder) => folder.path || `${vault.currentFolder}${folder.name}/`);
+    const ids = vault.files.map((file) => file.messageId);
+    setSelectedIds(new Set(ids));
+    setSelectedFolders(new Set(paths));
+    setLastSelectedKey(ids.length ? `file:${ids.at(-1)}` : paths.length ? `folder:${paths.at(-1)}` : null);
   }, []);
 
     const selectionCount = selectedIds.size + selectedFolders.size;

@@ -14,6 +14,7 @@ import { useDialog } from '../../context/DialogContext';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../../constants/vaultConstants';
 
 export function VaultContentArea({
+  revealFileRef,
   section,
   navigation,
   vault,
@@ -189,8 +190,8 @@ export function VaultContentArea({
   function renderSharedVault() {
     const noop = () => {};
 
-    const sharedDownloadFolder = async (folderName) => {
-      const folderPath = `${sharedVaults.currentFolder}${folderName}/`;
+    const sharedDownloadFolder = async (folderName, explicitPath) => {
+      const folderPath = explicitPath || `${sharedVaults.currentFolder}${folderName}/`;
       const result = await window.televault?.sharedVault?.downloadFolder(sharedVaults.activeVaultId, folderPath);
       if (result?.cancelled) return;
       if (!result?.ok) {
@@ -244,7 +245,10 @@ export function VaultContentArea({
           <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             <DriveBreadcrumb
               crumbs={sharedVaults.breadcrumbs}
-              onNavigate={sharedVaults.goTo}
+              onNavigate={(path) => {
+                clearSelection();
+                sharedVaults.goTo(path);
+              }}
               showSingle={true}
             />
             {folderSummary?.text && (
@@ -281,10 +285,12 @@ export function VaultContentArea({
         )}
 
         <BrowserScreen
+          pagination={isTagFiltered ? null : sharedVaults.pagination}
+          onChangePage={sharedVaults.changePage}
           folders={isTagFiltered ? sortedTagFolders : sharedVaults.folders}
           files={isTagFiltered ? [] : sharedVaults.files}
           currentFolderCounts={isTagFiltered ? null : sharedVaults.currentFolderCounts}
-          loading={isTagFiltered ? Boolean(tagFilter?.tagFilterLoading) : (sharedVaults.loading || sharedVaults.scanning)}
+          loading={isTagFiltered ? Boolean(tagFilter?.tagFilterLoading) : (sharedVaults.loading || (sharedVaults.scanning && !sharedVaults.folders.length && !sharedVaults.files.length))}
           emptyText={
             isTagFiltered
               ? t('tagFoldersEmpty')
@@ -299,10 +305,14 @@ export function VaultContentArea({
           sortField={sharedVaults.sortField}
           sortDirection={sharedVaults.sortDirection}
           trashFolder="__never_match__"
+          vaultId={sharedVaults.activeVaultId}
+          browseScope={isTagFiltered ? 'tags' : sharedVaults.browseScope}
           currentFolder={sharedVaults.currentFolder}
           selectedIds={selectedIds}
           selectedFolders={selectedFolders}
           onOpenFolder={(f, explicitPath = null) => {
+            clearSelection();
+            tagFilter?.clearTags?.();
             if (explicitPath) {
               sharedVaults.goTo(explicitPath);
             } else {
@@ -354,20 +364,13 @@ export function VaultContentArea({
               await sharedDownload({ messageId });
             }
             for (const folderPath of selectedFolders) {
-              const folderName = folderPath.slice(sharedVaults.currentFolder.length, -1);
-              if (folderName) await sharedDownloadFolder(folderName);
+              await sharedDownloadFolder(null, folderPath);
             }
             clearSelection();
           }}
-          onSelectAll={() => {
-            const allKeys = [
-              ...sharedVaults.folders.map((f) => `folder:${sharedVaults.currentFolder}${f.name}/`),
-              ...sharedVaults.files.map((f) => `file:${f.messageId}`),
-            ];
-            for (const key of allKeys) {
-              applyItemSelection(key, { additive: true, range: false }, allKeys);
-            }
-          }}
+          onSelectAll={() => selectAllInView(isTagFiltered
+            ? { currentFolder: sharedVaults.currentFolder, folders: sortedTagFolders, files: [] }
+            : sharedVaults)}
           hideToolbar={true}
         />
       </div>
@@ -375,7 +378,7 @@ export function VaultContentArea({
   }
 
   const isTrash = isTrashPath(vault.currentFolder, vault.stats?.trashFolder || DEFAULT_TRASH_FOLDER);
-  const itemCount = (vault.files?.length || 0) + (vault.folders?.length || 0);
+  const itemCount = vault.pagination?.total ?? ((vault.files?.length || 0) + (vault.folders?.length || 0));
   const inTrashSubfolder = vault.browseScope === 'folders' && vault.currentFolder !== navigation.trash_root;
   const showEmptyTrash = isTrash && !inTrashSubfolder && (itemCount > 0 || vault.currentFolderCounts?.hasTrashItems);
   const showBreadcrumb = !isTrash || inTrashSubfolder || showEmptyTrash;
@@ -477,6 +480,9 @@ export function VaultContentArea({
           </div>
         )}
         <BrowserScreen
+          pagination={isTagFiltered ? null : vault.pagination}
+          onChangePage={vault.changePage}
+          revealFileRef={revealFileRef}
           folders={isTagFiltered ? sortedTagFolders : vault.folders}
           files={isTagFiltered ? [] : vault.files}
           currentFolderCounts={isTagFiltered ? null : vault.currentFolderCounts}
@@ -494,6 +500,7 @@ export function VaultContentArea({
           sortField={vault.sortField}
           sortDirection={vault.sortDirection}
           trashFolder={vault.stats.trashFolder}
+          browseScope={isTagFiltered ? 'tags' : vault.browseScope}
           currentFolder={vault.currentFolder}
           selectedIds={selectedIds}
           selectedFolders={selectedFolders}

@@ -239,6 +239,11 @@ function openIndexDb(dbPath) {
     return index;
   }
 
+  // total_changes covers this connection, data_version covers other writers.
+  const browseVersion = db.prepare('SELECT total_changes() AS local, data_version AS external FROM pragma_data_version');
+  const browseId = require('node:crypto').randomUUID();
+  let browseSnapshot;
+
   let folderRollupCache = null;
 
   function invalidateFolderRollupCache() {
@@ -454,6 +459,24 @@ function openIndexDb(dbPath) {
         totalCount: countRow?.count ?? 0,
         totalBytes: countRow?.totalBytes ?? 0,
       };
+    },
+
+    getBrowseVersion() {
+      const { local, external } = browseVersion.get();
+      return `${browseId}:${local}:${external}`;
+    },
+
+    getBrowseEntries(folder = '/') {
+      const { local, external } = browseVersion.get();
+      if (browseSnapshot?.local !== local || browseSnapshot.external !== external) {
+        const entries = this.getAll();
+        const paths = entries.map((entry) => entry.path.normalize('NFC'));
+        browseSnapshot = { local, external, entries, paths };
+      }
+      const { entries, paths } = browseSnapshot;
+      if (folder === '/') return entries;
+      const prefix = folder.normalize('NFC');
+      return entries.filter((_, index) => paths[index].startsWith(prefix));
     },
 
     getAll() {
