@@ -360,11 +360,11 @@ async function installUpdate(filePath, injected = {}) {
         throw new Error('Không tìm thấy tệp ứng dụng .app trong tệp DMG');
       }
 
-      const srcApp = path.join(mountPoint, appName);
+      const srcApp = path.posix.join(mountPoint, appName);
 
       // Xác định vị trí app đích: ưu tiên /Applications/<appName>.
       // Nếu app đang chạy từ một bundle .app khác (ngoại trừ Electron dev runner), ghi đè vị trí đó.
-      let destApp = path.join('/Applications', appName);
+      let destApp = path.posix.join('/Applications', appName);
       const currentExec = injected.execPath || process.execPath || '';
       const match = currentExec.match(/^(.+?\.app)\/Contents\/MacOS\//);
       if (match && !match[1].includes('Electron.app')) {
@@ -374,11 +374,11 @@ async function installUpdate(filePath, injected = {}) {
       if (existsSync(destApp)) {
         await execFileAsync('rm', ['-rf', destApp]);
       }
-      await execFileAsync('cp', ['-R', srcApp, path.dirname(destApp) + '/']);
+      await execFileAsync('cp', ['-R', srcApp, path.posix.dirname(destApp) + '/']);
       await execFileAsync('hdiutil', ['detach', mountPoint, '-quiet']).catch(() => {});
 
       const execName = appName.replace('.app', '');
-      const newExecPath = path.join(destApp, 'Contents', 'MacOS', execName);
+      const newExecPath = path.posix.join(destApp, 'Contents', 'MacOS', execName);
 
       relaunchFn({ execPath: newExecPath });
       exitFn(0);
