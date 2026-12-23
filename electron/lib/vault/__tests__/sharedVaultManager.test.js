@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { SharedVaultManager, isWritableSupergroupStatus } = require('../sharedVaultManager');
+const { SharedVaultManager, isWritableSupergroupStatus, isRemovedSupergroupStatus } = require('../sharedVaultManager');
 const { openIndexDb } = require('../../db/indexDb');
 
 describe('SharedVaultManager', () => {
@@ -316,6 +316,153 @@ describe('SharedVaultManager', () => {
     assert.equal(inst.db.getAll().length, 1);
     assert.equal(inst.db.getAll()[0].path, '/Shared/book.cbz');
 
+    mgr.dispose();
+  });
+
+  test('isRemovedSupergroupStatus returns true only for left and banned statuses', () => {
+    assert.equal(typeof isRemovedSupergroupStatus, 'function');
+    assert.equal(isRemovedSupergroupStatus({ _: 'chatMemberStatusLeft' }), true);
+    assert.equal(isRemovedSupergroupStatus({ _: 'chatMemberStatusBanned' }), true);
+    assert.equal(isRemovedSupergroupStatus({ _: 'chatMemberStatusCreator' }), false);
+    assert.equal(isRemovedSupergroupStatus({ _: 'chatMemberStatusAdministrator', rights: { can_post_messages: true } }), false);
+    assert.equal(isRemovedSupergroupStatus({ _: 'chatMemberStatusMember' }), false);
+    assert.equal(isRemovedSupergroupStatus({ _: 'chatMemberStatusRestricted' }), false);
+    assert.equal(isRemovedSupergroupStatus(null), false);
+    assert.equal(isRemovedSupergroupStatus(undefined), false);
+  });
+
+  test('does not leak other accounts shared-vaults directories from sharedRootPath', async () => {
+    const sharedRoot = tmpDir;
+    const otherVault1 = path.join(sharedRoot, 'shared-vaults', '-1004310533766');
+    const otherVault2 = path.join(sharedRoot, 'shared-vaults', '-1004360325905');
+    fs.mkdirSync(otherVault1, { recursive: true });
+    fs.mkdirSync(otherVault2, { recursive: true });
+    fs.writeFileSync(path.join(otherVault1, 'index.db'), '');
+    fs.writeFileSync(path.join(otherVault2, 'index.db'), '');
+
+    const newAccountDir = path.join(sharedRoot, 'accounts', 'acc-new');
+    fs.mkdirSync(newAccountDir, { recursive: true });
+
+    const client = {
+      invoke: async (req) => {
+        if (req._ === 'getChats') return { chat_ids: [] };
+        if (req._ === 'getChat') throw new Error('Chat not found');
+        return {};
+      },
+      on: () => {},
+      off: () => {},
+    };
+
+    const mgr = new SharedVaultManager({
+      client,
+      ownChatId: -1006061123419,
+      userDataPath: newAccountDir,
+      sharedRootPath: sharedRoot,
+      onChange: () => {},
+    });
+
+    await mgr.discover();
+    assert.deepStrictEqual(mgr.getDiscoveredVaults(), []);
+    mgr.dispose();
+  });
+
+  test('persists known shared vaults per account without bleeding to another account on the same sharedRootPath', async () => {
+    const sharedRoot = tmpDir;
+    const accADir = path.join(sharedRoot, 'accounts', 'acc-a');
+    const accBDir = path.join(sharedRoot, 'accounts', 'acc-b');
+    fs.mkdirSync(accADir, { recursive: true });
+    fs.mkdirSync(accBDir, { recursive: true });
+
+    const clientA = makeMockClient(
+      [200],
+      { 200: { id: 200, title: 'Shared A', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 20 } } },
+      { 20: { description: '#televault-v1' } },
+      { 20: { _: 'chatMemberStatusMember' } },
+    );
+
+    const mgrA1 = new SharedVaultManager({
+      client: clientA,
+      ownChatId: 100,
+      userDataPath: accADir,
+      sharedRootPath: sharedRoot,
+      onChange: () => {},
+    });
+    await mgrA1.discover();
+    assert.equal(mgrA1.getDiscoveredVaults().length, 1);
+    assert.equal(fs.existsSync(path.join(accADir, 'known-shared-vaults.json')), true);
+    mgrA1.dispose();
+
+    // Account A on restart: getChats omits 200, direct getChat(200) succeeds -> still discovered.
+    const clientA2 = makeMockClient(
+      [],
+      { 200: { id: 200, title: 'Shared A', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 20 } } },
+      { 20: { description: '#televault-v1' } },
+      { 20: { _: 'chatMemberStatusMember' } },
+    );
+    const mgrA2 = new SharedVaultManager({
+      client: clientA2,
+      ownChatId: 100,
+      userDataPath: accADir,
+      sharedRootPath: sharedRoot,
+      onChange: () => {},
+    });
+    await mgrA2.discover();
+    assert.equal(mgrA2.getDiscoveredVaults().length, 1);
+    assert.equal(mgrA2.getDiscoveredVaults()[0].chatId, 200);
+    mgrA2.dispose();
+
+    // Account B shares sharedRootPath but never belonged to 200 -> must not see it.
+    const clientB = {
+      invoke: async (req) => {
+        if (req._ === 'getChats') return { chat_ids: [] };
+        if (req._ === 'getChat') throw new Error('Chat not found');
+        return {};
+      },
+      on: () => {},
+      off: () => {},
+    };
+    const mgrB = new SharedVaultManager({
+      client: clientB,
+      ownChatId: 300,
+      userDataPath: accBDir,
+      sharedRootPath: sharedRoot,
+      onChange: () => {},
+    });
+    await mgrB.discover();
+    assert.deepStrictEqual(mgrB.getDiscoveredVaults(), []);
+    mgrB.dispose();
+  });
+
+  test('removes left and banned vaults from discovery and known-shared-vaults.json', async () => {
+    const manifestPath = path.join(tmpDir, 'known-shared-vaults.json');
+    fs.writeFileSync(manifestPath, JSON.stringify([201, 202]), 'utf8');
+
+    const client = makeMockClient(
+      [],
+      {
+        201: { id: 201, title: 'Left Vault', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 21 } },
+        202: { id: 202, title: 'Banned Vault', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 22 } },
+      },
+      {
+        21: { description: '#televault-v1' },
+        22: { description: '#televault-v1' },
+      },
+      {
+        21: { _: 'chatMemberStatusLeft' },
+        22: { _: 'chatMemberStatusBanned' },
+      },
+    );
+
+    const mgr = new SharedVaultManager({
+      client,
+      ownChatId: 100,
+      userDataPath: tmpDir,
+      onChange: () => {},
+    });
+
+    await mgr.discover();
+    assert.deepStrictEqual(mgr.getDiscoveredVaults(), []);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf8')), []);
     mgr.dispose();
   });
 });

@@ -3,6 +3,7 @@ const { bootstrapTelegram } = require('./bootstrap');
 const { createInteractiveAuth } = require('./authService');
 const { ChannelService } = require('./channelService');
 const { wrapClientWithFloodRetry, FloodWaitError } = require('./floodRetry');
+const { extractTelegramAccountInfo } = require('./telegramUserInfo');
 const { TransferQueue } = require('../transfer/transferQueue');
 const { VaultService } = require('../vault/vaultService');
 const { SharedVaultManager } = require('../vault/sharedVaultManager');
@@ -21,7 +22,7 @@ class TelegramCoordinator {
    *   onUploadDone?: (destPath: string) => void,
    *   onSyncReady?: () => void,
    *   onChange?: () => void,
-   *   onAccountInfo?: (info: { name: string, phone: string }) => void,
+   *   onAccountInfo?: (info: { name: string, phone: string, username: string, restrictionReason: string | null, isPremium: boolean }) => void,
    * }} opts
    */
   constructor(opts) {
@@ -282,13 +283,9 @@ class TelegramCoordinator {
             _: 'setNetworkType',
             type: { _: 'networkTypeWiFi' },
           }).catch((err) => console.warn('[TelegramCoordinator] setNetworkType error:', err?.message || err));
-          void this.client.invoke({ _: 'getMe' }).then(me => {
-            const name = [me.first_name, me.last_name].filter(Boolean).join(' ') || 'User';
-            const phone = me.phone_number ? '+' + me.phone_number : '';
-            const restrictionReason = me.restriction_reason || null;
-            const isPremium = Boolean(me.is_premium);
-            this.onAccountInfo?.({ name, phone, restrictionReason, isPremium });
-          }).catch(err => console.error('[TelegramCoordinator] getMe error', err));
+          void this.client.invoke({ _: 'getMe' }).then((me) => {
+            this.onAccountInfo?.(extractTelegramAccountInfo(me));
+          }).catch((err) => console.error('[TelegramCoordinator] getMe error', err));
           this._enqueue(() => this._runSync());
         } else if (state === 'waitPassword' || state.startsWith('wait')) {
           this.syncComplete = false;

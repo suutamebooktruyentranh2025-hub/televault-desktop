@@ -182,6 +182,7 @@ const queueWorkerMethods = {
       if (typeof this._notifyProgress === 'function') this._notifyProgress();
 
       let synced = false;
+      let permanentFail = false;
       let lastErrorType = null;
       let lastError = null;
       const startAttempt = (next.retryCount || 0) + 1;
@@ -215,6 +216,7 @@ const queueWorkerMethods = {
           if (e.uploadPaused) break;
           const { retry, delayMs } = this.throttleController.shouldRetry(attempt, errorType);
           if (!retry) {
+            permanentFail = true;
             console.error(`[GDriveSyncService] Permanent fail ${next.drivePath} (${errorType}):`, e.message);
             break;
           }
@@ -324,7 +326,7 @@ const queueWorkerMethods = {
           finishWorker();
           return;
         }
-      } else if (lastErrorType === 'timeout' || lastErrorType === 'network') {
+      } else if (!permanentFail && (lastErrorType === 'timeout' || lastErrorType === 'network')) {
         this.db.gdriveSyncQueueReleaseToQueued(next.driveFileId);
         try {
           await this._sleep(5_000, abort_controller.signal);

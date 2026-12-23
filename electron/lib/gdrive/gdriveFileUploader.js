@@ -5,6 +5,11 @@ const { shouldSkipDownload, resolveConflictVaultPath } = require('./gdriveDiscov
 const { createSpeedTracker } = require('../transfer/transferMetrics');
 const { createAbortError } = require('./gdriveFloodController');
 
+function isDownloadIntegrityMismatch(err) {
+  const msg = String(err?.message || err || '');
+  return /Download (md5|size) mismatch/i.test(msg);
+}
+
 const uploaderMethods = {
   _assertSubscriptionExists(driveFileId, vaultPath) {
     if (typeof this.db?.gdriveSubscriptionsAll !== 'function') return;
@@ -82,15 +87,49 @@ const uploaderMethods = {
       // Download to temp
       const customTempDir = this.db.gdriveStateGet('temp_download_dir', '');
       const download_started_at = Date.now();
-      const resultHolder = {};
-      const tempPath = await this.api.downloadFile(driveFileId, fileName, customTempDir, (progress) => {
-        this._noteDownloadProgress(progress, size, workerId);
-      }, {
-        signal,
-        expectedSize: size,
-        expectedMd5: md5Checksum,
-        resultHolder,
-      });
+      let resultHolder = {};
+      let tempPath;
+      try {
+        tempPath = await this.api.downloadFile(driveFileId, fileName, customTempDir, (progress) => {
+          this._noteDownloadProgress(progress, size, workerId);
+        }, {
+          signal,
+          expectedSize: size,
+          expectedMd5: md5Checksum,
+          resultHolder,
+        });
+      } catch (downloadErr) {
+        if (signal?.aborted || !isDownloadIntegrityMismatch(downloadErr) || typeof this.api?.getFile !== 'function') {
+          throw downloadErr;
+        }
+        let fresh = null;
+        try {
+          fresh = await this.api.getFile(driveFileId);
+        } catch {
+          throw downloadErr;
+        }
+        if (signal?.aborted) throw createAbortError();
+        if (!fresh || fresh.trashed) throw downloadErr;
+        const freshMd5 = fresh.md5Checksum || null;
+        const freshSize = Number(fresh.size) || 0;
+        const metadataChanged = (freshMd5 && freshMd5 !== md5Checksum)
+          || (freshSize > 0 && freshSize !== (Number(size) || 0));
+        if (!metadataChanged) throw downloadErr;
+
+        md5Checksum = freshMd5 || md5Checksum;
+        if (freshSize > 0) size = freshSize;
+        if (fresh.modifiedTime) modifiedTime = fresh.modifiedTime;
+        resultHolder = {};
+        console.warn(`[GDriveSyncService] Refreshed stale Drive metadata for ${fileName} after integrity mismatch; retrying download`);
+        tempPath = await this.api.downloadFile(driveFileId, fileName, customTempDir, (progress) => {
+          this._noteDownloadProgress(progress, size, workerId);
+        }, {
+          signal,
+          expectedSize: size,
+          expectedMd5: md5Checksum,
+          resultHolder,
+        });
+      }
       {
         const elapsed_sec = Math.max(0.001, (Date.now() - download_started_at) / 1000);
         const mbps = (Number(size) || 0) / elapsed_sec / (1024 * 1024);

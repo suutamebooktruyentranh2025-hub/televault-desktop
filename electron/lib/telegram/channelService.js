@@ -1,5 +1,5 @@
 const { decodeCaption } = require('@televault/core');
-const { isWritableSupergroupStatus } = require('../vault/sharedVaultPermissions');
+const { isWritableSupergroupStatus, isRemovedSupergroupStatus } = require('../vault/sharedVaultPermissions');
 
 const VAULT_MARKER = '#televault-v1';
 
@@ -659,7 +659,10 @@ class ChannelService {
           let canWrite = false;
           try {
             const sg = await client.invoke({ _: 'getSupergroup', supergroup_id: type.supergroup_id });
-            if (sg?.status) canWrite = isWritableSupergroupStatus(sg.status);
+            if (sg?.status) {
+              if (isRemovedSupergroupStatus(sg.status)) continue;
+              canWrite = isWritableSupergroupStatus(sg.status);
+            }
           } catch {
             // Leave the channel read-only when its write permission is unknown.
           }

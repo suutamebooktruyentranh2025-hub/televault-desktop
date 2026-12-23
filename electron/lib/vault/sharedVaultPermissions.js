@@ -14,4 +14,9 @@ function isWritableSupergroupStatus(status) {
   return false;
 }
 
-module.exports = { isWritableSupergroupStatus };
+function isRemovedSupergroupStatus(status) {
+  if (!status || typeof status !== 'object') return false;
+  return status._ === 'chatMemberStatusLeft' || status._ === 'chatMemberStatusBanned';
+}
+
+module.exports = { isWritableSupergroupStatus, isRemovedSupergroupStatus };

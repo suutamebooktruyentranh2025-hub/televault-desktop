@@ -17,8 +17,11 @@ import {
   IconRefresh,
   IconLogout,
   IconUploadFile,
+  IconEye,
+  IconEyeOff,
 } from './DriveIcons';
 import { formatWaitTime } from '../utils/format';
+import { formatTelegramUsername, getSidebarAccountSubtitle } from '../utils/accountDisplay';
 import { DriveSyncIndicator } from './DriveSyncIndicator';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../constants/vaultConstants';
 
@@ -32,9 +35,13 @@ export function DriveSidebar({
   onUploadFiles,
   onUploadFolder,
   sharedVaults = [],
+  hiddenSharedVaults = [],
   activeSharedVaultId,
   onSharedVaultSelect,
   onDiscoverSharedVaults,
+  onHideSharedVault,
+  onUnhideSharedVault,
+  onUnhideAllSharedVaults,
   accounts = [],
   activeAccountId,
   onSwitchAccount,
@@ -48,19 +55,47 @@ export function DriveSidebar({
   const isTrash = section === 'vault' && isTrashPath(currentFolder, trash_root);
   const [newOpen, setNewOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
   const newRef = useRef(null);
   const accountRef = useRef(null);
+
+  useEffect(() => {
+    if (hiddenSharedVaults.length === 0 && hiddenOpen) {
+      setHiddenOpen(false);
+    }
+  }, [hiddenSharedVaults.length, hiddenOpen]);
 
   useEffect(() => {
     function close(e) {
       if (newOpen && newRef.current && !newRef.current.contains(e.target)) setNewOpen(false);
       if (accountOpen && accountRef.current && !accountRef.current.contains(e.target)) setAccountOpen(false);
     }
+    function onKeyDown(e) {
+      if (e.key === 'Escape') {
+        if (newOpen) setNewOpen(false);
+        if (accountOpen) setAccountOpen(false);
+      }
+    }
     document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [newOpen, accountOpen]);
 
   const activeAccount = accounts.find(a => a.id === activeAccountId) || { name: t('defaultUserName'), phone: '' };
+  const subtitle = getSidebarAccountSubtitle({
+    account: activeAccount,
+    floodWaitSec,
+    formatWait: formatWaitTime,
+    t,
+    locale,
+  });
+  const handleConditionalTitle = (text) => (e) => {
+    const el = e.currentTarget;
+    el.title = el.scrollWidth > el.clientWidth ? text : '';
+  };
 
   return (
     <aside className="relative z-20 flex h-full min-h-0 w-[256px] shrink-0 flex-col bg-[var(--gd-bg)] py-2 pl-2">
@@ -153,7 +188,7 @@ export function DriveSidebar({
           onClick={() => onSectionChange('settings')}
         />
 
-        {sharedVaults.length > 0 && (
+        {(sharedVaults.length > 0 || hiddenSharedVaults.length > 0) && (
           <>
             <div className="my-2 mx-4 border-t border-[var(--gd-border)]" role="separator" />
             <div className="flex items-center justify-between px-4 py-1">
@@ -171,15 +206,95 @@ export function DriveSidebar({
                 </TooltipButton>
               )}
             </div>
-            {sharedVaults.map((vault) => (
-              <NavItem
-                key={vault.chatId}
-                active={section === 'shared-vault' && activeSharedVaultId === vault.chatId}
-                icon={<IconSharedDrive className="h-5 w-5" />}
-                label={vault.title}
-                onClick={() => onSharedVaultSelect?.(vault.chatId)}
-              />
-            ))}
+            {sharedVaults.map((vault) => {
+              const isActive = section === 'shared-vault' && activeSharedVaultId === vault.chatId;
+              return (
+                <div key={vault.chatId} className="group relative flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => onSharedVaultSelect?.(vault.chatId)}
+                    className={`gd-nav-item flex h-10 w-full min-w-0 items-center gap-4 px-4 text-sm ${onHideSharedVault ? 'pr-9' : ''} ${isActive ? 'active' : ''}`}
+                  >
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                      <IconSharedDrive className="h-5 w-5" />
+                    </span>
+                    <span
+                      className="min-w-0 flex-1 truncate text-left"
+                      onMouseEnter={handleConditionalTitle(vault.title)}
+                    >
+                      {vault.title}
+                    </span>
+                  </button>
+                  {onHideSharedVault && (
+                    <TooltipButton
+                      type="button"
+                      tooltip={t('hideSharedVault')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onHideSharedVault(vault.chatId);
+                      }}
+                      className="absolute right-2 rounded p-1 text-[var(--gd-text-secondary)] opacity-0 transition-opacity hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] focus-visible:opacity-100 group-hover:opacity-100 cursor-pointer"
+                    >
+                      <IconEyeOff className="h-3.5 w-3.5" />
+                    </TooltipButton>
+                  )}
+                </div>
+              );
+            })}
+            {hiddenSharedVaults.length > 0 && (
+              <div className="mt-1">
+                <div className="flex items-center justify-between gap-2 px-4 py-1">
+                  <button
+                    type="button"
+                    onClick={() => setHiddenOpen((v) => !v)}
+                    className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] transition-colors cursor-pointer"
+                  >
+                    <IconEyeOff className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t('hiddenSharedVaultsCount', { n: hiddenSharedVaults.length })}</span>
+                    <IconChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${hiddenOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                  {hiddenOpen && hiddenSharedVaults.length > 1 && onUnhideAllSharedVaults && (
+                    <button
+                      type="button"
+                      onClick={onUnhideAllSharedVaults}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {t('showAllSharedVaults')}
+                    </button>
+                  )}
+                </div>
+                {hiddenOpen && (
+                  <div className="flex flex-col gap-0.5">
+                    {hiddenSharedVaults.map((vault) => (
+                      <div
+                        key={vault.chatId}
+                        className="flex h-9 items-center gap-3 px-4 pr-2 text-sm text-[var(--gd-text-secondary)] opacity-75 hover:opacity-100"
+                      >
+                        <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                          <IconSharedDrive className="h-4 w-4" />
+                        </span>
+                        <span
+                          className="min-w-0 flex-1 truncate text-xs"
+                          onMouseEnter={handleConditionalTitle(vault.title)}
+                        >
+                          {vault.title}
+                        </span>
+                        {onUnhideSharedVault && (
+                          <TooltipButton
+                            type="button"
+                            tooltip={t('showSharedVault')}
+                            onClick={() => onUnhideSharedVault(vault.chatId)}
+                            className="shrink-0 rounded p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-primary)] transition-colors cursor-pointer"
+                          >
+                            <IconEye className="h-3.5 w-3.5" />
+                          </TooltipButton>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </nav>
@@ -213,21 +328,23 @@ export function DriveSidebar({
               />
             </div>
             <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm font-medium text-[var(--gd-text)]">{activeAccount.name}</span>
+              <span
+                className="truncate text-sm font-medium text-[var(--gd-text)]"
+                onMouseEnter={handleConditionalTitle(activeAccount.name)}
+              >
+                {activeAccount.name}
+              </span>
               <span
                 className={`truncate text-[11px] ${
-                  floodWaitSec > 0
+                  subtitle.tone === 'warning'
                     ? 'text-amber-600 dark:text-amber-400 font-semibold'
-                    : activeAccount.restrictionReason
+                    : subtitle.tone === 'danger'
                     ? 'text-red-500 font-semibold'
                     : 'text-[var(--gd-text-secondary)]'
                 }`}
+                onMouseEnter={handleConditionalTitle(subtitle.text)}
               >
-                {floodWaitSec > 0
-                  ? t('telegramWaiting', { n: formatWaitTime(floodWaitSec, locale !== 'en') })
-                  : activeAccount.restrictionReason
-                  ? t('telegramRestricted')
-                  : t('telegramReady')}
+                {subtitle.text}
               </span>
             </div>
             <IconChevronDown className="h-4 w-4 text-[var(--gd-text-secondary)]" />
@@ -262,28 +379,43 @@ export function DriveSidebar({
               <div className="px-4 pt-2.5 pb-1 text-xs font-semibold text-[var(--gd-text-secondary)] uppercase tracking-wider">
                 {t('switchAccount')}
               </div>
-              {accounts.map(acc => (
-                <button
-                  key={acc.id}
-                  onClick={() => {
-                    setAccountOpen(false);
-                    onSwitchAccount(acc.id);
-                  }}
-                  className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-[var(--gd-hover)] cursor-pointer"
-                >
-                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-200 dark:bg-zinc-700 text-xs font-medium">
-                    {acc.name ? acc.name.charAt(0).toUpperCase() : 'U'}
-                  </div>
-                  <div className="flex flex-col min-w-0 flex-1">
-                    <span className={`truncate text-sm ${acc.id === activeAccountId ? 'font-semibold text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}>
-                      {acc.name}
-                    </span>
-                  </div>
-                  {acc.id === activeAccountId && (
-                    <div className="h-2 w-2 rounded-full bg-[var(--gd-primary)]" />
-                  )}
-                </button>
-              ))}
+              {accounts.map(acc => {
+                const accUsername = formatTelegramUsername(acc.username);
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => {
+                      setAccountOpen(false);
+                      onSwitchAccount(acc.id);
+                    }}
+                    className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-[var(--gd-hover)] cursor-pointer"
+                  >
+                    <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-200 dark:bg-zinc-700 text-xs font-medium">
+                      {acc.name ? acc.name.charAt(0).toUpperCase() : 'U'}
+                    </div>
+                    <div className="flex flex-col min-w-0 flex-1">
+                      <span
+                        className={`truncate text-sm ${acc.id === activeAccountId ? 'font-semibold text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
+                        onMouseEnter={handleConditionalTitle(acc.name)}
+                      >
+                        {acc.name}
+                      </span>
+                      {accUsername && (
+                        <span
+                          className="truncate text-[11px] text-[var(--gd-text-secondary)]"
+                          onMouseEnter={handleConditionalTitle(accUsername)}
+                        >
+                          {accUsername}
+                        </span>
+                      )}
+                    </div>
+                    {acc.id === activeAccountId && (
+                      <div className="h-2 w-2 rounded-full bg-[var(--gd-primary)]" />
+                    )}
+                  </button>
+                );
+              })}
               <div className="my-1 border-t border-[var(--gd-border)]" />
               <MenuItem
                 icon={<IconAdd className="h-4 w-4" />}

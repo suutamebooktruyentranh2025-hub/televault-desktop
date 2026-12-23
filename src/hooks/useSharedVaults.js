@@ -1,13 +1,54 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVault } from './useVault';
+import {
+  hiddenSharedVaultsStorageKey,
+  parseHiddenSharedVaultIds,
+  toggleHiddenSharedVaultId,
+  partitionSharedVaults,
+} from '../utils/sharedVaultVisibility';
 
 const api = window.televault?.sharedVault;
 
-export function useSharedVaults(viewMode = 'list') {
+function readHiddenIds(accountId) {
+  try {
+    return parseHiddenSharedVaultIds(localStorage.getItem(hiddenSharedVaultsStorageKey(accountId)));
+  } catch {
+    return [];
+  }
+}
+
+export function useSharedVaults(viewMode = 'list', accountId = null) {
   const [vaults, setVaults] = useState([]);
+  const [hiddenVaultIds, setHiddenVaultIds] = useState(() => readHiddenIds(accountId));
+  const hiddenIdsRef = useRef(hiddenVaultIds);
+  hiddenIdsRef.current = hiddenVaultIds;
+
   const [activeVaultId, setActiveVaultId] = useState(() => Number(localStorage.getItem('televault_shared_vault_id')) || null);
   const [discovering, setDiscovering] = useState(false);
   const [scanning, setScanning] = useState(false);
+
+  useEffect(() => {
+    setHiddenVaultIds(readHiddenIds(accountId));
+  }, [accountId]);
+
+  const updateHiddenIds = useCallback((updater) => {
+    setHiddenVaultIds((prev) => {
+      const next = updater(prev);
+      try {
+        localStorage.setItem(hiddenSharedVaultsStorageKey(accountId), JSON.stringify(next));
+      } catch {
+        // Ignore storage quota/access errors.
+      }
+      hiddenIdsRef.current = next;
+      return next;
+    });
+  }, [accountId]);
+
+  const { visible: visibleVaults, hidden: hiddenVaults } = useMemo(
+    () => partitionSharedVaults(vaults, hiddenVaultIds),
+    [vaults, hiddenVaultIds],
+  );
+
   const activeVault = vaults.find((v) => v.chatId === activeVaultId) || null;
   const browser = useVault({
     enabled: Boolean(activeVault && api),
@@ -30,8 +71,12 @@ export function useSharedVaults(viewMode = 'list') {
       if (request !== generation || !result?.ok) return;
       setVaults(result.vaults);
       setActiveVaultId((prev) => {
-        if (result.vaults.some((v) => v.chatId === prev)) return prev;
-        return result.vaults[0]?.chatId ?? null;
+        const hiddenSet = new Set(hiddenIdsRef.current);
+        if (result.vaults.some((v) => v.chatId === prev && !hiddenSet.has(Number(v.chatId)))) {
+          return prev;
+        }
+        const firstVisible = result.vaults.find((v) => !hiddenSet.has(Number(v.chatId)));
+        return firstVisible?.chatId ?? null;
       });
     }
     void load();
@@ -62,12 +107,37 @@ export function useSharedVaults(viewMode = 'list') {
     browser.goTo('/');
   }, [browser.goTo]);
 
+  const hideVault = useCallback((id) => {
+    const targetId = Number(id);
+    const next = toggleHiddenSharedVaultId(hiddenIdsRef.current, targetId, true);
+    updateHiddenIds(() => next);
+    setActiveVaultId((curr) => {
+      if (Number(curr) !== targetId) return curr;
+      const nextSet = new Set(next);
+      const fallback = vaults.find((v) => !nextSet.has(Number(v.chatId)));
+      return fallback?.chatId ?? null;
+    });
+  }, [updateHiddenIds, vaults]);
+
+  const unhideVault = useCallback((id) => {
+    updateHiddenIds((prev) => toggleHiddenSharedVaultId(prev, id, false));
+  }, [updateHiddenIds]);
+
+  const unhideAllVaults = useCallback(() => {
+    updateHiddenIds(() => []);
+  }, [updateHiddenIds]);
+
   return {
     ...browser,
     vaults,
+    visibleVaults,
+    hiddenVaults,
     activeVaultId,
     activeVault,
     openVault,
+    hideVault,
+    unhideVault,
+    unhideAllVaults,
     scanning: discovering || scanning,
     discover: async () => {
       setDiscovering(true);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { TooltipButton } from './TooltipButton';
 import { DriveSidebar } from './DriveSidebar';
 import { DriveBreadcrumb } from './DriveBreadcrumb';
@@ -49,7 +49,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const { prompt, confirm, alert } = useDialog();
   const { showToast } = useToast();
   const vault = useVault({ rootLabel: t('navVault') });
-  const sharedVaults = useSharedVaults(vault.viewMode);
+  const sharedVaults = useSharedVaults(vault.viewMode, activeAccountId);
   const transfers = useTransfers({ enabled: true });
   const hasUploadTasks = transfers?.tasks?.some((t) => t.status !== 'cancelled') ?? false;
 
@@ -477,6 +477,20 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
     />
   ) : null;
 
+  const handleHideSharedVault = useCallback((chatId) => {
+    sharedVaults.hideVault(chatId);
+    if (navigation.section === 'shared-vault' && Number(sharedVaults.activeVaultId) === Number(chatId)) {
+      const nextVault = sharedVaults.visibleVaults.find((v) => Number(v.chatId) !== Number(chatId));
+      if (nextVault) {
+        sharedVaults.openVault(nextVault.chatId);
+      } else {
+        navigation.setSection('vault');
+        navigation.clearSearch();
+        selection.clearSelection();
+      }
+    }
+  }, [sharedVaults, navigation, selection]);
+
   return (
     <div className="flex h-full max-h-screen flex-col overflow-hidden bg-[var(--gd-bg)]">
       <div
@@ -521,9 +535,13 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           onNewFolder={actions.handleCreateFolder}
           onUploadFiles={actions.handleUploadFiles}
           onUploadFolder={actions.handleUploadFolder}
-          sharedVaults={sharedVaults.vaults}
+          sharedVaults={sharedVaults.visibleVaults}
+          hiddenSharedVaults={sharedVaults.hiddenVaults}
           activeSharedVaultId={sharedVaults.activeVaultId}
           onDiscoverSharedVaults={sharedVaults.discover}
+          onHideSharedVault={handleHideSharedVault}
+          onUnhideSharedVault={sharedVaults.unhideVault}
+          onUnhideAllSharedVaults={sharedVaults.unhideAllVaults}
           onSharedVaultSelect={(chatId) => {
             navigation.setSection('shared-vault');
             navigation.clearSearch();

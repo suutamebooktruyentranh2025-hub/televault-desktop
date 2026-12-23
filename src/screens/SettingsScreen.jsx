@@ -9,6 +9,7 @@ import { useToast } from '../context/ToastContext';
 import { AdminContactLinks } from '../components/AdminContactLinks';
 import { UpdateChecker } from '../components/updater/UpdateChecker';
 import { ThemeCardPicker } from '../components/ThemeCardPicker';
+import { formatTelegramUsername } from '../utils/accountDisplay';
 
 const settingsApi = window.televault?.settings;
 const sessionApi = window.televault?.session;
@@ -84,6 +85,11 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
   const [syncVaultFolder, setSyncVaultFolder] = useState('/Sync/');
   const [showInitialSyncDialog, setShowInitialSyncDialog] = useState(false);
   const [initialSyncStats, setInitialSyncStats] = useState({ localCount: 0, remoteCount: 0 });
+  const accountUsername = formatTelegramUsername(account?.username);
+  const handleConditionalTitle = (text) => (e) => {
+    const el = e.currentTarget;
+    el.title = el.scrollWidth > el.clientWidth ? text : '';
+  };
 
   const load = useCallback(async () => {
     const ver = (await window.televault?.updater?.getVersion?.()) || (await window.televault?.gdrive?.getAppVersion?.());
@@ -271,9 +277,20 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
           <span className="h-5 w-5 rounded-full bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-bold inline-flex items-center justify-center text-[11px]">
             {account?.name ? account.name.charAt(0).toUpperCase() : 'U'}
           </span>
-          <span className="font-medium text-[var(--gd-text)] max-w-[140px] truncate">
+          <span
+            className="font-medium text-[var(--gd-text)] max-w-[140px] truncate"
+            onMouseEnter={handleConditionalTitle(account?.name || t('defaultUserName'))}
+          >
             {account?.name || t('defaultUserName')}
           </span>
+          {accountUsername && (
+            <span
+              className="text-[var(--gd-text-secondary)] max-w-[120px] truncate"
+              onMouseEnter={handleConditionalTitle(accountUsername)}
+            >
+              {accountUsername}
+            </span>
+          )}
           {appVersion && (
             <span className="font-mono text-[11px] opacity-80">v{appVersion}</span>
           )}
@@ -526,9 +543,20 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                     {account?.name ? account.name.charAt(0).toUpperCase() : 'U'}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-sm text-[var(--gd-text)]">
+                    <div
+                      className="truncate font-medium text-sm text-[var(--gd-text)]"
+                      onMouseEnter={handleConditionalTitle(account?.name || t('defaultUserName'))}
+                    >
                       {account?.name || t('defaultUserName')}
                     </div>
+                    {accountUsername && (
+                      <div
+                        className="truncate text-xs font-medium text-[var(--gd-primary)] mt-0.5"
+                        onMouseEnter={handleConditionalTitle(accountUsername)}
+                      >
+                        {accountUsername}
+                      </div>
+                    )}
                     {account?.phone && (
                       <div className="truncate text-xs text-[var(--gd-text-secondary)] mt-0.5">
                         {account.phone}

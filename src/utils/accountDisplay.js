@@ -37,4 +37,40 @@ export function tokenDisplay(remaining) {
   };
 }
 
+export function formatTelegramUsername(username) {
+  if (typeof username !== 'string') return '';
+  const cleaned = username.trim().replace(/^@+/, '').trim();
+  return cleaned ? `@${cleaned}` : '';
+}
+
+export function getSidebarAccountSubtitle({ account, floodWaitSec = 0, formatWait, t, locale }) {
+  if (floodWaitSec > 0) {
+    return {
+      text: t('telegramWaiting', { n: formatWait(floodWaitSec, locale !== 'en') }),
+      tone: 'warning',
+      isUsername: false,
+    };
+  }
+  if (account?.restrictionReason) {
+    return {
+      text: t('telegramRestricted'),
+      tone: 'danger',
+      isUsername: false,
+    };
+  }
+  const username = formatTelegramUsername(account?.username);
+  if (username) {
+    return {
+      text: username,
+      tone: 'muted',
+      isUsername: true,
+    };
+  }
+  return {
+    text: t('telegramReady'),
+    tone: 'muted',
+    isUsername: false,
+  };
+}
+
 export { FREE_TOKEN_MAX, TRIAL_DAYS };

@@ -3,7 +3,7 @@ const fs = require('fs');
 const { ChannelService } = require('../telegram/channelService');
 const { openIndexDb } = require('../db/indexDb');
 const { VaultService } = require('./vaultService');
-const { isWritableSupergroupStatus } = require('./sharedVaultPermissions');
+const { isWritableSupergroupStatus, isRemovedSupergroupStatus } = require('./sharedVaultPermissions');
 const { readListing, buildListing } = require('./listing');
 const {
   entryName,
@@ -50,6 +50,7 @@ class SharedVaultManager {
         }
 
         this._vaults = [...by_id.values()];
+        this._saveKnownSharedChatIds(this._vaults.map((vault_item) => vault_item.chatId));
         // Clean up instances only for vaults truly inaccessible and not known on disk
         for (const [chatId, inst] of this._instances) {
           if (!by_id.has(chatId) && !knownOnDisk.has(chatId)) {
@@ -66,21 +67,64 @@ class SharedVaultManager {
     return this._discoverPromise;
   }
 
-  /** Chat ids previously synced locally under shared-vaults/<chatId>/ */
+  _knownVaultsManifestPath() {
+    if (!this.userDataPath) return null;
+    return path.join(this.userDataPath, 'known-shared-vaults.json');
+  }
+
+  /**
+   * Chat ids previously known to THIS account (manifest + legacy per-account folder).
+   * Intentionally never scans `sharedRootPath/shared-vaults/` so other accounts'
+   * shared SQLite caches cannot leak into this account's "Shared with me" list.
+   */
   _listKnownSharedChatIds() {
     const ids = new Set();
-    const roots = [this.sharedRootPath, this.userDataPath].filter(Boolean);
-    for (const base of roots) {
-      const root = path.join(base, 'shared-vaults');
-      if (!fs.existsSync(root)) continue;
-      for (const name of fs.readdirSync(root)) {
-        const chat_id = Number(name);
-        if (Number.isFinite(chat_id) && chat_id !== this.ownChatId) {
-          ids.add(chat_id);
+    const manifestPath = this._knownVaultsManifestPath();
+    if (manifestPath && fs.existsSync(manifestPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        if (Array.isArray(parsed)) {
+          for (const raw of parsed) {
+            const chatId = Number(raw);
+            if (Number.isFinite(chatId) && chatId !== this.ownChatId) {
+              ids.add(chatId);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[SharedVaultManager] failed to read known-shared-vaults.json:', err?.message || err);
+      }
+    }
+
+    if (this.userDataPath) {
+      const legacyRoot = path.join(this.userDataPath, 'shared-vaults');
+      if (fs.existsSync(legacyRoot)) {
+        for (const name of fs.readdirSync(legacyRoot)) {
+          const chatId = Number(name);
+          if (Number.isFinite(chatId) && chatId !== this.ownChatId) {
+            ids.add(chatId);
+          }
         }
       }
     }
+
     return [...ids];
+  }
+
+  _saveKnownSharedChatIds(chatIds) {
+    const manifestPath = this._knownVaultsManifestPath();
+    if (!manifestPath) return;
+    try {
+      const normalized = [...new Set(
+        (Array.isArray(chatIds) ? chatIds : [])
+          .map(Number)
+          .filter((id) => Number.isFinite(id) && id !== this.ownChatId),
+      )];
+      fs.mkdirSync(this.userDataPath, { recursive: true });
+      fs.writeFileSync(manifestPath, JSON.stringify(normalized, null, 2), 'utf8');
+    } catch (err) {
+      console.warn('[SharedVaultManager] failed to save known-shared-vaults.json:', err?.message || err);
+    }
   }
 
   /**
@@ -106,7 +150,12 @@ class SharedVaultManager {
           _: 'getSupergroup',
           supergroup_id: type.supergroup_id,
         });
-        if (sg?.status) canWrite = isWritableSupergroupStatus(sg.status);
+        if (sg?.status) {
+          if (isRemovedSupergroupStatus(sg.status)) {
+            return null;
+          }
+          canWrite = isWritableSupergroupStatus(sg.status);
+        }
       } catch {
         // Keep discovery available while write permissions are unknown.
       }
@@ -274,6 +323,7 @@ class SharedVaultManager {
       if (direct) {
         if (!this._vaults.some((v) => v.chatId === direct.chatId)) {
           this._vaults.push(direct);
+          this._saveKnownSharedChatIds(this._vaults.map((v) => v.chatId));
         }
         this.onChange();
       }
@@ -337,4 +387,4 @@ class SharedVaultManager {
   }
 }
 
-module.exports = { SharedVaultManager, isWritableSupergroupStatus };
+module.exports = { SharedVaultManager, isWritableSupergroupStatus, isRemovedSupergroupStatus };
