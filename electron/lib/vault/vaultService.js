@@ -61,16 +61,34 @@ function isMessageNotFoundError(e) {
   );
 }
 
+function isBotAccessError(e) {
+  if (!e) return false;
+  const code = Number(e?.code);
+  const msg = String(e?.message || e || '').toLowerCase();
+  return (
+    code === 403 ||
+    msg.includes('chat_write_forbidden') ||
+    msg.includes('not enough rights') ||
+    msg.includes('have enough rights') ||
+    msg.includes('chat not found') ||
+    msg.includes('channel_invalid') ||
+    msg.includes('forbidden')
+  );
+}
+
 class VaultService {
   /**
-   * @param {{ client: import('tdl').Client, db: import('../db/indexDb').ReturnType<import('../db/indexDb').openIndexDb>, channel: import('../telegram/channelService').ChannelService, queue: import('../transfer/transferQueue').TransferQueue, chatId: number, onChange?: () => void }} opts
+   * @param {{ client: import('tdl').Client, db: import('../db/indexDb').ReturnType<import('../db/indexDb').openIndexDb>, channel: import('../telegram/channelService').ChannelService, queue: import('../transfer/transferQueue').TransferQueue, chatId: number, onChange?: () => void, botUploadPool?: import('../telegram/botUploadPool').BotUploadPool | null, isSharedVault?: boolean }} opts
    */
-  constructor({ client, db, channel, queue, chatId, onChange, onUploadDone, editPacingMs }) {
+  constructor({ client, db, channel, queue, chatId, onChange, onUploadDone, editPacingMs, botUploadPool = null, isSharedVault = false, getMainAccountLabel = null }) {
     this.client = client;
     this.db = db;
     this.channel = channel;
     this.queue = queue;
     this.chatId = chatId;
+    this.botUploadPool = botUploadPool;
+    this.isSharedVault = Boolean(isSharedVault);
+    this.getMainAccountLabel = typeof getMainAccountLabel === 'function' ? getMainAccountLabel : null;
     this.onChange = onChange || (() => {});
     this.onUploadDone = onUploadDone || null;
     this.queue.onStatusChange = (task) => {
@@ -927,7 +945,12 @@ class VaultService {
       destPath,
       totalBytes: size,
       persistId,
-      metadata: { vaultPath: destPath, sha256: knownSha, ...(options.metadata || {}) },
+      metadata: {
+        vaultPath: destPath,
+        sha256: knownSha,
+        preferBotPool: Boolean(this.botUploadPool?.isEnabled?.()),
+        ...(options.metadata || {}),
+      },
       run: async (report, signal) => this._runUpload(localPath, destPath, report, signal, task),
     });
     const done = this.queue.add(task);
@@ -959,6 +982,68 @@ class VaultService {
     }
 
     if (needsSplit(stat.size)) {
+      if (this.botUploadPool?.isEnabled?.()) {
+        const lease = await this.botUploadPool.acquireBot(this.chatId);
+        if (lease) {
+          try {
+            if (task) {
+              task.metadata = {
+                ...(task.metadata || {}),
+                uploaderLabel: lease.uploaderLabel || null,
+                uploaderType: 'bot',
+              };
+              this.queue.onChange?.();
+            }
+            await runMultiPartUpload({
+              client: lease.client,
+              chatId: this.chatId,
+              channel: this.channel,
+              db: this.db,
+              localPath,
+              destPath,
+              sha256: sha,
+              size: stat.size,
+              report,
+              signal,
+              task,
+              awaitUploadComplete: (tempId, progressFn, uploadFileId, abortSignal) =>
+                this._awaitUploadComplete(tempId, progressFn, uploadFileId, abortSignal, undefined, lease.client),
+              editCaption: async (messageId, caption) => {
+                try {
+                  await lease.client.invoke({
+                    _: 'editMessageCaption',
+                    chat_id: this.chatId,
+                    message_id: messageId,
+                    caption: { _: 'formattedText', text: caption, entities: [] },
+                  });
+                } catch {
+                  await this._editCaption(messageId, caption);
+                }
+              },
+              tdId: (v) => this._tdId(v),
+              onChange: () => this.onChange(),
+            });
+            lease.reportSuccess(stat.size);
+            return;
+          } catch (botErr) {
+            if (signal?.aborted) throw botErr;
+            const floodSec = parseFloodWaitSeconds(botErr);
+            if (floodSec != null) lease.reportFlood(floodSec);
+            else if (isBotAccessError(botErr)) lease.reportInaccessible(this.chatId, botErr?.message);
+            console.warn('[VaultService] Bot multipart upload failed, falling back to main client:', botErr?.message || botErr);
+          } finally {
+            lease.release();
+          }
+        }
+      }
+      if (task) {
+        task.metadata = {
+          ...(task.metadata || {}),
+          uploaderLabel: this.getMainAccountLabel?.() || null,
+          uploaderType: 'account',
+        };
+        this.queue.onChange?.();
+      }
       await runMultiPartUpload({
         client: this.client,
         chatId: this.chatId,
@@ -989,11 +1074,55 @@ class VaultService {
       tags: [],
     };
     if (task) task.phase = 'uploading';
+
+    if (this.botUploadPool?.isEnabled?.()) {
+      const triedBots = new Set();
+      for (let botAttempt = 0; botAttempt < 5; botAttempt += 1) {
+        if (signal?.aborted) break;
+        const lease = await this.botUploadPool.acquireBot(this.chatId, { excludeBotIds: triedBots });
+        if (!lease) break;
+        triedBots.add(lease.botId);
+        try {
+          if (task) {
+            task.metadata = {
+              ...(task.metadata || {}),
+              uploaderLabel: lease.uploaderLabel || null,
+              uploaderType: 'bot',
+            };
+            this.queue.onChange?.();
+          }
+          await this._sendSingleUploadOnClient(lease.client, { entry, localPath, destPath, report, signal, task });
+          lease.reportSuccess(stat.size);
+          return;
+        } catch (botErr) {
+          if (signal?.aborted) throw botErr;
+          const floodSec = parseFloodWaitSeconds(botErr);
+          if (floodSec != null) lease.reportFlood(floodSec);
+          else if (isBotAccessError(botErr)) lease.reportInaccessible(this.chatId, botErr?.message);
+          console.warn('[VaultService] Bot upload failed, trying fallback:', botErr?.message || botErr);
+        } finally {
+          lease.release();
+        }
+      }
+    }
+
+    if (task) {
+      task.metadata = {
+        ...(task.metadata || {}),
+        uploaderLabel: this.getMainAccountLabel?.() || null,
+        uploaderType: 'account',
+      };
+      this.queue.onChange?.();
+    }
+    await this._sendSingleUploadOnClient(this.client, { entry, localPath, destPath, report, signal, task });
+  }
+
+  async _sendSingleUploadOnClient(targetClient, { entry, localPath, destPath, report, signal, task }) {
     this.channel.markUploadPath(destPath);
     let messageId = null;
     let tempId = null;
     try {
-      const sent = await this.client.invoke({
+      const sent = await targetClient.invoke({
         _: 'sendMessage',
         chat_id: this.chatId,
         input_message_content: inputMessageDocument({
@@ -1009,7 +1138,7 @@ class VaultService {
         /** @type {Record<string, unknown>} */ (sent.message ?? sent),
       );
       if (uploadFileId != null && uploadFileId > 0) {
-        void this.client.invoke({
+        void targetClient.invoke({
           _: 'setFilePriority',
           file_id: uploadFileId,
           priority: 32,
@@ -1021,7 +1150,8 @@ class VaultService {
         (f) => report(0.05 + 0.95 * f),
         uploadFileId,
         signal,
-        msg => { confirmedMessage = msg; },
+        (msg) => { confirmedMessage = msg; },
+        targetClient,
       );
       // The success update already contains the message. A second getMessage
       // could cause the queue to resend a confirmed upload on a read failure.
@@ -1031,7 +1161,7 @@ class VaultService {
       if (task) task.phase = 'done';
     } catch (err) {
       if (tempId != null && messageId == null) {
-        void this.client
+        void targetClient
           .invoke({
             _: 'deleteMessages',
             chat_id: this.chatId,
@@ -1054,7 +1184,8 @@ class VaultService {
    * @param {AbortSignal} [signal]
    * @returns {Promise<number>}
    */
-  _awaitUploadComplete(tempMessageId, report, uploadFileId = null, signal = undefined, onConfirmed = undefined) {
+  _awaitUploadComplete(tempMessageId, report, uploadFileId = null, signal = undefined, onConfirmed = undefined, clientOverride = null) {
+    const targetClient = clientOverride || this.client;
     return new Promise((resolve, reject) => {
       let realMessageId = null;
       let uploadComplete = false;
@@ -1066,7 +1197,7 @@ class VaultService {
         settled = true;
         clearTimeout(timeout);
         clearInterval(stallTimer);
-        this.client.off('update', handler);
+        targetClient.off('update', handler);
         if (signal) signal.removeEventListener('abort', onAbort);
       };
 
@@ -1083,7 +1214,9 @@ class VaultService {
 
       const stallTimer = setInterval(() => {
         if (Date.now() - lastProgressAt > STALL_TIMEOUT_MS) {
-          fail(new Error('Upload stalled — no progress for 120s'));
+          const stallErr = new Error('Upload stalled — no progress for 120s');
+          stallErr.isUploadStall = true;
+          fail(stallErr);
         }
       }, 5000);
 
@@ -1141,7 +1274,7 @@ class VaultService {
                 retry_after: err.retry_after ?? err.parameters?.retry_after ?? u.message?.sending_state?.retry_after,
               });
               const wait = parseFloodWaitSeconds(failure);
-              if (wait != null) this.queue.uploadGate?.defer(wait);
+              if (wait != null && !clientOverride) this.queue.uploadGate?.defer(wait);
               fail(failure);
             }
             break;
@@ -1149,7 +1282,7 @@ class VaultService {
             break;
         }
       };
-      this.client.on('update', handler);
+      targetClient.on('update', handler);
     });
   }
 

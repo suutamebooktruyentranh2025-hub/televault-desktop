@@ -9,6 +9,7 @@ import { useToast } from '../context/ToastContext';
 import { AdminContactLinks } from '../components/AdminContactLinks';
 import { UpdateChecker } from '../components/updater/UpdateChecker';
 import { ThemeCardPicker } from '../components/ThemeCardPicker';
+import { UploadBoostSettings } from '../components/UploadBoostSettings';
 import { formatTelegramUsername } from '../utils/accountDisplay';
 
 const settingsApi = window.televault?.settings;
@@ -338,6 +339,7 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
         )}
 
         {activeTab === 'storage' && (
+          <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
             <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
               <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
@@ -460,6 +462,8 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                 </SettingsField>
               </div>
             </div>
+          </div>
+          <UploadBoostSettings />
           </div>
         )}
 

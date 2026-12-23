@@ -179,11 +179,15 @@ export function GDriveQueueTab({
                 let downloadProgress = 0;
                 let uploadProgress = 0;
                 let speedBps = 0;
+                let uploaderLabel = null;
+                let uploaderType = null;
 
                 if (task) {
                   isCurrentSync = true;
                   syncPhase = task.phase || 'download';
                   speedBps = task.speedBps || 0;
+                  uploaderLabel = task.uploaderLabel || null;
+                  uploaderType = task.uploaderType || null;
                   if (task.downloadProgress !== undefined) {
                     downloadProgress = task.downloadProgress;
                   } else {
@@ -219,6 +223,8 @@ export function GDriveQueueTab({
                     downloadProgress={downloadProgress}
                     uploadProgress={uploadProgress}
                     speedBps={speedBps}
+                    uploaderLabel={uploaderLabel}
+                    uploaderType={uploaderType}
                   />
                 );
               })}

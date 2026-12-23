@@ -1,4 +1,5 @@
 const { UploadGate } = require('./uploadGate');
+const { UploadHealthMonitor } = require('./uploadHealthMonitor');
 const { bootstrapTelegram } = require('./bootstrap');
 const { createInteractiveAuth } = require('./authService');
 const { ChannelService } = require('./channelService');
@@ -32,6 +33,12 @@ class TelegramCoordinator {
     this.onSyncReady = opts.onSyncReady || (() => {});
     this.onChange = opts.onChange || (() => {});
     this.onAccountInfo = opts.onAccountInfo || (() => {});
+    this.onUploadSuccess = opts.onUploadSuccess || null;
+    this.onThrottleDetected = opts.onThrottleDetected || null;
+    this.onSharedVaultsDiscovered = opts.onSharedVaultsDiscovered || null;
+    this.healthMonitor = opts.healthMonitor || new UploadHealthMonitor();
+    this.botUploadPool = opts.botUploadPool || null;
+    this.getMainAccountLabel = typeof opts.getMainAccountLabel === 'function' ? opts.getMainAccountLabel : null;
 
     /** @type {import('tdl').Client | null} */
     this.client = null;
@@ -357,6 +364,9 @@ class TelegramCoordinator {
       this.chatId = chatId;
       this.queue = new TransferQueue({
         uploadGate: this.uploadGate,
+        healthMonitor: this.healthMonitor,
+        onUploadSuccess: (info) => this.onUploadSuccess?.(info),
+        onThrottleDetected: (info) => this.onThrottleDetected?.(info),
         maxConcurrent: Number(this.db.getSetting('max_concurrent_transfers', '2')),
         onChange: () => {
           this.onChange();
@@ -369,6 +379,8 @@ class TelegramCoordinator {
         channel: ch,
         queue: this.queue,
         chatId,
+        botUploadPool: this.botUploadPool,
+        getMainAccountLabel: this.getMainAccountLabel,
         onUploadDone: this.onUploadDone,
         onChange: () => {
           this.entryCount = this.db.listVisibleFileCount();
@@ -408,7 +420,10 @@ class TelegramCoordinator {
           ownChatId: chatId,
           userDataPath: this.userDataPath,
           sharedRootPath: this.rootUserDataPath,
+          botUploadPool: this.botUploadPool,
+          getMainAccountLabel: this.getMainAccountLabel,
           onChange: () => {
+            this.onSharedVaultsDiscovered?.(this.sharedVaults?.getDiscoveredVaults() || []);
             broadcastSharedVaultsChanged();
             this.onChange();
           },

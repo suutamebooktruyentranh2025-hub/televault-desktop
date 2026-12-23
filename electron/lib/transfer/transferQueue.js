@@ -55,6 +55,9 @@ class TransferQueue {
    */
   constructor(opts = {}) {
     this.uploadGate = opts.uploadGate;
+    this.healthMonitor = opts.healthMonitor || null;
+    this.onUploadSuccess = opts.onUploadSuccess || null;
+    this.onThrottleDetected = opts.onThrottleDetected || null;
     this.maxConcurrent = opts.maxConcurrent ?? 2;
     this.baseBackoffMs = opts.baseBackoffMs ?? 2000;
     this.maxAttempts = opts.maxAttempts ?? 3;
@@ -206,9 +209,18 @@ class TransferQueue {
     });
   }
 
+  _effectiveMaxConcurrent(nextTask = null) {
+    if (nextTask?.metadata?.preferBotPool) return this.maxConcurrent;
+    if (!this.healthMonitor) return this.maxConcurrent;
+    return Math.min(
+      this.maxConcurrent,
+      this.healthMonitor.getRecommendedConcurrency({ baseConcurrency: this.maxConcurrent }),
+    );
+  }
+
   _pump() {
     if (this.isPaused) return;
-    while (this._running < this.maxConcurrent && this._waiting.length > 0) {
+    while (this._waiting.length > 0 && this._running < this._effectiveMaxConcurrent(this._waiting[0]?.[0])) {
       if (this.isPaused) return;
       const [task, resolve, reject] = this._waiting.shift();
       if (task.status === 'cancelled') {
@@ -237,24 +249,57 @@ class TransferQueue {
           task.speedTracker.reset();
           task.abortController = new AbortController();
         }
-        if (task.kind === 'upload' && this.uploadGate) await this.uploadGate.wait(task.abortController.signal);
+        if (task.kind === 'upload' && this.uploadGate && !task.metadata?.preferBotPool) {
+          await this.uploadGate.wait(task.abortController.signal);
+        }
         task.error = null;
+        let slowReportedForAttempt = false;
         await task.run((f) => {
           task._report(f);
+          if (task.kind === 'upload' && this.healthMonitor) {
+            const snap = task.speedTracker.getSnapshot();
+            this.healthMonitor.recordProgress({
+              totalBytes: task.totalBytes || 0,
+              speedBps: snap.speedBps,
+            });
+            const throttleState = this.healthMonitor.isThrottled();
+            if (throttleState.throttled && throttleState.reason === 'slow' && !slowReportedForAttempt) {
+              slowReportedForAttempt = true;
+              this.onThrottleDetected?.({ reason: 'slow', task });
+            }
+          }
           this._touchProgressNotify();
         }, task.abortController.signal);
 
         if (task.status === 'cancelled') return;
         task.status = 'done';
         task.phase = 'done';
-        if (this.pacingMs > 0 && task.kind === 'upload') {
-          await this._sleep(this.pacingMs);
+        if (task.kind === 'upload') {
+          this.healthMonitor?.recordSuccess({ bytes: task.totalBytes || 0 });
+          this.onUploadSuccess?.({ bytes: task.totalBytes || 0, task });
+          const effectivePacingMs = this.healthMonitor
+            ? this.healthMonitor.getInterFilePacingMs({ fileSizeBytes: task.totalBytes || 0 })
+            : this.pacingMs;
+          if (effectivePacingMs > 0) {
+            await this._sleep(effectivePacingMs);
+          }
         }
         return;
       } catch (e) {
         if (task.status === 'cancelled') return;
         task.error = e;
         const floodWaitSec = parseFloodWaitSeconds(e);
+        const isStall = Boolean(e?.isUploadStall) || /Upload stalled/i.test(String(e?.message || ''));
+        if (task.kind === 'upload' && floodWaitSec != null) {
+          this.healthMonitor?.recordFloodWait({ waitSec: floodWaitSec });
+          this.onThrottleDetected?.({ reason: 'flood', waitSec: floodWaitSec, task, error: e });
+        } else if (task.kind === 'upload' && isStall) {
+          const cooldownMs = this.healthMonitor?.recordStall() ?? 0;
+          if (cooldownMs > 0 && this.uploadGate) {
+            this.uploadGate.defer(Math.ceil(cooldownMs / 1000));
+          }
+          this.onThrottleDetected?.({ reason: 'stall', cooldownMs, task, error: e });
+        }
         const gated = floodWaitSec != null && this.uploadGate;
         if (gated) this.uploadGate.defer(floodWaitSec);
         if (attempt === this.maxAttempts || (gated && floodWaitSec > 60)) {
@@ -269,6 +314,7 @@ class TransferQueue {
           return;
         }
         if (gated && task.kind === 'upload') continue;
+        if (isStall && task.kind === 'upload' && this.uploadGate) continue;
         const delayMs = floodWaitSec != null
           ? floodWaitSec * 1000
           : this.baseBackoffMs * attempt;

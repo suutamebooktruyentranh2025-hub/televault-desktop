@@ -20,6 +20,8 @@ class SharedVaultManager {
     this.ownChatId = opts.ownChatId;
     this.userDataPath = opts.userDataPath;
     this.sharedRootPath = opts.sharedRootPath || opts.userDataPath;
+    this.botUploadPool = opts.botUploadPool || null;
+    this.getMainAccountLabel = typeof opts.getMainAccountLabel === 'function' ? opts.getMainAccountLabel : null;
     this.onChange = opts.onChange;
     /** @type {Array<{ chatId: number, title: string }>} */
     this._vaults = [];
@@ -349,10 +351,16 @@ class SharedVaultManager {
         channel: inst.channel,
         queue: deps.queue,
         chatId: numeric_id,
+        botUploadPool: this.botUploadPool,
+        getMainAccountLabel: this.getMainAccountLabel,
+        isSharedVault: true,
         onChange: deps.onChange || this.onChange,
       });
     } else {
       inst.vaultService.queue = deps.queue;
+      inst.vaultService.botUploadPool = this.botUploadPool;
+      inst.vaultService.getMainAccountLabel = this.getMainAccountLabel;
+      inst.vaultService.isSharedVault = true;
       if (deps.onChange) inst.vaultService.onChange = deps.onChange;
     }
     return inst.vaultService;

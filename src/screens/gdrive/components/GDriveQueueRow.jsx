@@ -39,6 +39,8 @@ export const GDriveQueueRow = memo(({
   downloadProgress = 0,
   uploadProgress = 0,
   speedBps = 0,
+  uploaderLabel = null,
+  uploaderType = null,
 }) => {
   const { t } = useI18n();
 
@@ -159,6 +161,21 @@ export const GDriveQueueRow = memo(({
               <span className="flex items-center gap-1 min-w-0 font-medium text-[var(--gd-text)]">
                 <IconTelegramMini className={`h-3 w-3 shrink-0 ${isCurrentSync ? 'text-[#2AABEE]' : 'text-zinc-400'}`} />
                 <span className="truncate">{t('gdriveSyncTelegramLabel')}</span>
+                {isCurrentSync && uploaderLabel && (
+                  <span
+                    className={`truncate max-w-[110px] rounded px-1.5 py-0.5 text-[9px] font-semibold leading-none ${
+                      uploaderType === 'bot'
+                        ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)]'
+                        : 'bg-zinc-500/15 text-[var(--gd-text-secondary)]'
+                    }`}
+                    onMouseEnter={(e) => {
+                      const el = e.currentTarget;
+                      el.title = el.scrollWidth > el.clientWidth ? uploaderLabel : '';
+                    }}
+                  >
+                    {uploaderLabel}
+                  </span>
+                )}
               </span>
               <span className={`text-[10px] font-mono shrink-0 ${isCurrentSync && syncPhase === 'upload' ? 'text-emerald-500 font-semibold' : 'text-[var(--gd-text-secondary)]'}`}>
                 {telegramText}
@@ -211,5 +228,7 @@ export const GDriveQueueRow = memo(({
          prevProps.syncPhase === nextProps.syncPhase &&
          prevProps.downloadProgress === nextProps.downloadProgress &&
          prevProps.uploadProgress === nextProps.uploadProgress &&
-         prevProps.speedBps === nextProps.speedBps;
+         prevProps.speedBps === nextProps.speedBps &&
+         prevProps.uploaderLabel === nextProps.uploaderLabel &&
+         prevProps.uploaderType === nextProps.uploaderType;
 });

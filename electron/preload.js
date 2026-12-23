@@ -144,6 +144,21 @@ contextBridge.exposeInMainWorld('televault', {
     pickSaveAsDirectory: () => ipcRenderer.invoke('settings:pickSaveAsDirectory'),
     clearSaveAsDirectory: () => ipcRenderer.invoke('settings:clearSaveAsDirectory'),
   },
+  uploadBoost: {
+    getState: () => ipcRenderer.invoke('uploadBoost:getState'),
+    setConfig: (partial) => ipcRenderer.invoke('uploadBoost:setConfig', partial),
+    clearAccountCooldown: (accountId) => ipcRenderer.invoke('uploadBoost:clearAccountCooldown', { accountId }),
+    rotateNow: () => ipcRenderer.invoke('uploadBoost:rotateNow'),
+    addBot: (token, name) => ipcRenderer.invoke('uploadBoost:addBot', { token, name }),
+    removeBot: (botId) => ipcRenderer.invoke('uploadBoost:removeBot', { botId }),
+    toggleBot: (botId, enabled) => ipcRenderer.invoke('uploadBoost:toggleBot', { botId, enabled }),
+    testBot: (botId, chatId) => ipcRenderer.invoke('uploadBoost:testBot', { botId, chatId }),
+    onChanged: (callback) => {
+      const listener = (_evt, payload) => callback(payload);
+      ipcRenderer.on('uploadBoost:changed', listener);
+      return () => ipcRenderer.removeListener('uploadBoost:changed', listener);
+    },
+  },
   backup: {
     export: (includeSessions) =>
       ipcRenderer.invoke('backup:export', { includeSessions: Boolean(includeSessions) }),

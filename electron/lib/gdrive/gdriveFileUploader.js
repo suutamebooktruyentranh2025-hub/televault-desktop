@@ -210,7 +210,13 @@ const uploaderMethods = {
             if (signal?.aborted) active_cancellation();
 
             active_unsubscribe = pending_upload.task.onProgress((progress) => {
-              this._noteUploadProgress(progress, pending_upload.task.speedBps, workerId);
+              this._noteUploadProgress(
+                progress,
+                pending_upload.task.speedBps,
+                workerId,
+                pending_upload.task.metadata?.uploaderLabel || null,
+                pending_upload.task.metadata?.uploaderType || null,
+              );
             });
             await pending_upload.done;
             if (!pending_upload.skipped && pending_upload.task?.status === 'failed') {

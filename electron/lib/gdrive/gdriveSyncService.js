@@ -45,6 +45,7 @@ class GDriveSyncService {
     rootUserDataPath = null,
     canWriteVault = null,
     listWritableSharedVaultIds = null,
+    getDesiredConcurrency = null,
     throttleOpts = {},
   }) {
     this._accountDb = db;
@@ -56,6 +57,7 @@ class GDriveSyncService {
     this.canWriteVault = typeof canWriteVault === 'function' ? canWriteVault : () => true;
     this.listWritableSharedVaultIds =
       typeof listWritableSharedVaultIds === 'function' ? listWritableSharedVaultIds : () => [];
+    this.getDesiredConcurrency = typeof getDesiredConcurrency === 'function' ? getDesiredConcurrency : null;
     this.onChange = onChange || (() => {});
     this.onProgress = onProgress || (() => {});
     this.resolveVault = resolveVault || (async () => this.vault);
@@ -67,6 +69,7 @@ class GDriveSyncService {
       scaleUpAfter: 2,
       ...throttleOpts,
     });
+    this.syncConcurrency();
     this.auth = new GDriveAuth({
       db,
       onAuthUrl: () => {
@@ -128,6 +131,22 @@ class GDriveSyncService {
     });
     if (this.rootUserDataPath) {
       void this._syncTargetReady.then(() => this._resumeTargetQueue());
+    }
+  }
+
+  syncConcurrency() {
+    if (typeof this.getDesiredConcurrency !== 'function') return;
+    const raw = this.getDesiredConcurrency();
+    if (raw == null) return;
+    const maxConcurrency = typeof raw === 'number' ? raw : raw.maxConcurrency;
+    const initialConcurrency = typeof raw === 'number' ? raw : raw.initialConcurrency;
+    if (Number.isFinite(Number(maxConcurrency)) && Number(maxConcurrency) >= 1) {
+      this.throttleController.setMaxConcurrency(Number(maxConcurrency), {
+        boostTo: initialConcurrency != null ? Number(initialConcurrency) : null,
+      });
+      if (this._queueWorkerRunning && typeof this._adjustWorkers === 'function') {
+        this._adjustWorkers();
+      }
     }
   }
 
@@ -414,6 +433,8 @@ class GDriveSyncService {
         downloadProgress: t.downloadProgress !== undefined ? t.downloadProgress : (t.phase === 'download' ? t.progress : 1),
         uploadProgress: t.uploadProgress !== undefined ? t.uploadProgress : (t.phase === 'upload' ? t.progress : 0),
         speedBps: t.speedBps || 0,
+        uploaderLabel: t.uploaderLabel || null,
+        uploaderType: t.uploaderType || null,
         startedAt: t.startedAt,
       })),
       syncQueue: this.db?.gdriveSyncQueueGetAll?.() || [],

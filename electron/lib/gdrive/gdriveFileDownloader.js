@@ -12,7 +12,14 @@ const downloaderMethods = {
     return Date.now();
   },
 
+  _hasAvailableUploadBot() {
+    const pool = this.vault?.botUploadPool;
+    if (!pool || typeof pool.hasAvailableBot !== 'function') return false;
+    return pool.hasAvailableBot(this.vault?.chatId);
+  },
+
   _telegramFloodRemainingMs() {
+    if (this._hasAvailableUploadBot()) return 0;
     return Math.max(this._telegramFloodUntil || 0, this.vault?.queue?.uploadGate?.until || 0) - this._now();
   },
 
@@ -65,6 +72,8 @@ const downloaderMethods = {
         downloadProgress: t.downloadProgress !== undefined ? t.downloadProgress : (t.phase === 'download' ? t.progress : 1),
         uploadProgress: t.uploadProgress !== undefined ? t.uploadProgress : (t.phase === 'upload' ? t.progress : 0),
         speedBps: t.speedBps || 0,
+        uploaderLabel: t.uploaderLabel || null,
+        uploaderType: t.uploaderType || null,
         startedAt: t.startedAt,
       })),
     };
@@ -92,6 +101,8 @@ const downloaderMethods = {
       task.progress = fraction;
       task.downloadProgress = fraction;
       task.uploadProgress = 0;
+      task.uploaderLabel = null;
+      task.uploaderType = null;
       if (!task.speedTracker) {
         task.speedTracker = createSpeedTracker({ now: this._now });
       }
@@ -129,12 +140,14 @@ const downloaderMethods = {
       task.progress = 0.5;
       task.downloadProgress = 1;
       task.uploadProgress = 0;
+      task.uploaderLabel = null;
+      task.uploaderType = null;
       task.speedBps = 0;
     }
     this._notifyProgress();
   },
 
-  _noteUploadProgress(uploadFraction, speedBps, workerId) {
+  _noteUploadProgress(uploadFraction, speedBps, workerId, uploaderLabel = null, uploaderType = null) {
     const fraction = Math.min(1, Math.max(0, Number(uploadFraction) || 0));
     const spd = Number(speedBps) > 0 ? Number(speedBps) : 0;
     this._syncPhase = 'upload';
@@ -149,6 +162,8 @@ const downloaderMethods = {
       task.downloadProgress = 1;
       task.uploadProgress = fraction;
       task.speedBps = spd;
+      if (uploaderLabel !== null) task.uploaderLabel = uploaderLabel;
+      if (uploaderType !== null) task.uploaderType = uploaderType;
     }
 
     if (this._activeWorkersMap && this._activeWorkersMap.size > 0) {

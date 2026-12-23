@@ -254,6 +254,7 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
     if (settings.maxConcurrentTransfers != null) {
       db.setSetting('max_concurrent_transfers', String(settings.maxConcurrentTransfers));
       ctx.getQueue()?.setMaxConcurrent(settings.maxConcurrentTransfers);
+      ctx.onMaxConcurrentChanged?.(Number(settings.maxConcurrentTransfers));
     }
     if (settings.cacheLimitGb != null) {
       db.setSetting('cache_limit_gb', String(settings.cacheLimitGb));

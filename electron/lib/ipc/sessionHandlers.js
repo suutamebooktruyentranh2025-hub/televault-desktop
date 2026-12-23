@@ -1,7 +1,12 @@
 const { ipcMain, shell, BrowserWindow } = require('electron');
 const { AccountManager } = require('../auth/AccountManager');
+const { AccountRotationManager } = require('../auth/accountRotationManager');
 const tgApiStore = require('../auth/telegramApiCredentialsStore');
 const { TelegramCoordinator } = require('../telegram/telegramCoordinator');
+const { UploadHealthMonitor } = require('../telegram/uploadHealthMonitor');
+const { BotPoolStore } = require('../telegram/botPoolStore');
+const { BotUploadPool } = require('../telegram/botUploadPool');
+const { registerUploadBoostHandlers } = require('./uploadBoostHandlers');
 const path = require('path');
 const {
   registerVaultHandlers,
@@ -29,6 +34,83 @@ function registerSessionHandlers(ctx) {
   let telegramRestartRecommended = false;
   
   const accountManager = new AccountManager(ctx.userDataPath);
+  const accountRotationManager = new AccountRotationManager(ctx.userDataPath);
+  const initialBoostConfig = accountRotationManager.getConfig();
+  const uploadHealthMonitor = new UploadHealthMonitor({
+    smartPacingEnabled: initialBoostConfig.smartPacingEnabled,
+    slowSpeedBps: initialBoostConfig.slowSpeedKbps * 1024,
+  });
+  const botPoolStore = new BotPoolStore(ctx.userDataPath);
+  let rotationInProgress = false;
+
+  const botUploadPool = new BotUploadPool({
+    store: botPoolStore,
+    rootUserDataPath: ctx.userDataPath,
+    getApiCredentials: () => {
+      if (telegramApi?.apiId && telegramApi?.apiHash) return telegramApi;
+      const activeId = accountManager.getActiveAccountId() || 'default';
+      return tgApiStore.load({ userDataPath: ctx.userDataPath, userId: activeId });
+    },
+    onChange: () => {
+      safeBroadcast('uploadBoost:changed', {});
+    },
+  });
+
+  function getActiveSharedTargetChatId() {
+    const raw = gdriveSyncService?.getSyncTargetChatId?.();
+    if (!raw) return null;
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return null;
+    if (telegram?.chatId != null && num === Number(telegram.chatId)) return null;
+    return num;
+  }
+
+  async function performSwitchAccount(accountId) {
+    if (!accountManager.setActiveAccount(accountId)) return false;
+    await runLifecycle(() => stopBackgroundServices());
+    await telegram.shutdown();
+    uploadHealthMonitor.reset();
+    telegram.userDataPath = getActiveUserDataPath();
+    telegramApi = null;
+    phase = 'booting';
+    authError = null;
+    await recomputePhase();
+    if (telegramApi) {
+      await maybeStartTelegram();
+    }
+    await recomputePhase();
+    broadcastState();
+    return true;
+  }
+
+  async function triggerAccountRotation({ reason = 'manual', markCurrentCooldown = false } = {}) {
+    if (rotationInProgress) return { ok: false, reason: 'rotation_in_progress' };
+    const activeId = accountManager.getActiveAccountId();
+    const targetChatId = getActiveSharedTargetChatId();
+    if (!targetChatId) return { ok: false, reason: 'no_shared_target' };
+    const allAccountIds = accountManager.getAccounts().map((a) => a.id);
+    if (markCurrentCooldown && activeId) {
+      accountRotationManager.markCooldown(activeId, { reason });
+    }
+    const nextId = accountRotationManager.pickNextAccount({
+      activeAccountId: activeId,
+      targetChatId,
+      allAccountIds,
+    });
+    if (!nextId) {
+      safeBroadcast('uploadBoost:changed', {});
+      return { ok: false, reason: 'no_eligible_account' };
+    }
+    rotationInProgress = true;
+    try {
+      console.log(`[UploadBoost] Rotating Telegram account ${activeId} -> ${nextId} (reason=${reason}, target=${targetChatId})`);
+      const switched = await performSwitchAccount(nextId);
+      safeBroadcast('uploadBoost:changed', {});
+      return switched ? { ok: true, switchedToAccountId: nextId } : { ok: false, reason: 'switch_failed' };
+    } finally {
+      rotationInProgress = false;
+    }
+  }
   
   function getActiveUserDataPath() {
     const activeId = accountManager.getActiveAccountId() || 'default';
@@ -100,11 +182,26 @@ function registerSessionHandlers(ctx) {
   /** @type {TelegramCoordinator} */
   let telegram;
 
+  function computeDesiredGDriveConcurrency() {
+    const rawSetting = Number(telegram?.db?.getSetting?.('max_concurrent_transfers', '2') || 2);
+    const setting = Math.max(1, Math.min(5, Number.isFinite(rawSetting) ? rawSetting : 2));
+    const enabledBots = botPoolStore.isEnabled()
+      ? botPoolStore.getPublicBots().filter((b) => b.enabled !== false).length
+      : 0;
+    if (enabledBots >= 2) {
+      const maxConcurrency = Math.max(setting, Math.min(5, enabledBots));
+      const initialConcurrency = Math.min(5, Math.max(setting, enabledBots));
+      return { maxConcurrency, initialConcurrency };
+    }
+    return { maxConcurrency: Math.max(3, setting), initialConcurrency: setting };
+  }
+
   function createGDriveSyncService() {
     return new GDriveSyncService({
       db: telegram.db,
       vault: telegram.vault,
       rootUserDataPath: ctx.userDataPath,
+      getDesiredConcurrency: computeDesiredGDriveConcurrency,
       canWriteVault: (chatId) => telegram.sharedVaults?.canWriteVault?.(Number(chatId)) === true,
       listWritableSharedVaultIds: async () => {
         const manager = telegram.sharedVaults;
@@ -148,9 +245,19 @@ function registerSessionHandlers(ctx) {
     });
   }
 
+  function getMainAccountLabel() {
+    const activeId = accountManager.getActiveAccountId();
+    const acc = activeId ? accountManager.getAccount(activeId) : null;
+    if (acc?.username) return `@${String(acc.username).replace(/^@+/, '')}`;
+    return acc?.name || null;
+  }
+
   telegram = new TelegramCoordinator({
     userDataPath: getActiveUserDataPath(),
     rootUserDataPath: ctx.userDataPath,
+    healthMonitor: uploadHealthMonitor,
+    botUploadPool,
+    getMainAccountLabel,
     onAccountInfo: (info) => {
       const activeId = accountManager.getActiveAccountId();
       if (activeId) {
@@ -158,11 +265,51 @@ function registerSessionHandlers(ctx) {
         broadcastState();
       }
     },
+    onUploadSuccess: ({ bytes }) => {
+      const activeId = accountManager.getActiveAccountId();
+      if (activeId && bytes > 0) {
+        accountRotationManager.recordUploadedBytes(activeId, bytes);
+        safeBroadcast('uploadBoost:changed', {});
+        const cfg = accountRotationManager.getConfig();
+        if (cfg.autoRotateEnabled && accountRotationManager.isOverBudget(activeId)) {
+          void triggerAccountRotation({ reason: 'budget', markCurrentCooldown: true });
+        }
+      }
+    },
+    onThrottleDetected: ({ reason }) => {
+      safeBroadcast('uploadBoost:changed', {});
+      const cfg = accountRotationManager.getConfig();
+      if (!cfg.autoRotateEnabled) return;
+      if (reason === 'stall' || reason === 'slow' || reason === 'flood') {
+        void triggerAccountRotation({ reason, markCurrentCooldown: true });
+      }
+    },
+    onSharedVaultsDiscovered: (vaults) => {
+      const activeId = accountManager.getActiveAccountId();
+      if (activeId && Array.isArray(vaults)) {
+        const writableIds = vaults.filter((v) => v.canWrite === true).map((v) => v.chatId);
+        accountRotationManager.recordWritableVaults(activeId, writableIds);
+      }
+    },
     onUploadDone: (destPath) => {
       void onUploadSucceeded(destPath);
     },
     onSyncReady: async () => {
+      const activeId = accountManager.getActiveAccountId();
+      if (activeId && telegram.sharedVaults) {
+        const writableIds = telegram.sharedVaults
+          .getDiscoveredVaults()
+          .filter((v) => v.canWrite === true)
+          .map((v) => v.chatId);
+        accountRotationManager.recordWritableVaults(activeId, writableIds);
+      }
+      if (botPoolStore.isEnabled()) {
+        void botUploadPool.syncClients().catch((err) => {
+          console.warn('[BotUploadPool] syncClients failed:', err?.message || err);
+        });
+      }
       await runLifecycle(() => ensureBackgroundServicesStarted());
+      safeBroadcast('uploadBoost:changed', {});
     },
     onChange: () => {
       if (telegram.getSnapshot().authState === 'ready') {
@@ -198,6 +345,9 @@ function registerSessionHandlers(ctx) {
     getIgnoredFormats: () => getVaultIgnoredFormats(telegram.vault?.chatId ?? telegram.chatId)
       ?? telegram.db?.gdriveStateGet('ignored_extensions', ''),
     getSharedVaults: () => telegram.sharedVaults,
+    onMaxConcurrentChanged: () => {
+      gdriveSyncService?.syncConcurrency?.();
+    },
     isReady: () => phase === 'ready' && Boolean(telegram.db),
     guardUpload,
     onCancelJournal: () => telegram.clearFloodWait(),
@@ -238,6 +388,26 @@ function registerSessionHandlers(ctx) {
     getAppVersion: () => require('electron').app.getVersion(),
   });
   registerUpdateHandlers(ipcMain);
+  registerUploadBoostHandlers(ipcMain, {
+    accountRotationManager,
+    healthMonitor: uploadHealthMonitor,
+    botPoolStore,
+    botUploadPool,
+    getActiveAccountId: () => accountManager.getActiveAccountId(),
+    getAccounts: () => accountManager.getAccounts(),
+    getActiveSharedTargetChatId,
+    getDefaultBotTestChatId: () => getActiveSharedTargetChatId() ?? telegram?.chatId ?? null,
+    getBaseConcurrency: () => telegram?.queue?.maxConcurrent ?? Number(telegram?.db?.getSetting?.('max_concurrent_transfers', '2') || 2),
+    rotateAccountNow: () => triggerAccountRotation({ reason: 'manual', markCurrentCooldown: false }),
+    onBoostChanged: () => {
+      const desired = computeDesiredGDriveConcurrency();
+      if (botPoolStore.isEnabled() && telegram?.queue) {
+        telegram.queue.setMaxConcurrent(desired.maxConcurrency);
+      }
+      gdriveSyncService?.syncConcurrency?.();
+      safeBroadcast('uploadBoost:changed', {});
+    },
+  });
 
   function telegramSnapshot() {
     return telegram.getSnapshot();
@@ -445,19 +615,7 @@ function registerSessionHandlers(ctx) {
   });
 
   ipcMain.handle('session:switchAccount', async (_evt, accountId) => {
-    if (accountManager.setActiveAccount(accountId)) {
-      await runLifecycle(() => stopBackgroundServices());
-      await telegram.shutdown();
-      telegram.userDataPath = getActiveUserDataPath();
-      telegramApi = null;
-      phase = 'booting';
-      authError = null;
-      await recomputePhase();
-      if (telegramApi) {
-        await maybeStartTelegram();
-      }
-      await recomputePhase();
-    }
+    await performSwitchAccount(accountId);
     return buildState();
   });
 
@@ -492,6 +650,7 @@ function registerSessionHandlers(ctx) {
     const { app } = require('electron');
     const fs = require('fs');
     await runLifecycle(() => stopBackgroundServices());
+    await botUploadPool.dispose().catch(() => {});
     await telegram.shutdown();
     try {
       fs.rmSync(ctx.userDataPath, { recursive: true, force: true });
@@ -573,6 +732,7 @@ function registerSessionHandlers(ctx) {
 
     try {
       await runLifecycle(() => stopBackgroundServices());
+      await botUploadPool.dispose().catch(() => {});
       await telegram.shutdown();
 
       // Ensure parent dirs exist after wipe/fresh install.
@@ -602,6 +762,7 @@ function registerSessionHandlers(ctx) {
 
   async function shutdown() {
     await runLifecycle(() => stopBackgroundServices());
+    await botUploadPool.dispose().catch(() => {});
     await telegram.shutdown();
   }
 

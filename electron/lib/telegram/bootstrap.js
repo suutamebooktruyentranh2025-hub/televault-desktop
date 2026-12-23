@@ -78,6 +78,7 @@ async function bootstrapTelegram(opts) {
       use_test_dc: false,
       use_file_database: true,
       use_chat_info_database: true,
+      use_storage_optimizer: true,
     },
   });
 
