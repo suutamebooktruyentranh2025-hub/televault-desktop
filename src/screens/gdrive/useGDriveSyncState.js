@@ -4,6 +4,8 @@ import { useDialog } from '../../context/DialogContext';
 import { useToast } from '../../context/ToastContext';
 import { formatVaultEditError } from '../../utils/vaultEditError';
 import { retryGDriveErrorsSequentially } from '../../utils/retryGDriveErrors';
+import { reconcileSelection } from '../../utils/gdriveSelection';
+import { resolvePreScanRepairAction } from '../../utils/gdriveWorkspaceState';
 import { useGDriveFolderExplorer } from './useGDriveFolderExplorer';
 
 export function useGDriveSyncState() {
@@ -79,6 +81,7 @@ export function useGDriveSyncState() {
   const [selectedQueueIds, setSelectedQueueIds] = useState(new Set());
   const [selectedErrorIds, setSelectedErrorIds] = useState(new Set());
   const [selectedHistoryIds, setSelectedHistoryIds] = useState(new Set());
+  const [deletingSelected, setDeletingSelected] = useState(false);
   const [visibleQueueCount, setVisibleQueueCount] = useState(50);
   const [visibleErrorsCount, setVisibleErrorsCount] = useState(50);
   const [visibleHistoryCount, setVisibleHistoryCount] = useState(50);
@@ -414,19 +417,37 @@ export function useGDriveSyncState() {
     setRepairBusy(true);
     try {
       const repair = window.televault?.gdrive?.repairPaths;
-      const plan = await repair?.();
-      if (plan?.busy) throw new Error(t('gdriveRepairStale'));
-      if (plan?.count && await confirm(t('gdriveRepairPrompt', plan))) {
-        const result = await repair(plan.token);
-        if (result.stale || result.busy) throw new Error(t('gdriveRepairStale'));
-        const summary = t('gdriveRepairSummary', { count: result.completed, total: plan.total });
-        const reason = result.error && formatVaultEditError(t, result.error);
-        alert(t('gdriveRepairTitle'), [summary, reason].filter(Boolean).join('\n'));
-        if (result.error) return;
+      if (typeof repair === 'function') {
+        let plan;
+        try {
+          plan = await repair();
+        } catch (err) {
+          console.warn('[useGDriveSyncState] pre-scan repair check skipped:', err);
+          plan = null;
+        }
+        const decision = resolvePreScanRepairAction(plan);
+        if (decision.action === 'abort') {
+          showToast(t(decision.toastKey), { variant: 'info' });
+          await load();
+          return;
+        }
+        if (decision.action === 'prompt' && await confirm(t('gdriveRepairPrompt', plan))) {
+          try {
+            const result = await repair(plan.token);
+            if (result?.stale || result?.busy) {
+              alert(t('gdriveRepairTitle'), t('gdriveRepairStale'));
+              return;
+            }
+            const summary = t('gdriveRepairSummary', { count: result.completed, total: plan.total });
+            const reason = result.error && formatVaultEditError(t, result.error);
+            alert(t('gdriveRepairTitle'), [summary, reason].filter(Boolean).join('\n'));
+            if (result.error) return;
+          } catch (err) {
+            alert(t('gdriveRepairTitle'), String(err?.message || err));
+            return;
+          }
+        }
       }
-    } catch (err) {
-      alert(t('gdriveRepairTitle'), String(err?.message || err));
-      return;
     } finally {
       setRepairBusy(false);
     }
@@ -607,6 +628,120 @@ export function useGDriveSyncState() {
   const applyErrorSelection = useCallback(makeSelectionHandler(setSelectedErrorIds, lastSelectedErrorRef), []);
   const applyHistorySelection = useCallback(makeSelectionHandler(setSelectedHistoryIds, lastSelectedHistoryRef), []);
 
+  useEffect(() => {
+    setSelectedQueueIds((prev) => {
+      const next = reconcileSelection(prev, gdriveQueue, (item) => item.driveFileId);
+      if (next.size === 0) lastSelectedRef.current = null;
+      return next;
+    });
+  }, [gdriveQueue]);
+
+  useEffect(() => {
+    setSelectedErrorIds((prev) => {
+      const next = reconcileSelection(prev, gdriveErrors, (item) => item.driveFileId);
+      if (next.size === 0) lastSelectedErrorRef.current = null;
+      return next;
+    });
+  }, [gdriveErrors]);
+
+  useEffect(() => {
+    setSelectedHistoryIds((prev) => {
+      const next = reconcileSelection(prev, gdriveRecentSynced, (item) => item.driveFileId);
+      if (next.size === 0) lastSelectedHistoryRef.current = null;
+      return next;
+    });
+  }, [gdriveRecentSynced]);
+
+  const handleDeleteSelectedQueue = useCallback(async (ids) => {
+    const validIds = Array.isArray(ids) ? [...new Set(ids.filter(Boolean))] : [];
+    if (validIds.length === 0 || deletingSelected) return { ok: true, removedCount: 0 };
+    setDeletingSelected(true);
+    try {
+      let res;
+      if (typeof window.televault?.gdrive?.removeQueueBatch === 'function') {
+        res = await window.televault.gdrive.removeQueueBatch(validIds);
+      } else {
+        for (const id of validIds) {
+          res = await window.televault?.gdrive?.removeQueueItem?.(id);
+          if (res?.ok === false) break;
+        }
+      }
+      if (res?.ok === false) {
+        showToast(res?.error || t('gdriveToastDeleteSelectedError'), { variant: 'error' });
+        return res;
+      }
+      showToast(t('gdriveToastQueueDeletedCount', { count: res?.removedCount ?? validIds.length }), { variant: 'success' });
+      setSelectedQueueIds(new Set());
+      lastSelectedRef.current = null;
+      return res || { ok: true, removedCount: validIds.length };
+    } catch (err) {
+      showToast(String(err?.message || err) || t('gdriveToastDeleteSelectedError'), { variant: 'error' });
+      return { ok: false, error: String(err?.message || err) };
+    } finally {
+      setDeletingSelected(false);
+    }
+  }, [deletingSelected, showToast, t]);
+
+  const handleDeleteSelectedErrors = useCallback(async (ids) => {
+    const validIds = Array.isArray(ids) ? [...new Set(ids.filter(Boolean))] : [];
+    if (validIds.length === 0 || deletingSelected) return { ok: true, removedCount: 0 };
+    setDeletingSelected(true);
+    try {
+      let res;
+      if (typeof window.televault?.gdrive?.removeErrorsBatch === 'function') {
+        res = await window.televault.gdrive.removeErrorsBatch(validIds);
+      } else {
+        for (const id of validIds) {
+          res = await window.televault?.gdrive?.removeErrorItem?.(id);
+          if (res?.ok === false) break;
+        }
+      }
+      if (res?.ok === false) {
+        showToast(res?.error || t('gdriveToastDeleteSelectedError'), { variant: 'error' });
+        return res;
+      }
+      showToast(t('gdriveToastErrorsDeletedCount', { count: res?.removedCount ?? validIds.length }), { variant: 'success' });
+      setSelectedErrorIds(new Set());
+      lastSelectedErrorRef.current = null;
+      return res || { ok: true, removedCount: validIds.length };
+    } catch (err) {
+      showToast(String(err?.message || err) || t('gdriveToastDeleteSelectedError'), { variant: 'error' });
+      return { ok: false, error: String(err?.message || err) };
+    } finally {
+      setDeletingSelected(false);
+    }
+  }, [deletingSelected, showToast, t]);
+
+  const handleDeleteSelectedHistory = useCallback(async (ids) => {
+    const validIds = Array.isArray(ids) ? [...new Set(ids.filter(Boolean))] : [];
+    if (validIds.length === 0 || deletingSelected) return { ok: true, removedCount: 0 };
+    setDeletingSelected(true);
+    try {
+      let res;
+      if (typeof window.televault?.gdrive?.removeHistoryBatch === 'function') {
+        res = await window.televault.gdrive.removeHistoryBatch(validIds);
+      } else {
+        for (const id of validIds) {
+          res = await window.televault?.gdrive?.removeHistoryItem?.(id);
+          if (res?.ok === false) break;
+        }
+      }
+      if (res?.ok === false) {
+        showToast(res?.error || t('gdriveToastDeleteSelectedError'), { variant: 'error' });
+        return res;
+      }
+      showToast(t('gdriveToastHistoryDeletedCount', { count: res?.removedCount ?? validIds.length }), { variant: 'success' });
+      setSelectedHistoryIds(new Set());
+      lastSelectedHistoryRef.current = null;
+      return res || { ok: true, removedCount: validIds.length };
+    } catch (err) {
+      showToast(String(err?.message || err) || t('gdriveToastDeleteSelectedError'), { variant: 'error' });
+      return { ok: false, error: String(err?.message || err) };
+    } finally {
+      setDeletingSelected(false);
+    }
+  }, [deletingSelected, showToast, t]);
+
   const handleSelectionClick = useCallback(
     (e, key, orderedKeys, applySelection) => {
       e.stopPropagation();
@@ -699,6 +834,10 @@ export function useGDriveSyncState() {
     setSelectedErrorIds,
     selectedHistoryIds,
     setSelectedHistoryIds,
+    deletingSelected,
+    handleDeleteSelectedQueue,
+    handleDeleteSelectedErrors,
+    handleDeleteSelectedHistory,
     visibleQueueCount,
     setVisibleQueueCount,
     visibleErrorsCount,

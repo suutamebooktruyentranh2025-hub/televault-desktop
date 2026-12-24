@@ -1,4 +1,5 @@
 import React from 'react';
+import { computeSyncProgressPercent } from '../../../utils/gdriveWorkspaceState';
 
 export function GDriveStatsBar({
   t,
@@ -183,24 +184,31 @@ export function GDriveStatsBar({
         </div>
       )}
 
-      {!isScanning && gdriveStatus === 'syncing' && gdriveTotalCount > 0 && (
-        <div className="mx-4 mt-3 mb-4 p-3 bg-gray-50 dark:bg-zinc-800 rounded border border-gray-100 dark:border-zinc-700/50">
-          <div className="flex justify-between items-center text-xs font-semibold mb-1">
-            <span className="truncate pr-2 text-[var(--gd-text)]">
-              🔄 {gdriveCurrentSyncFile ? t('gdriveSyncingFileProgress', { current: gdriveSyncedCount, total: gdriveTotalCount, file: gdriveCurrentSyncFile }) : t('gdriveStatsWaitingFiles')}
-            </span>
-            <span className="shrink-0 text-[var(--gd-primary)] font-medium">
-              {Math.min(100, Math.round((gdriveSyncedCount / gdriveTotalCount) * 100))}%
-            </span>
+      {!isScanning && gdriveStatus === 'syncing' && gdriveTotalCount > 0 && (() => {
+        const syncPct = computeSyncProgressPercent({
+          syncedCount: gdriveSyncedCount,
+          totalCount: gdriveTotalCount,
+          activeCount: gdriveStatus === 'syncing' ? 1 : 0,
+        });
+        return (
+          <div className="mx-4 mt-3 mb-4 p-3 bg-gray-50 dark:bg-zinc-800 rounded border border-gray-100 dark:border-zinc-700/50">
+            <div className="flex justify-between items-center text-xs font-semibold mb-1">
+              <span className="truncate pr-2 text-[var(--gd-text)]">
+                🔄 {gdriveCurrentSyncFile ? t('gdriveSyncingFileProgress', { current: gdriveSyncedCount, total: gdriveTotalCount, file: gdriveCurrentSyncFile }) : t('gdriveStatsWaitingFiles')}
+              </span>
+              <span className="shrink-0 text-[var(--gd-primary)] font-medium">
+                {syncPct}%
+              </span>
+            </div>
+            <div className="w-full bg-gray-200 dark:bg-zinc-700 h-2 rounded-full overflow-hidden mt-1.5">
+              <div
+                className="bg-gradient-to-r from-[var(--gd-primary)] to-[#34a853] h-full transition-all duration-300 rounded-full"
+                style={{ width: `${syncPct}%` }}
+              />
+            </div>
           </div>
-          <div className="w-full bg-gray-200 dark:bg-zinc-700 h-2 rounded-full overflow-hidden mt-1.5">
-            <div
-              className="bg-gradient-to-r from-[var(--gd-primary)] to-[#34a853] h-full transition-all duration-300 rounded-full"
-              style={{ width: `${Math.min(100, Math.round((gdriveSyncedCount / gdriveTotalCount) * 100))}%` }}
-            />
-          </div>
-        </div>
-      )}
+        );
+      })()}
     </>
   );
 }

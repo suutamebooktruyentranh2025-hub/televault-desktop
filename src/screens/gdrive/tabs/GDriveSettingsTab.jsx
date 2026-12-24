@@ -2,6 +2,7 @@ import React from 'react';
 import { SettingsSelect } from '../../../components/SettingsSelect';
 import { SettingsToggle } from '../components/GDriveSharedSettings';
 import { IconFolder } from '../../../components/DriveIcons';
+import { resolveGDriveSyncTargetSelector } from '../../../utils/gdriveWorkspaceState';
 
 export function GDriveSettingsTab({
   t,
@@ -29,6 +30,11 @@ export function GDriveSettingsTab({
   disconnectGDrive,
   gdriveDisconnecting,
 }) {
+  const { showSelector, selectableSharedTargets } = resolveGDriveSyncTargetSelector(
+    syncTargetChatId,
+    syncTargets,
+  );
+
   return (
     <div className="h-full overflow-y-auto p-5 space-y-5 text-[var(--gd-text)]">
       {/* Top Header */}
@@ -61,22 +67,35 @@ export function GDriveSettingsTab({
                 <label className="text-xs font-semibold text-[var(--gd-text)]">
                   {t('gdriveSyncTarget')}
                 </label>
-                <SettingsSelect
-                  value={syncTargetChatId}
-                  onChange={handleSyncTargetChange}
-                  options={[
-                    { value: '', label: t('gdriveSyncTargetPersonal') },
-                    ...syncTargets
-                      .filter((target) => !target.isPersonal)
-                      .map((target) => ({
-                        value: target.chatId,
-                        label: target.label || target.chatId,
-                      })),
-                  ]}
-                />
-                <div className="text-[11px] text-[var(--gd-text-secondary)] leading-relaxed mt-1">
-                  {t('gdriveSyncTargetHint')}
-                </div>
+                {showSelector ? (
+                  <>
+                    <SettingsSelect
+                      value={syncTargetChatId}
+                      onChange={handleSyncTargetChange}
+                      options={[
+                        { value: '', label: t('gdriveSyncTargetPersonal') },
+                        ...selectableSharedTargets.map((target) => ({
+                          value: target.chatId,
+                          label: target.canWrite === false
+                            ? `${target.label || target.chatId} (${t('gdriveSyncTargetReadOnly')})`
+                            : (target.label || target.chatId),
+                        })),
+                      ]}
+                    />
+                    <div className="text-[11px] text-[var(--gd-text-secondary)] leading-relaxed mt-1">
+                      {t('gdriveSyncTargetHint')}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface)] px-3 py-2 text-xs font-medium text-[var(--gd-text)] flex items-center justify-between gap-2">
+                      <span className="truncate">{t('gdriveSyncTargetPersonal')}</span>
+                    </div>
+                    <div className="text-[11px] text-[var(--gd-text-secondary)] leading-relaxed mt-1">
+                      {t('gdriveSyncTargetPersonalOnlyHint')}
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="flex flex-col gap-1.5 pt-2 border-t border-[var(--gd-border)]/40">
@@ -217,6 +236,9 @@ export function GDriveSettingsTab({
                     <IconFolder className="h-4 w-4" />
                   </button>
                 </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--gd-text-secondary)]">
+                  {t('gdriveTempDirHint')}
+                </p>
               </div>
             </div>
           </div>

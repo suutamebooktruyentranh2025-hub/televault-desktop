@@ -181,5 +181,67 @@ describe('VaultService.enqueueUpload', () => {
     const realId = await promise;
     assert.equal(realId, 999);
   });
+
+  test('does not persist gdrive uploads into the manual transfers table', async () => {
+    const filePath = path.join(tmpDir, 'gdrive_item.cbz');
+    fs.writeFileSync(filePath, 'gdrive content');
+    let addCalls = 0;
+    vault.db.transferAdd = () => {
+      addCalls += 1;
+      return addCalls;
+    };
+    vault.queue.tasks = [];
+    vault.queue.add = (task) => {
+      vault.queue.tasks.push(task);
+      return Promise.resolve();
+    };
+
+    const gdriveRes = await vault.enqueueUpload(filePath, '/manga/gdrive_item.cbz', {
+      metadata: { source: 'gdrive' },
+    });
+    assert.equal(gdriveRes.skipped, false);
+    assert.equal(gdriveRes.task.persistId, null);
+    assert.match(gdriveRes.task.id, /^up:ephemeral:/);
+    assert.equal(addCalls, 0);
+
+    const manualRes = await vault.enqueueUpload(filePath, '/manga/manual_item.cbz');
+    assert.equal(manualRes.skipped, false);
+    assert.equal(manualRes.task.persistId, 1);
+    assert.equal(manualRes.task.id, 'up:1');
+    assert.equal(addCalls, 1);
+  });
+
+  test('restorePendingTransfers purges legacy leaked gdrive temp uploads', async () => {
+    const tempDir = path.join(tmpDir, 'gdrive-sync');
+    fs.mkdirSync(tempDir, { recursive: true });
+    const legacyTempPath = path.join(tempDir, '1AbCdEfGhIjKlMnOpQrStUvWx_Cutie Boy T02.cbz');
+    fs.writeFileSync(legacyTempPath, 'temp data');
+    const customTempPath = path.join(tmpDir, '1AbCdEfGhIjKlMnOpQrStUvWx_Cutie Boy T05.cbz');
+    fs.writeFileSync(customTempPath, 'temp data 2');
+    const normalUploadPath = path.join(tmpDir, 'ManualUpload.cbz');
+    fs.writeFileSync(normalUploadPath, 'manual data');
+
+    const removed = [];
+    const restored = [];
+    vault.db.transfersPending = () => [
+      { id: 1, kind: 'upload', status: 'running', localPath: legacyTempPath, destPath: '/Cutie Boy/Cutie Boy T02.cbz' },
+      { id: 2, kind: 'upload', status: 'queued', localPath: customTempPath, destPath: '/Cutie Boy/Cutie Boy T05.cbz' },
+      { id: 3, kind: 'upload', status: 'queued', localPath: normalUploadPath, destPath: '/ManualUpload.cbz' },
+    ];
+    vault.db.transferRemove = (id) => removed.push(id);
+    vault.db.transferUpdate = () => {};
+    vault._isUploadAlreadyOnVault = async () => false;
+    vault.queue.tasks = [];
+    vault.queue.onChange = () => {};
+    vault.queue.restorePaused = (task) => {
+      restored.push(task);
+      vault.queue.tasks.push(task);
+    };
+
+    await vault.restorePendingTransfers({ autoStart: false });
+
+    assert.deepEqual(removed, [1, 2]);
+    assert.deepEqual(restored.map((t) => t.persistId), [3]);
+  });
 });
 

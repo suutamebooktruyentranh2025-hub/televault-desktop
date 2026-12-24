@@ -154,6 +154,14 @@ class AccountRotationManager {
     this._save();
   }
 
+  removeAccount(accountId) {
+    const key = String(accountId || '');
+    if (!key || !this.state.accounts[key]) return false;
+    delete this.state.accounts[key];
+    this._save();
+    return true;
+  }
+
   isInCooldown(accountId, now = Date.now()) {
     const entry = this.state.accounts[String(accountId || '')];
     return Boolean(entry && Number(entry.cooldownUntil) > now);

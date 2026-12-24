@@ -108,6 +108,21 @@ class AccountManager {
     }
     return false;
   }
+
+  removeAccountData(id) {
+    const trimmed = String(id || '').trim();
+    if (!trimmed || trimmed.includes('/') || trimmed.includes('\\') || trimmed === '.' || trimmed === '..') {
+      return false;
+    }
+    try {
+      const accountDir = path.join(this.userDataPath, 'accounts', trimmed);
+      fs.rmSync(accountDir, { recursive: true, force: true });
+      return true;
+    } catch (e) {
+      console.error('[AccountManager] failed to remove account data:', e);
+      return false;
+    }
+  }
 }
 
 module.exports = { AccountManager };

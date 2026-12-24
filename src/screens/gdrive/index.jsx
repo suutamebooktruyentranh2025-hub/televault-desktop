@@ -1,6 +1,7 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { GDriveFilePicker } from '../../components/GDriveFilePicker';
+import { IconClose } from '../../components/DriveIcons';
 import { useGDriveSyncState } from './useGDriveSyncState';
 import { GDriveAuthForm } from './tabs/GDriveAuthForm';
 import { GDriveQueueTab } from './tabs/GDriveQueueTab';
@@ -14,7 +15,9 @@ import {
   resolveGDriveHeaderMode,
   mapTabToWorkspace,
   resolveGDriveHeaderSlot,
+  resolveLiveGDriveHeaderSlot,
 } from '../../utils/gdriveWorkspaceState';
+import { getSelectionSummary } from '../../utils/gdriveSelection';
 
 function FloatingTooltip({ label }) {
   return (
@@ -28,7 +31,7 @@ function FloatingTooltip({ label }) {
   );
 }
 
-export function GDriveSyncScreen() {
+export function GDriveSyncScreen({ isActive = true } = {}) {
   const state = useGDriveSyncState();
   const {
     t,
@@ -112,6 +115,10 @@ export function GDriveSyncScreen() {
     gdriveRecentSynced,
     selectedHistoryIds,
     setSelectedHistoryIds,
+    deletingSelected,
+    handleDeleteSelectedQueue,
+    handleDeleteSelectedErrors,
+    handleDeleteSelectedHistory,
     visibleHistoryCount,
     setVisibleHistoryCount,
     lastSelectedHistoryRef,
@@ -131,13 +138,26 @@ export function GDriveSyncScreen() {
   const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
   const [lastActivitySubTab, setLastActivitySubTab] = useState('queue');
   const [headerSlotEl, setHeaderSlotEl] = useState(() =>
-    typeof document !== 'undefined' ? resolveGDriveHeaderSlot(document) : null,
+    typeof document !== 'undefined' ? resolveLiveGDriveHeaderSlot(null, document) : null,
   );
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    setHeaderSlotEl(resolveGDriveHeaderSlot(document));
-  }, [gdriveConnected]);
+    if (typeof document === 'undefined') return undefined;
+    const syncSlot = () => {
+      setHeaderSlotEl((prev) => resolveLiveGDriveHeaderSlot(prev, document));
+    };
+    syncSlot();
+    if (!isActive || typeof MutationObserver === 'undefined') return undefined;
+    const target = document.querySelector('header') || document.body;
+    if (!target) return undefined;
+    const observer = new MutationObserver(syncSlot);
+    observer.observe(target, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [isActive, gdriveConnected]);
+
+  const activeHeaderSlotEl = isActive
+    ? resolveLiveGDriveHeaderSlot(headerSlotEl, typeof document !== 'undefined' ? document : null)
+    : null;
 
   const isScanning = scanBusy || (Boolean(gdriveScanPhase) && gdriveScanPhase !== 'vault-scanning');
   const mappedTab = mapTabToWorkspace(activeSyncTab);
@@ -171,6 +191,78 @@ export function GDriveSyncScreen() {
     }
   }, [confirm, t, setSelectedQueueIds, lastSelectedRef]);
 
+  const queueSelection = useMemo(
+    () => getSelectionSummary(selectedQueueIds, gdriveQueue, (item) => item.driveFileId),
+    [selectedQueueIds, gdriveQueue],
+  );
+  const errorSelection = useMemo(
+    () => getSelectionSummary(selectedErrorIds, gdriveErrors, (item) => item.driveFileId),
+    [selectedErrorIds, gdriveErrors],
+  );
+  const historySelection = useMemo(
+    () => getSelectionSummary(selectedHistoryIds, gdriveRecentSynced, (item) => item.driveFileId),
+    [selectedHistoryIds, gdriveRecentSynced],
+  );
+
+  const activeSelection =
+    activitySubTab === 'queue'
+      ? queueSelection
+      : activitySubTab === 'errors'
+        ? errorSelection
+        : historySelection;
+
+  const handleClearActiveSelection = useCallback(() => {
+    if (activitySubTab === 'queue') {
+      setSelectedQueueIds(new Set());
+      if (lastSelectedRef) lastSelectedRef.current = null;
+    } else if (activitySubTab === 'errors') {
+      setSelectedErrorIds(new Set());
+      if (lastSelectedErrorRef) lastSelectedErrorRef.current = null;
+    } else if (activitySubTab === 'history') {
+      setSelectedHistoryIds(new Set());
+      if (lastSelectedHistoryRef) lastSelectedHistoryRef.current = null;
+    }
+  }, [
+    activitySubTab,
+    setSelectedQueueIds,
+    setSelectedErrorIds,
+    setSelectedHistoryIds,
+    lastSelectedRef,
+    lastSelectedErrorRef,
+    lastSelectedHistoryRef,
+  ]);
+
+  const handleDeleteActiveSelection = useCallback(async () => {
+    if (activitySubTab === 'queue') {
+      await handleDeleteSelectedQueue(queueSelection.selectedIds);
+    } else if (activitySubTab === 'errors') {
+      await handleDeleteSelectedErrors(errorSelection.selectedIds);
+    } else if (activitySubTab === 'history') {
+      await handleDeleteSelectedHistory(historySelection.selectedIds);
+    }
+  }, [
+    activitySubTab,
+    queueSelection.selectedIds,
+    errorSelection.selectedIds,
+    historySelection.selectedIds,
+    handleDeleteSelectedQueue,
+    handleDeleteSelectedErrors,
+    handleDeleteSelectedHistory,
+  ]);
+
+  useEffect(() => {
+    if (!isActive || workspaceTab !== 'activity' || activeSelection.selectedCount === 0) {
+      return undefined;
+    }
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        handleClearActiveSelection();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isActive, workspaceTab, activeSelection.selectedCount, handleClearActiveSelection]);
+
   if (initialLoading) {
     return (
       <div className="flex h-full min-h-0 flex-1 items-center justify-center bg-[var(--gd-bg)]">
@@ -201,14 +293,14 @@ export function GDriveSyncScreen() {
       liveScannedCount={liveScannedItems?.length || 0}
       showLiveScanFeed={showLiveScanFeed}
       onToggleLiveScanFeed={() => setShowLiveScanFeed((prev) => !prev)}
-      onAbortScan={handleAbortScan}
       gdriveTotalCount={gdriveTotalCount}
       gdriveSyncedCount={gdriveSyncedCount}
+      gdrivePendingCount={gdriveQueue.length}
       gdriveCurrentSyncFile={gdriveCurrentSyncFile}
       gdriveCurrentSyncSpeedBps={gdriveCurrentSyncSpeedBps}
       gdriveActiveTasks={gdriveActiveTasks}
       telegramFloodWaitSec={telegramFloodWaitSec}
-      inlineHeader={Boolean(headerSlotEl)}
+      inlineHeader={Boolean(activeHeaderSlotEl)}
     />
   );
 
@@ -233,12 +325,12 @@ export function GDriveSyncScreen() {
           {/* Unified Workspace Header */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-[var(--gd-surface)] px-4 pb-3 pt-1">
             {/* Left: 2 Primary Workspace Tabs */}
-            <div className="flex shrink-0 items-end gap-0.5 text-xs" role="group" aria-label={t('gdriveSection')}>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label={t('gdriveSection')}>
               <button
                 type="button"
                 onClick={() => selectWorkspaceTab('cache')}
                 aria-pressed={workspaceTab === 'cache'}
-                className={`flex h-9 cursor-pointer items-center gap-2 whitespace-nowrap rounded-t-lg border border-b-2 px-3.5 transition-colors ${
+                className={`h-9 px-3.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-2 whitespace-nowrap ${
                   workspaceTab === 'cache'
                     ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
                     : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
@@ -250,7 +342,7 @@ export function GDriveSyncScreen() {
                 <span>{t('gdriveTabFilesFolders')}</span>
                 {totalExplorerFiles > 0 && (
                   <span
-                    className={`text-xs px-1.5 py-0.5 rounded-full font-semibold tabular-nums ${
+                    className={`text-xs px-1.5 py-0.5 rounded-full font-semibold tabular-nums leading-none ${
                       workspaceTab === 'cache'
                         ? 'bg-[var(--gd-primary)]/15 text-[var(--gd-primary)]'
                         : 'bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)]'
@@ -265,7 +357,7 @@ export function GDriveSyncScreen() {
                 type="button"
                 onClick={() => selectWorkspaceTab('activity')}
                 aria-pressed={workspaceTab === 'activity'}
-                className={`flex h-9 cursor-pointer items-center gap-2 whitespace-nowrap rounded-t-lg border border-b-2 px-3.5 transition-colors ${
+                className={`h-9 px-3.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-2 whitespace-nowrap ${
                   workspaceTab === 'activity'
                     ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
                     : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
@@ -276,12 +368,12 @@ export function GDriveSyncScreen() {
                 </svg>
                 <span>{t('gdriveTabActivity')}</span>
                 {gdriveQueue.length > 0 && (
-                  <span className="text-xs px-1.5 py-0.5 rounded-full font-semibold tabular-nums bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                  <span className="text-xs px-1.5 py-0.5 rounded-full font-semibold tabular-nums leading-none bg-amber-500/15 text-amber-700 dark:text-amber-300">
                     {gdriveQueue.length.toLocaleString()}
                   </span>
                 )}
                 {gdriveErrors.length > 0 && (
-                  <span className="text-xs px-1.5 py-0.5 rounded-full font-semibold tabular-nums bg-red-500/15 text-red-600 dark:text-red-400">
+                  <span className="text-xs px-1.5 py-0.5 rounded-full font-semibold tabular-nums leading-none bg-red-500/15 text-red-600 dark:text-red-400">
                     {gdriveErrors.length.toLocaleString()}
                   </span>
                 )}
@@ -470,7 +562,7 @@ export function GDriveSyncScreen() {
           })()}
 
           {/* Live Activity Strip: portaled next to Google Drive in DriveTopBar when available */}
-          {headerSlotEl ? createPortal(liveActivityNode, headerSlotEl) : liveActivityNode}
+          {isActive ? (activeHeaderSlotEl ? createPortal(liveActivityNode, activeHeaderSlotEl) : liveActivityNode) : null}
 
           {/* Attached Expandable Scan Details (directly below the strip) */}
           {isScanning && showLiveScanFeed && (
@@ -484,7 +576,7 @@ export function GDriveSyncScreen() {
           )}
 
           {/* Main Workspace Area */}
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-3">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden px-3 pb-2.5 pt-1.5">
             {workspaceTab === 'cache' && (
               <GDriveCacheExplorerTab
                 t={t}
@@ -500,7 +592,7 @@ export function GDriveSyncScreen() {
             {workspaceTab === 'activity' && (
               <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
                 {/* Unified Segmented Filter Bar */}
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--gd-surface-elevated)] px-3 py-2 text-xs">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--gd-surface-elevated)] px-3 py-1.5 border-b border-[var(--gd-border)]/60 text-xs">
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -555,46 +647,119 @@ export function GDriveSyncScreen() {
                   </div>
 
                   {/* Contextual Batch Actions */}
-                  {activitySubTab === 'errors' && gdriveErrors.length > 0 && (
+                  {activeSelection.selectedCount > 0 ? (
                     <div className="flex items-center gap-2">
+                      <span className="font-semibold text-[var(--gd-primary)] tabular-nums">
+                        {t('gdriveSelectedFilesCount', { n: activeSelection.selectedCount })}
+                      </span>
                       <button
                         type="button"
-                        className="h-8 px-2.5 rounded-lg bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold hover:opacity-80 transition-opacity cursor-pointer"
-                        onClick={async () => {
-                          const res = await handleRetryAll();
-                          if (res?.ok) {
-                            selectActivitySubTab('queue');
-                          }
-                        }}
+                        disabled={deletingSelected}
+                        className="h-8 px-2.5 rounded-lg text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium transition-colors cursor-pointer disabled:opacity-50"
+                        onClick={handleClearActiveSelection}
                       >
-                        {t('gdriveSyncErrorActionRetryAll')}
+                        {t('gdriveBtnDeselect')}
                       </button>
+                      {activitySubTab === 'errors' && (
+                        <button
+                          type="button"
+                          disabled={deletingSelected}
+                          className="h-8 px-2.5 rounded-lg bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border border-[var(--gd-primary)]/25 font-semibold hover:bg-[var(--gd-primary)]/20 transition-colors cursor-pointer disabled:opacity-50"
+                          onClick={async () => {
+                            const ids = errorSelection.selectedIds;
+                            if (typeof handleRetryErrors === 'function') {
+                              await handleRetryErrors(ids);
+                            } else {
+                              for (const id of ids) {
+                                await handleRetryFile(id);
+                              }
+                            }
+                            setSelectedErrorIds(new Set());
+                            if (lastSelectedErrorRef) lastSelectedErrorRef.current = null;
+                          }}
+                        >
+                          {t('gdriveBtnRetrySelectedCount', { count: errorSelection.selectedCount })}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="h-8 px-2.5 rounded-lg hover:bg-red-500/10 text-red-500 font-semibold transition-colors cursor-pointer"
-                        onClick={async () => {
-                          if (await confirm(t('gdriveClearAllErrorsConfirm'))) {
-                            window.televault?.gdrive?.clearErrors();
-                          }
-                        }}
+                        disabled={deletingSelected}
+                        className="h-8 px-3 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/25 font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                        onClick={handleDeleteActiveSelection}
                       >
-                        {t('gdriveBtnClearAll')}
+                        {deletingSelected ? (
+                          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                        ) : (
+                          <IconClose className="h-3.5 w-3.5" />
+                        )}
+                        <span>{t('gdriveBtnDeleteSelectedCount', { count: activeSelection.selectedCount })}</span>
                       </button>
                     </div>
-                  )}
+                  ) : (
+                    <>
+                      {activitySubTab === 'queue' && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-[var(--gd-text-secondary)] font-medium tabular-nums">
+                            {t('gdriveSyncQueueTotalCount', { count: gdriveQueue.length })}
+                          </span>
+                          {gdriveQueue.length > 0 && (
+                            <button
+                              type="button"
+                              className="h-8 px-2.5 rounded-lg hover:bg-red-500/10 text-red-500 font-semibold transition-colors cursor-pointer"
+                              onClick={handleClearQueue}
+                            >
+                              {t('gdriveSyncQueueClearAll')}
+                            </button>
+                          )}
+                        </div>
+                      )}
 
-                  {activitySubTab === 'history' && gdriveRecentSynced.length > 0 && (
-                    <button
-                      type="button"
-                      className="h-8 px-2.5 rounded-lg hover:bg-red-500/10 text-red-500 font-semibold transition-colors cursor-pointer"
-                      onClick={async () => {
-                        if (await confirm(t('gdriveClearAllHistoryConfirm'))) {
-                          window.televault?.gdrive?.clearHistory();
-                        }
-                      }}
-                    >
-                      {t('gdriveBtnClearAll')}
-                    </button>
+                      {activitySubTab === 'errors' && gdriveErrors.length > 0 && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            className="h-8 px-2.5 rounded-lg bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold hover:bg-[var(--gd-primary)]/20 transition-colors cursor-pointer"
+                            onClick={async () => {
+                              const res = await handleRetryAll();
+                              if (res?.ok) {
+                                selectActivitySubTab('queue');
+                              }
+                            }}
+                          >
+                            {t('gdriveSyncErrorActionRetryAll')}
+                          </button>
+                          <button
+                            type="button"
+                            className="h-8 px-2.5 rounded-lg hover:bg-red-500/10 text-red-500 font-semibold transition-colors cursor-pointer"
+                            onClick={async () => {
+                              if (await confirm(t('gdriveClearAllErrorsConfirm'))) {
+                                await window.televault?.gdrive?.clearErrors();
+                                setSelectedErrorIds(new Set());
+                                if (lastSelectedErrorRef) lastSelectedErrorRef.current = null;
+                              }
+                            }}
+                          >
+                            {t('gdriveBtnClearAll')}
+                          </button>
+                        </div>
+                      )}
+
+                      {activitySubTab === 'history' && gdriveRecentSynced.length > 0 && (
+                        <button
+                          type="button"
+                          className="h-8 px-2.5 rounded-lg hover:bg-red-500/10 text-red-500 font-semibold transition-colors cursor-pointer"
+                          onClick={async () => {
+                            if (await confirm(t('gdriveClearAllHistoryConfirm'))) {
+                              await window.televault?.gdrive?.clearHistory();
+                              setSelectedHistoryIds(new Set());
+                              if (lastSelectedHistoryRef) lastSelectedHistoryRef.current = null;
+                            }
+                          }}
+                        >
+                          {t('gdriveBtnClearAll')}
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -619,7 +784,6 @@ export function GDriveSyncScreen() {
                       gdriveUploadProgress={gdriveUploadProgress}
                       handleScanNow={handleScanNow}
                       isScanning={isScanning}
-                      handleClearQueue={handleClearQueue}
                     />
                   )}
 
@@ -635,7 +799,6 @@ export function GDriveSyncScreen() {
                       applyErrorSelection={applyErrorSelection}
                       handleSelectionClick={handleSelectionClick}
                       handleRetryFile={handleRetryFile}
-                      handleRetryErrors={handleRetryErrors}
                     />
                   )}
 

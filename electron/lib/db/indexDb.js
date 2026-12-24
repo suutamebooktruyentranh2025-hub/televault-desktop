@@ -6,6 +6,9 @@ const {
   effectiveTagsForPath,
   entryMatchesSearch,
   normalizeForSearch,
+  normalizeSearchKey,
+  tokenizeForSearch,
+  searchTextMatches,
 } = require('@televault/core');
 
 function createSchema(db) {
@@ -18,7 +21,8 @@ function createSchema(db) {
       mtime TEXT NOT NULL,
       local_path TEXT,
       last_used TEXT,
-      td_file_id INTEGER
+      td_file_id INTEGER,
+      search_text TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_files_path ON files(path);
     CREATE INDEX IF NOT EXISTS idx_files_sha ON files(sha256);
@@ -170,6 +174,26 @@ function createSchema(db) {
   } catch {
     db.exec('ALTER TABLE files ADD COLUMN parts TEXT');
   }
+
+  // Migration: pre-computed normalized search_text column for fast SQLite search
+  try {
+    db.prepare('SELECT search_text FROM files LIMIT 0').get();
+  } catch {
+    db.exec('ALTER TABLE files ADD COLUMN search_text TEXT');
+  }
+
+  const missingSearchText = db
+    .prepare('SELECT message_id, path FROM files WHERE search_text IS NULL')
+    .all();
+  if (missingSearchText.length > 0) {
+    const updateSearchText = db.prepare('UPDATE files SET search_text = ? WHERE message_id = ?');
+    const backfillSearchText = db.transaction((rows) => {
+      for (const r of rows) {
+        updateSearchText.run(normalizeSearchKey(r.path), r.message_id);
+      }
+    });
+    backfillSearchText(missingSearchText);
+  }
 }
 
 function rowToEntry(db, r) {
@@ -249,6 +273,21 @@ function openIndexDb(dbPath) {
   function invalidateFolderRollupCache() {
     folderRollupCache = null;
   }
+
+  const deleteByIdChunks = db.transaction((table, column, driveFileIds, chunkSize = 500) => {
+    if (!Array.isArray(driveFileIds) || driveFileIds.length === 0) return 0;
+    const unique = [...new Set(driveFileIds.filter(Boolean))];
+    if (unique.length === 0) return 0;
+    const size = Math.max(1, Math.floor(chunkSize) || 500);
+    let changes = 0;
+    for (let i = 0; i < unique.length; i += size) {
+      const chunk = unique.slice(i, i + size);
+      const placeholders = chunk.map(() => '?').join(',');
+      const info = db.prepare(`DELETE FROM ${table} WHERE ${column} IN (${placeholders})`).run(...chunk);
+      changes += info.changes || 0;
+    }
+    return changes;
+  });
 
   function getFolderStatsRollup(hideIgnored = false) {
     const cacheKey = hideIgnored ? 'hide' : 'all';
@@ -372,11 +411,12 @@ function openIndexDb(dbPath) {
         const partsJson =
           Array.isArray(entry.parts) && entry.parts.length > 0 ? JSON.stringify(entry.parts) : null;
         db.prepare(
-          `INSERT INTO files(message_id, path, size, sha256, mtime, local_path, parts)
-           VALUES (@messageId, @path, @size, @sha256, @mtime, @localPath, @parts)
+          `INSERT INTO files(message_id, path, size, sha256, mtime, local_path, parts, search_text)
+           VALUES (@messageId, @path, @size, @sha256, @mtime, @localPath, @parts, @searchText)
            ON CONFLICT(message_id) DO UPDATE SET
              path=excluded.path, size=excluded.size, sha256=excluded.sha256,
-             mtime=excluded.mtime, local_path=excluded.local_path, parts=excluded.parts`,
+             mtime=excluded.mtime, local_path=excluded.local_path, parts=excluded.parts,
+             search_text=excluded.search_text`,
         ).run({
           messageId: entry.messageId,
           path: entry.path,
@@ -385,6 +425,7 @@ function openIndexDb(dbPath) {
           mtime: entry.mtime.toISOString(),
           localPath: entry.localPath ?? null,
           parts: partsJson,
+          searchText: normalizeSearchKey(entry.path),
         });
 
         db.prepare('DELETE FROM file_tags WHERE message_id = ?').run(entry.messageId);
@@ -706,8 +747,8 @@ function openIndexDb(dbPath) {
         if (!row) return;
         db.prepare('DELETE FROM files WHERE message_id = ?').run(oldId);
         db.prepare(
-          `INSERT OR REPLACE INTO files(message_id, path, size, sha256, mtime, local_path, last_used, td_file_id, parts)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO files(message_id, path, size, sha256, mtime, local_path, last_used, td_file_id, parts, search_text)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           newId,
           row.path,
@@ -718,6 +759,7 @@ function openIndexDb(dbPath) {
           row.last_used,
           row.td_file_id,
           row.parts ?? null,
+          row.search_text ?? normalizeSearchKey(row.path),
         );
         const tagRows = db.prepare('SELECT tag FROM file_tags WHERE message_id = ?').all(oldId);
         db.prepare('DELETE FROM file_tags WHERE message_id = ?').run(oldId);
@@ -755,21 +797,49 @@ function openIndexDb(dbPath) {
 
     async searchPage({ query, tags = [], ignoredFormats = '', cursor, folderTags = folderTagsIndex(), isCancelled } = {}) {
       const trimmedQuery = typeof query === 'string' ? query.trim() : '';
-      if (!trimmedQuery && tags.length === 0) return { files: [], nextCursor: null };
+      const rawTokens = tokenizeForSearch(trimmedQuery);
+      const isLiteralQuery = trimmedQuery.length > 0 && rawTokens.length === 0;
+      const tokens = isLiteralQuery ? [normalizeForSearch(trimmedQuery)] : rawTokens;
+      if (tokens.length === 0 && tags.length === 0) return { files: [], nextCursor: null };
+
+      await new Promise((resolve) => setImmediate(resolve));
+      if (!db.open || isCancelled?.()) return { files: [], nextCursor: null, cancelled: true };
 
       const pageSize = 100;
       const batchSize = 512;
-      const needle = normalizeForSearch(trimmedQuery);
+      const escapeLike = (s) => String(s).replace(/[\\%_]/g, '\\$&');
       const isIgnored = createIgnoredFormatFilter(ignoredFormats);
-      const matchingTags = new Set(
-        Object.values(folderTags).flat().filter((tag) => needle && normalizeForSearch(tag).includes(needle)),
-      );
+      const matchingTagFolders = tokens.length > 0
+        ? Object.entries(folderTags)
+          .filter(([, fTags]) => fTags.some((tag) => searchTextMatches(tag, trimmedQuery)))
+          .map(([folderPath]) => folderPath)
+        : [];
+      const matchingTags = tokens.length > 0
+        ? new Set(Object.values(folderTags).flat().filter((tag) => searchTextMatches(tag, trimmedQuery)))
+        : new Set();
+
+      const whereClauses = ['path > ?', 'message_id > 0'];
+      const baseFilterParams = [];
+      if (tokens.length > 0) {
+        const searchCol = isLiteralQuery ? 'LOWER(path)' : "COALESCE(search_text, '')";
+        const tokenSql = tokens.map(() => `${searchCol} LIKE ? ESCAPE '\\'`).join(' AND ');
+        const tokenParams = tokens.map((tok) => `%${escapeLike(tok)}%`);
+        if (matchingTagFolders.length > 0) {
+          const folderSql = matchingTagFolders.map(() => "path LIKE ? ESCAPE '\\'").join(' OR ');
+          const folderParams = matchingTagFolders.map((fp) => `${escapeLike(fp)}%`);
+          whereClauses.push(`((${tokenSql}) OR ${folderSql})`);
+          baseFilterParams.push(...tokenParams, ...folderParams);
+        } else {
+          whereClauses.push(`(${tokenSql})`);
+          baseFilterParams.push(...tokenParams);
+        }
+      }
+
       const files = [];
-      // The path index lets each batch resume from the last scanned path.
       const batch = db.prepare(`
-        SELECT path, MAX(message_id) AS messageId
+        SELECT path, MAX(message_id) AS messageId, search_text
         FROM files
-        WHERE path > ? AND message_id > 0
+        WHERE ${whereClauses.join(' AND ')}
         GROUP BY path
         ORDER BY path
         LIMIT ?
@@ -778,10 +848,13 @@ function openIndexDb(dbPath) {
       let after = typeof cursor === 'string' ? cursor : '';
 
       while (db.open && !isCancelled?.()) {
-        const rows = batch.all(after, batchSize);
+        const rows = batch.all(after, ...baseFilterParams, batchSize);
         for (const row of rows) {
           if (row.path.endsWith('/') || isInTrash(row.path) || isIgnored(row.path)) continue;
-          const pathMatches = !needle || normalizeForSearch(row.path).includes(needle);
+          const searchKey = isLiteralQuery
+            ? normalizeForSearch(row.path)
+            : (row.search_text ?? normalizeSearchKey(row.path));
+          const pathMatches = tokens.length === 0 || tokens.every((tok) => searchKey.includes(tok));
           if (!pathMatches && matchingTags.size === 0) continue;
           if (tags.length || !pathMatches) {
             const effectiveTags = effectiveTagsForPath(row.path, folderTags);
@@ -1081,6 +1154,10 @@ function openIndexDb(dbPath) {
       invalidateFolderRollupCache();
       db.prepare('DELETE FROM gdrive_manifest WHERE drive_file_id = ?').run(driveFileId);
     },
+    gdriveManifestDeleteBatch(driveFileIds) {
+      invalidateFolderRollupCache();
+      return deleteByIdChunks('gdrive_manifest', 'drive_file_id', driveFileIds);
+    },
     gdriveManifestRemoveByVaultPathPrefix(vaultPathPrefix) {
       invalidateFolderRollupCache();
       db.prepare(
@@ -1100,6 +1177,9 @@ function openIndexDb(dbPath) {
     },
     gdriveSyncErrorRemove(driveFileId) {
       db.prepare('DELETE FROM gdrive_sync_errors WHERE drive_file_id = ?').run(driveFileId);
+    },
+    gdriveSyncErrorsRemoveBatch(driveFileIds) {
+      return deleteByIdChunks('gdrive_sync_errors', 'drive_file_id', driveFileIds);
     },
     gdriveSyncErrorsAll() {
       return db.prepare('SELECT * FROM gdrive_sync_errors ORDER BY failed_at DESC').all().map(r => ({
@@ -1252,9 +1332,7 @@ function openIndexDb(dbPath) {
       db.prepare('DELETE FROM gdrive_sync_queue WHERE drive_file_id = ?').run(driveFileId);
     },
     gdriveSyncQueueRemoveBatch(driveFileIds) {
-      if (!Array.isArray(driveFileIds) || driveFileIds.length === 0) return;
-      const placeholders = driveFileIds.map(() => '?').join(',');
-      db.prepare(`DELETE FROM gdrive_sync_queue WHERE drive_file_id IN (${placeholders})`).run(...driveFileIds);
+      return deleteByIdChunks('gdrive_sync_queue', 'drive_file_id', driveFileIds);
     },
     gdriveSyncQueueRemoveByVaultPathPrefix(vaultPathPrefix) {
       db.prepare(
@@ -1659,11 +1737,19 @@ function openIndexDb(dbPath) {
         ORDER BY f.name COLLATE NOCASE ASC
       `).all(pid);
 
+      const subscribedRootIds = (pid === 'root' && hideIgnored)
+        ? new Set(
+            db.prepare('SELECT drive_id FROM gdrive_subscriptions WHERE enabled = 1')
+              .all()
+              .map((s) => s.drive_id),
+          )
+        : null;
+
       const results = [];
       for (const r of rows) {
         const stats = statsMap.get(r.id) || { total: 0, synced: 0, queued: 0, error: 0 };
         const totalFiles = stats.total || 0;
-        if (hideIgnored && totalFiles === 0) {
+        if (hideIgnored && totalFiles === 0 && !(subscribedRootIds && subscribedRootIds.has(r.id))) {
           continue;
         }
         results.push({
@@ -1709,11 +1795,19 @@ function openIndexDb(dbPath) {
         LIMIT ?
       `).all(...sqlParams);
 
+      const subscribedIds = hideIgnored
+        ? new Set(
+            db.prepare('SELECT drive_id FROM gdrive_subscriptions WHERE enabled = 1')
+              .all()
+              .map((s) => s.drive_id),
+          )
+        : null;
+
       const results = [];
       for (const r of rows) {
         const stats = statsMap.get(r.id) || { total: 0, synced: 0, queued: 0, error: 0 };
         const totalFiles = stats.total || 0;
-        if (hideIgnored && totalFiles === 0) {
+        if (hideIgnored && totalFiles === 0 && !(subscribedIds && subscribedIds.has(r.id))) {
           continue;
         }
         results.push({

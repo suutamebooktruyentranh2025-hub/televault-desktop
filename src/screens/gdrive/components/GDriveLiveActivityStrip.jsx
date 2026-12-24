@@ -1,5 +1,9 @@
 import React from 'react';
-import { getGDriveActivityStripContainerClass } from '../../../utils/gdriveWorkspaceState';
+import {
+  getGDriveActivityStripContainerClass,
+  getScanPhaseProgress,
+  computeSyncProgressPercent,
+} from '../../../utils/gdriveWorkspaceState';
 
 function formatSpeed(bps) {
   if (!bps || bps <= 0) return '';
@@ -25,13 +29,6 @@ function getScanPhaseLabel(t, phase) {
   }
 }
 
-function getScanProgressPct(phase) {
-  if (phase === 'saving') return 95;
-  if (phase === 'materializing') return 80;
-  if (phase === 'fetching') return 55;
-  return 30;
-}
-
 export function GDriveLiveActivityStrip({
   t,
   isScanning,
@@ -42,9 +39,9 @@ export function GDriveLiveActivityStrip({
   liveScannedCount = 0,
   showLiveScanFeed,
   onToggleLiveScanFeed,
-  onAbortScan,
   gdriveTotalCount = 0,
   gdriveSyncedCount = 0,
+  gdrivePendingCount = 0,
   gdriveCurrentSyncFile,
   gdriveCurrentSyncSpeedBps = 0,
   gdriveActiveTasks = [],
@@ -58,7 +55,7 @@ export function GDriveLiveActivityStrip({
 
   if (isScanning) {
     const filesFound = (gdriveScanInfo?.filesFound || liveScannedCount || 0).toLocaleString();
-    const pct = getScanProgressPct(gdriveScanPhase);
+    const pct = getScanPhaseProgress(gdriveScanPhase);
     const currentFolder = gdriveScanInfo?.currentFolder;
 
     return (
@@ -104,19 +101,18 @@ export function GDriveLiveActivityStrip({
               <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
             </svg>
           </button>
-          <button
-            type="button"
-            onClick={onAbortScan}
-            className="px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/25 font-semibold transition-colors cursor-pointer"
-          >
-            {t('gdriveScanStop')}
-          </button>
         </div>
       </div>
     );
   }
 
-  const pct = gdriveTotalCount > 0 ? Math.min(100, Math.round((gdriveSyncedCount / gdriveTotalCount) * 100)) : 0;
+  const remainingCount = Math.max(gdrivePendingCount, Math.max(0, gdriveTotalCount - gdriveSyncedCount));
+  const pct = computeSyncProgressPercent({
+    syncedCount: gdriveSyncedCount,
+    totalCount: gdriveTotalCount,
+    pendingCount: remainingCount,
+    activeCount,
+  });
   const speedText = formatSpeed(gdriveCurrentSyncSpeedBps);
 
   return (
@@ -173,7 +169,9 @@ export function GDriveLiveActivityStrip({
               />
             </div>
             <span className="font-semibold text-[var(--gd-primary)] tabular-nums whitespace-nowrap">
-              {t('gdriveLiveSyncPercent', { percent: pct })}
+              {remainingCount > 0
+                ? t('gdriveLiveSyncPercentRemaining', { percent: pct, remaining: remainingCount.toLocaleString() })
+                : t('gdriveLiveSyncPercent', { percent: pct })}
             </span>
           </div>
         )}

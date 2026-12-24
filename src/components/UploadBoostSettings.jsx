@@ -7,6 +7,7 @@ import { TooltipButton } from './TooltipButton';
 import { IconChevronDown, IconRefresh, IconTrash } from './DriveIcons';
 import { formatSize } from '../utils/format';
 import { formatTelegramUsername } from '../utils/accountDisplay';
+import { formatBotLastError } from '../utils/botErrorDisplay';
 
 const boostApi = window.televault?.uploadBoost;
 
@@ -466,7 +467,12 @@ export function UploadBoostSettings() {
                           </span>
                         </div>
                         {bot.lastError && (
-                          <div className="text-[11px] text-red-500 truncate mt-0.5">{bot.lastError}</div>
+                          <div
+                            className="text-[11px] text-red-500 leading-snug mt-0.5 break-words"
+                            title={bot.lastError}
+                          >
+                            {formatBotLastError(bot.lastError, t)}
+                          </div>
                         )}
                       </div>
                     </div>

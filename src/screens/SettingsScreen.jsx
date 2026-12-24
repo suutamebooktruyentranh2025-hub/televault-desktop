@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { IconFolder, IconLogout } from '../components/DriveIcons';
+import { IconFolder, IconLogout, IconTrash } from '../components/DriveIcons';
 import { SettingsSelect } from '../components/SettingsSelect';
 import { InitialSyncDialog } from '../components/InitialSyncDialog';
 import { useI18n } from '../context/I18nContext';
@@ -11,6 +11,7 @@ import { UpdateChecker } from '../components/updater/UpdateChecker';
 import { ThemeCardPicker } from '../components/ThemeCardPicker';
 import { UploadBoostSettings } from '../components/UploadBoostSettings';
 import { formatTelegramUsername } from '../utils/accountDisplay';
+import { buildConcurrentTransferOptions } from '../utils/transferConcurrency';
 
 const settingsApi = window.televault?.settings;
 const sessionApi = window.televault?.session;
@@ -74,6 +75,7 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
     return localStorage.getItem('televault_auto_check_update') !== 'false';
   });
   const [maxConcurrent, setMaxConcurrent] = useState(2);
+  const [enabledBotCount, setEnabledBotCount] = useState(0);
   const [cacheGb, setCacheGb] = useState(2);
   const [autoResume, setAutoResume] = useState(true);
   const [saveAsDir, setSaveAsDir] = useState('');
@@ -110,10 +112,28 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
       setSyncEnabled(syncConfig.syncEnabled || false);
       setSyncVaultFolder(syncConfig.syncVaultFolder || '/Sync/');
     }
+    const boostRes = await window.televault?.uploadBoost?.getState?.();
+    if (boostRes?.ok) {
+      const activeBots = Array.isArray(boostRes.bots)
+        ? boostRes.bots.filter((b) => b.enabled !== false).length
+        : 0;
+      setEnabledBotCount(activeBots);
+    }
   }, []);
 
   useEffect(() => {
     void load();
+    const unsubBoost = window.televault?.uploadBoost?.onChanged?.(() => {
+      void window.televault?.uploadBoost?.getState?.().then((boostRes) => {
+        if (boostRes?.ok) {
+          const activeBots = Array.isArray(boostRes.bots)
+            ? boostRes.bots.filter((b) => b.enabled !== false).length
+            : 0;
+          setEnabledBotCount(activeBots);
+        }
+      });
+    });
+    return () => unsubBoost?.();
   }, [load]);
 
   async function save(partial) {
@@ -209,6 +229,13 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
     }
   }
 
+  async function handleRemoveAccount() {
+    const name = account?.name || t('defaultUserName');
+    if (await confirm(t('removeAccountConfirm', { name }))) {
+      void sessionApi?.removeAccount?.();
+    }
+  }
+
   const tabs = [
     {
       id: 'appearance',
@@ -252,7 +279,7 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)]">
       {/* Unified h-9 Header Bar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-[var(--gd-surface)] px-4 pb-3 pt-1">
-        <div className="flex items-center gap-1.5 text-xs overflow-x-auto">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -260,7 +287,7 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
-                className={`h-9 px-3.5 rounded-xl border transition-all cursor-pointer inline-flex items-center gap-2 whitespace-nowrap ${
+                className={`h-9 px-3.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-2 whitespace-nowrap ${
                   active
                     ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
                     : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
@@ -272,63 +299,43 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
             );
           })}
         </div>
-
-        {/* Account & Version Pill */}
-        <div className="hidden lg:inline-flex items-center gap-2 h-9 px-3 rounded-xl bg-[var(--gd-bg)] border border-[var(--gd-border)] text-xs text-[var(--gd-text-secondary)] shrink-0">
-          <span className="h-5 w-5 rounded-full bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-bold inline-flex items-center justify-center text-[11px]">
-            {account?.name ? account.name.charAt(0).toUpperCase() : 'U'}
-          </span>
-          <span
-            className="font-medium text-[var(--gd-text)] max-w-[140px] truncate"
-            onMouseEnter={handleConditionalTitle(account?.name || t('defaultUserName'))}
-          >
-            {account?.name || t('defaultUserName')}
-          </span>
-          {accountUsername && (
-            <span
-              className="text-[var(--gd-text-secondary)] max-w-[120px] truncate"
-              onMouseEnter={handleConditionalTitle(accountUsername)}
-            >
-              {accountUsername}
-            </span>
-          )}
-          {appVersion && (
-            <span className="font-mono text-[11px] opacity-80">v{appVersion}</span>
-          )}
-        </div>
       </div>
 
       {/* Scrollable Full-Width Tab Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
         {activeTab === 'appearance' && (
           <div className="space-y-4">
-            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-4 shadow-xs">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text-secondary)] mb-3">
-                {t('settingsSectionAppearance')}
-              </h2>
-              <div className="gd-settings-appearance-grid">
-                <SettingsSelect
-                  value={locale}
-                  onChange={(v) => {
-                    setLocale(v);
-                    void save({ locale: v });
-                  }}
-                  options={[
-                    { value: 'vi', label: 'Tiếng Việt' },
-                    { value: 'en', label: 'English' },
-                  ]}
-                />
-                <SettingsSelect
-                  value={theme}
-                  onChange={(v) => {
-                    setTheme(v);
-                    void save({ theme: v });
-                  }}
-                  options={[
-                    { value: 'light', label: t('settingsThemeLight') },
-                    { value: 'dark', label: t('settingsThemeDark') },
-                  ]}
-                />
+            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
+              <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
+                  {t('settingsSectionAppearance')}
+                </h2>
+              </div>
+              <div className="p-4">
+                <div className="gd-settings-appearance-grid">
+                  <SettingsSelect
+                    value={locale}
+                    onChange={(v) => {
+                      setLocale(v);
+                      void save({ locale: v });
+                    }}
+                    options={[
+                      { value: 'vi', label: 'Tiếng Việt' },
+                      { value: 'en', label: 'English' },
+                    ]}
+                  />
+                  <SettingsSelect
+                    value={theme}
+                    onChange={(v) => {
+                      setTheme(v);
+                      void save({ theme: v });
+                    }}
+                    options={[
+                      { value: 'light', label: t('settingsThemeLight') },
+                      { value: 'dark', label: t('settingsThemeDark') },
+                    ]}
+                  />
+                </div>
               </div>
             </div>
 
@@ -361,18 +368,33 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                     />
                   </div>
                 </SettingsField>
-                <SettingsField title={t('settingsConcurrent')}>
-                  <SettingsSelect
-                    value={String(maxConcurrent)}
-                    onChange={(v) => {
-                      const n = Number(v);
-                      setMaxConcurrent(n);
-                      void save({ maxConcurrentTransfers: n });
-                    }}
-                    options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: String(n) }))}
-                  />
-                </SettingsField>
-                <SettingsField title={t('settingsCache')}>
+                {(() => {
+                  const { options: concurrentOptions, dynamicMax } = buildConcurrentTransferOptions({
+                    enabledBotCount,
+                    currentValue: maxConcurrent,
+                  });
+                  return (
+                    <SettingsField
+                      title={t('settingsConcurrent')}
+                      hint={
+                        enabledBotCount > 5
+                          ? t('settingsConcurrentBotHint', { max: dynamicMax, bots: enabledBotCount })
+                          : undefined
+                      }
+                    >
+                      <SettingsSelect
+                        value={String(maxConcurrent)}
+                        onChange={(v) => {
+                          const n = Number(v);
+                          setMaxConcurrent(n);
+                          void save({ maxConcurrentTransfers: n });
+                        }}
+                        options={concurrentOptions}
+                      />
+                    </SettingsField>
+                  );
+                })()}
+                <SettingsField title={t('settingsCache')} hint={t('settingsCacheHint')}>
                   <SettingsSelect
                     value={String(cacheGb)}
                     onChange={(v) => {
@@ -383,7 +405,7 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                     options={[1, 2, 5, 10].map((n) => ({ value: String(n), label: `${n} GB` }))}
                   />
                 </SettingsField>
-                <SettingsField title={t('settingsSaveAs')}>
+                <SettingsField title={t('settingsSaveAs')} hint={t('settingsSaveAsHint')}>
                   <div className="gd-settings-path-row">
                     <div className="gd-settings-path-field">{saveAsDir}</div>
                     <div className="relative group/tip">
@@ -475,60 +497,65 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                   {t('settingsSectionBackup')}
                 </h2>
               </div>
-              <div>
-                <SettingsField title={t('settingsSectionBackup')} hint={t('settingsBackupHint')}>
-                  <div className="flex flex-col gap-3">
-                    <label className="flex items-start gap-2 text-sm text-[var(--gd-text)]">
-                      <input
-                        type="checkbox"
-                        className="mt-1"
-                        checked={include_sessions}
-                        onChange={(e) => setIncludeSessions(e.target.checked)}
-                        disabled={backup_busy}
-                      />
-                      <span>
-                        <span className="font-medium">{t('settingsBackupIncludeSessions')}</span>
-                        <span className="mt-1 block text-xs text-[var(--gd-text-secondary)]">
-                          {t('settingsBackupIncludeSessionsHint')}
-                        </span>
+              <div className="p-4 space-y-3">
+                <p className="text-xs text-[var(--gd-text-secondary)]">
+                  {t('settingsBackupHint')}
+                </p>
+                <div className="flex flex-col gap-3">
+                  <label className="flex items-start gap-2 text-sm text-[var(--gd-text)]">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={include_sessions}
+                      onChange={(e) => setIncludeSessions(e.target.checked)}
+                      disabled={backup_busy}
+                    />
+                    <span>
+                      <span className="font-medium">{t('settingsBackupIncludeSessions')}</span>
+                      <span className="mt-1 block text-xs text-[var(--gd-text-secondary)]">
+                        {t('settingsBackupIncludeSessionsHint')}
                       </span>
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className="h-9 rounded-xl border border-[var(--gd-border)] px-3.5 text-xs font-semibold text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] disabled:opacity-50 cursor-pointer transition-colors"
-                        onClick={() => void handleExportBackup()}
-                        disabled={backup_busy}
-                      >
-                        {t('settingsBackupExport')}
-                      </button>
-                      <button
-                        type="button"
-                        className="h-9 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20 disabled:opacity-50 cursor-pointer transition-colors"
-                        onClick={() => void handleImportBackup()}
-                        disabled={backup_busy}
-                      >
-                        {t('settingsBackupImport')}
-                      </button>
-                    </div>
+                    </span>
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="h-9 rounded-xl border border-[var(--gd-border)] px-3.5 text-xs font-semibold text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] disabled:opacity-50 cursor-pointer transition-colors"
+                      onClick={() => void handleExportBackup()}
+                      disabled={backup_busy}
+                    >
+                      {t('settingsBackupExport')}
+                    </button>
+                    <button
+                      type="button"
+                      className="h-9 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20 disabled:opacity-50 cursor-pointer transition-colors"
+                      onClick={() => void handleImportBackup()}
+                      disabled={backup_busy}
+                    >
+                      {t('settingsBackupImport')}
+                    </button>
                   </div>
-                </SettingsField>
+                </div>
               </div>
             </div>
 
-            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-4 shadow-xs space-y-3">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
-                {t('updateModalTitle')}
-              </h2>
-              <UpdateChecker
-                currentVersion={appVersion}
-                onOpenUpdateModal={onOpenUpdateModal}
-                autoCheckEnabled={autoCheckUpdate}
-                onToggleAutoCheck={(val) => {
-                  setAutoCheckUpdate(val);
-                  localStorage.setItem('televault_auto_check_update', val ? 'true' : 'false');
-                }}
-              />
+            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
+              <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
+                  {t('updateModalTitle')}
+                </h2>
+              </div>
+              <div className="p-4">
+                <UpdateChecker
+                  currentVersion={appVersion}
+                  onOpenUpdateModal={onOpenUpdateModal}
+                  autoCheckEnabled={autoCheckUpdate}
+                  onToggleAutoCheck={(val) => {
+                    setAutoCheckUpdate(val);
+                    localStorage.setItem('televault_auto_check_update', val ? 'true' : 'false');
+                  }}
+                />
+              </div>
             </div>
           </div>
         )}
@@ -574,22 +601,36 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-semibold text-red-600 dark:text-red-400 border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 rounded-xl transition-colors cursor-pointer shrink-0"
-                  onClick={() => void handleSignOutTelegram()}
-                >
-                  <IconLogout className="h-4 w-4" />
-                  <span>{t('signOutTelegram')}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-semibold text-red-600 dark:text-red-400 border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 rounded-xl transition-colors cursor-pointer shrink-0"
+                    onClick={() => void handleSignOutTelegram()}
+                  >
+                    <IconLogout className="h-4 w-4" />
+                    <span>{t('signOutTelegram')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-semibold text-[var(--gd-text-secondary)] border border-[var(--gd-border)] hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 rounded-xl transition-colors cursor-pointer shrink-0"
+                    onClick={() => void handleRemoveAccount()}
+                  >
+                    <IconTrash className="h-4 w-4" />
+                    <span>{t('removeAccount')}</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-4 shadow-xs space-y-3">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
-                {t('contactAdminHeading')}
-              </h2>
-              <AdminContactLinks />
+            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
+              <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
+                  {t('contactAdminHeading')}
+                </h2>
+              </div>
+              <div className="p-4">
+                <AdminContactLinks />
+              </div>
             </div>
           </div>
         )}

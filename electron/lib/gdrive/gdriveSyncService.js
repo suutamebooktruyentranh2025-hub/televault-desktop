@@ -284,6 +284,7 @@ class GDriveSyncService {
     this._sharedDb = nextSharedDb;
     this._sharedDbChatId = effectiveChatId || null;
     this.db = nextSharedDb || accountDb;
+    this.db?.gdriveSyncQueueReleaseAllRunning?.();
     this.vault = nextVault;
     this.auth?.setDb?.(this.db);
     this._refreshStateFromActiveDb();

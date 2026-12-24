@@ -181,16 +181,18 @@ function registerSessionHandlers(ctx) {
 
   /** @type {TelegramCoordinator} */
   let telegram;
+  const MAX_CONCURRENT_HARD_CAP = 20;
 
   function computeDesiredGDriveConcurrency() {
     const rawSetting = Number(telegram?.db?.getSetting?.('max_concurrent_transfers', '2') || 2);
-    const setting = Math.max(1, Math.min(5, Number.isFinite(rawSetting) ? rawSetting : 2));
     const enabledBots = botPoolStore.isEnabled()
       ? botPoolStore.getPublicBots().filter((b) => b.enabled !== false).length
       : 0;
+    const upperBound = Math.max(5, Math.min(MAX_CONCURRENT_HARD_CAP, enabledBots));
+    const setting = Math.max(1, Math.min(upperBound, Number.isFinite(rawSetting) ? rawSetting : 2));
     if (enabledBots >= 2) {
-      const maxConcurrency = Math.max(setting, Math.min(5, enabledBots));
-      const initialConcurrency = Math.min(5, Math.max(setting, enabledBots));
+      const maxConcurrency = Math.max(setting, Math.min(MAX_CONCURRENT_HARD_CAP, enabledBots));
+      const initialConcurrency = Math.min(MAX_CONCURRENT_HARD_CAP, Math.max(setting, enabledBots));
       return { maxConcurrency, initialConcurrency };
     }
     return { maxConcurrency: Math.max(3, setting), initialConcurrency: setting };
@@ -307,6 +309,9 @@ function registerSessionHandlers(ctx) {
         void botUploadPool.syncClients().catch((err) => {
           console.warn('[BotUploadPool] syncClients failed:', err?.message || err);
         });
+        if (telegram?.queue) {
+          telegram.queue.setMaxConcurrent(computeDesiredGDriveConcurrency().maxConcurrency);
+        }
       }
       await runLifecycle(() => ensureBackgroundServicesStarted());
       safeBroadcast('uploadBoost:changed', {});
@@ -401,8 +406,12 @@ function registerSessionHandlers(ctx) {
     rotateAccountNow: () => triggerAccountRotation({ reason: 'manual', markCurrentCooldown: false }),
     onBoostChanged: () => {
       const desired = computeDesiredGDriveConcurrency();
-      if (botPoolStore.isEnabled() && telegram?.queue) {
-        telegram.queue.setMaxConcurrent(desired.maxConcurrency);
+      if (telegram?.queue) {
+        const baseSetting = Number(telegram?.db?.getSetting?.('max_concurrent_transfers', '2') || 2);
+        const targetQueueMax = botPoolStore.isEnabled()
+          ? Math.max(baseSetting, desired.maxConcurrency)
+          : Math.max(1, Math.min(5, baseSetting));
+        telegram.queue.setMaxConcurrent(targetQueueMax);
       }
       gdriveSyncService?.syncConcurrency?.();
       safeBroadcast('uploadBoost:changed', {});
@@ -629,6 +638,44 @@ function registerSessionHandlers(ctx) {
     phase = 'telegramApiSetup';
     authError = null;
     await recomputePhase();
+    return buildState();
+  });
+
+  ipcMain.handle('session:removeAccount', async (_evt, accountId) => {
+    const targetId = accountId || accountManager.getActiveAccountId();
+    if (!targetId || !accountManager.getAccount(targetId)) {
+      return buildState();
+    }
+    const isRemovingActive = targetId === accountManager.getActiveAccountId();
+    if (isRemovingActive) {
+      await runLifecycle(() => stopBackgroundServices());
+      await telegram.logOutTelegram(null).catch(() => {});
+      await telegram.shutdown();
+      uploadHealthMonitor.reset();
+    }
+    accountManager.deleteAccount(targetId);
+    tgApiStore.clear({ userDataPath: ctx.userDataPath, userId: targetId });
+    accountManager.removeAccountData(targetId);
+    accountRotationManager.removeAccount?.(targetId);
+    if (isRemovingActive) {
+      telegram.userDataPath = getActiveUserDataPath();
+      telegramApi = null;
+      authError = null;
+      const nextActiveId = accountManager.getActiveAccountId();
+      if (nextActiveId) {
+        phase = 'booting';
+        await recomputePhase();
+        if (telegramApi) {
+          await maybeStartTelegram();
+        }
+        await recomputePhase();
+      } else {
+        phase = 'telegramApiSetup';
+        await recomputePhase();
+      }
+    }
+    broadcastState();
+    safeBroadcast('uploadBoost:changed', {});
     return buildState();
   });
 

@@ -1,9 +1,10 @@
-import React from 'react';
-import { IconClose, IconFolder } from '../../../components/DriveIcons';
+import React, { useMemo } from 'react';
+import { IconFolder } from '../../../components/DriveIcons';
+import { getSelectionSummary, toggleSelectAll } from '../../../utils/gdriveSelection';
 
 export function GDriveHistoryTab({
   t,
-  gdriveRecentSynced,
+  gdriveRecentSynced = [],
   selectedHistoryIds,
   setSelectedHistoryIds,
   visibleHistoryCount,
@@ -12,6 +13,11 @@ export function GDriveHistoryTab({
   applyHistorySelection,
   handleSelectionClick,
 }) {
+  const selectionSummary = useMemo(
+    () => getSelectionSummary(selectedHistoryIds, gdriveRecentSynced, (item) => item.driveFileId),
+    [selectedHistoryIds, gdriveRecentSynced],
+  );
+
   return (
     <div className="h-full flex flex-col">
       {gdriveRecentSynced.length === 0 ? (
@@ -19,76 +25,40 @@ export function GDriveHistoryTab({
           {t('gdriveRecentSyncedEmpty')}
         </div>
       ) : (
-        <div className={`flex-1 overflow-y-auto ${selectedHistoryIds.size > 0 ? 'gd-list-has-selection' : ''}`}>
-          {selectedHistoryIds.size > 0 && (
-            <div className="shrink-0 bg-[var(--gd-surface)] border-b border-[var(--gd-border)] p-2 flex items-center justify-between text-xs shadow-sm sticky top-0 z-10">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-[var(--gd-primary)]">
-                  {t('gdriveSelectedFilesCount', { n: selectedHistoryIds.size })}
-                </span>
-                <button
-                  type="button"
-                  className="px-2 py-1 text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:underline"
-                  onClick={() => {
-                    setSelectedHistoryIds(new Set());
-                    lastSelectedHistoryRef.current = null;
-                  }}
-                >
-                  {t('gdriveBtnDeselect')}
-                </button>
-              </div>
-              <button
-                type="button"
-                className="px-3 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-500 rounded font-medium flex items-center gap-1 transition-colors"
-                onClick={() => {
-                  for (const id of selectedHistoryIds) {
-                    window.televault?.gdrive?.removeHistoryItem(id);
-                  }
-                  setSelectedHistoryIds(new Set());
-                }}
-              >
-                <IconClose className="h-4 w-4" />
-                {t('gdriveBtnDeleteSelected')}
-              </button>
-            </div>
-          )}
+        <div className={`flex-1 overflow-y-auto ${selectionSummary.selectedCount > 0 ? 'gd-list-has-selection' : ''}`}>
           <table className="w-full table-fixed border-collapse text-sm">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-[var(--gd-surface)]">
               <tr className="border-b border-[var(--gd-border)] text-left text-xs font-medium text-[var(--gd-text-secondary)]">
-                <th className="w-10 px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                <th className="w-10 px-3 py-1.5" onClick={(e) => e.stopPropagation()}>
                   <input
                     type="checkbox"
                     className="cursor-pointer accent-[var(--gd-primary)] align-middle"
-                    checked={gdriveRecentSynced.length > 0 && selectedHistoryIds.size === gdriveRecentSynced.length}
+                    checked={selectionSummary.allSelected}
                     ref={(el) => {
                       if (el) {
-                        el.indeterminate = selectedHistoryIds.size > 0 && selectedHistoryIds.size < gdriveRecentSynced.length;
+                        el.indeterminate = selectionSummary.someSelected;
                       }
                     }}
                     onChange={() => {
-                      if (selectedHistoryIds.size === gdriveRecentSynced.length) {
-                        setSelectedHistoryIds(new Set());
-                        if (lastSelectedHistoryRef) lastSelectedHistoryRef.current = null;
-                      } else {
-                        const allIds = gdriveRecentSynced.map((item) => item.driveFileId);
-                        setSelectedHistoryIds(new Set(allIds));
-                      }
+                      const next = toggleSelectAll(selectedHistoryIds, gdriveRecentSynced, (item) => item.driveFileId);
+                      setSelectedHistoryIds(next);
+                      if (next.size === 0 && lastSelectedHistoryRef) lastSelectedHistoryRef.current = null;
                     }}
-                    title={selectedHistoryIds.size === gdriveRecentSynced.length ? t('gdriveBtnDeselect') : t('gdriveBtnSelectAll')}
+                    title={selectionSummary.allSelected ? t('gdriveBtnDeselect') : t('gdriveBtnSelectAll')}
                     aria-label={t('gdriveBtnSelectAll')}
                   />
                 </th>
-                <th className="px-3 py-2 min-w-0">{t('gdriveColFileName')}</th>
-                <th className="w-24 px-3 py-2 text-right whitespace-nowrap">{t('gdriveColSize')}</th>
-                <th className="w-36 px-3 py-2 whitespace-nowrap">{t('gdriveSyncErrorColTime')}</th>
-                <th className="w-16 px-3 py-2 text-center whitespace-nowrap">{t('gdriveColStatus')}</th>
-                <th className="w-14 px-2 py-2" aria-hidden />
+                <th className="px-3 py-1.5 min-w-0">{t('gdriveColFileName')}</th>
+                <th className="w-24 px-3 py-1.5 text-right whitespace-nowrap">{t('gdriveColSize')}</th>
+                <th className="w-36 px-3 py-1.5 whitespace-nowrap">{t('gdriveSyncErrorColTime')}</th>
+                <th className="w-16 px-3 py-1.5 text-center whitespace-nowrap">{t('gdriveColStatus')}</th>
+                <th className="w-14 px-2 py-1.5" aria-hidden />
               </tr>
             </thead>
             <tbody>
               {gdriveRecentSynced.slice(0, visibleHistoryCount).map((item, idx) => (
-                <tr 
-                  key={item.driveFileId ? `${item.driveFileId}-${idx}` : idx} 
+                <tr
+                  key={item.driveFileId ? `${item.driveFileId}-${idx}` : idx}
                   className={`gd-row border-b border-[var(--gd-border)] cursor-pointer hover:bg-[var(--gd-hover)] transition-colors ${selectedHistoryIds.has(item.driveFileId) ? 'selected' : ''}`}
                   onMouseDown={(e) => {
                     if (e.shiftKey || e.ctrlKey || e.metaKey) {
@@ -96,14 +66,14 @@ export function GDriveHistoryTab({
                     }
                   }}
                   onClick={(e) => {
-                    const orderedKeys = gdriveRecentSynced.slice(0, visibleHistoryCount).map(i => i.driveFileId);
+                    const orderedKeys = gdriveRecentSynced.slice(0, visibleHistoryCount).map((i) => i.driveFileId);
                     handleSelectionClick(e, item.driveFileId, orderedKeys, applyHistorySelection);
                   }}
                 >
                   <td className="w-10 px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
-                      className="gd-row-checkbox"
+                      className="gd-row-checkbox cursor-pointer accent-[var(--gd-primary)] align-middle"
                       checked={selectedHistoryIds.has(item.driveFileId)}
                       onChange={() => applyHistorySelection(item.driveFileId, { additive: true, range: false })}
                     />
@@ -137,7 +107,7 @@ export function GDriveHistoryTab({
                     <div className="gd-row-actions justify-end shrink-0">
                       <button
                         type="button"
-                        className="gd-row-action"
+                        className="gd-row-action cursor-pointer"
                         onClick={() => {
                           const vaultDir = item.vaultPath.substring(0, item.vaultPath.lastIndexOf('/'));
                           window.dispatchEvent(new CustomEvent('gd-navigate', { detail: vaultDir + '/' }));
@@ -156,7 +126,7 @@ export function GDriveHistoryTab({
             <div className="p-3 flex justify-center">
               <button
                 type="button"
-                className="px-4 py-2 text-xs font-medium text-[var(--gd-primary)] border border-[var(--gd-primary)] rounded hover:bg-[var(--gd-primary-light)]/10 transition-colors"
+                className="px-4 py-2 text-xs font-medium text-[var(--gd-primary)] border border-[var(--gd-primary)] rounded hover:bg-[var(--gd-primary-light)]/10 transition-colors cursor-pointer"
                 onClick={() => setVisibleHistoryCount((c) => c + 50)}
               >
                 {t('gdriveShowMore')}

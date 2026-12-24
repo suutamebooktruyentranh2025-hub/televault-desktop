@@ -178,7 +178,7 @@ export function GDriveFolderDetail({
   return (
     <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden bg-[var(--gd-surface)]">
       {/* Unified Toolbar */}
-      <div className="flex min-h-[44px] shrink-0 items-center justify-between gap-2.5 bg-[var(--gd-surface)] px-3.5 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 bg-[var(--gd-surface)] px-3 py-1.5 border-b border-[var(--gd-border)]/60">
         {/* Left: Back (if not root) + Status Filter */}
         <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
           {selectedFolderId !== 'root' && selectedFolderPath?.length > 1 && (
@@ -233,7 +233,7 @@ export function GDriveFolderDetail({
             <tr>
               <th
                 onClick={() => handleSort('name')}
-                className="px-3.5 py-2.5 cursor-pointer hover:text-[var(--gd-text)] select-none bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)]"
+                className="px-3.5 py-1.5 cursor-pointer hover:text-[var(--gd-text)] select-none bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)]"
               >
                 <div className="flex items-center gap-1.5">
                   <span>{t('gdriveCacheColName')}</span>
@@ -244,7 +244,7 @@ export function GDriveFolderDetail({
               </th>
               <th
                 onClick={() => handleSort('size')}
-                className="px-3 py-2.5 cursor-pointer hover:text-[var(--gd-text)] select-none text-right w-28 bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)]"
+                className="px-3 py-1.5 cursor-pointer hover:text-[var(--gd-text)] select-none text-right w-28 bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)]"
               >
                 <div className="flex items-center justify-end gap-1.5">
                   <span>{t('gdriveCacheColSize')}</span>
@@ -255,7 +255,7 @@ export function GDriveFolderDetail({
               </th>
               <th
                 onClick={() => handleSort('modified_time')}
-                className="px-3 py-2.5 cursor-pointer hover:text-[var(--gd-text)] select-none hidden md:table-cell w-36 bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)]"
+                className="px-3 py-1.5 cursor-pointer hover:text-[var(--gd-text)] select-none hidden md:table-cell w-36 bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)]"
               >
                 <div className="flex items-center gap-1.5">
                   <span>{t('gdriveCacheColMtime')}</span>
@@ -266,7 +266,7 @@ export function GDriveFolderDetail({
               </th>
               <th
                 onClick={() => handleSort('status')}
-                className="px-3 py-2.5 cursor-pointer hover:text-[var(--gd-text)] select-none w-32 text-center bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)]"
+                className="px-3 py-1.5 cursor-pointer hover:text-[var(--gd-text)] select-none w-32 text-center bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)]"
               >
                 <div className="flex items-center justify-center gap-1.5">
                   <span>{t('gdriveCacheColStatus')}</span>
@@ -275,7 +275,7 @@ export function GDriveFolderDetail({
                   )}
                 </div>
               </th>
-              <th className="px-3 py-2.5 text-right select-none whitespace-nowrap w-[80px] bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)]">
+              <th className="px-3 py-1.5 text-right select-none whitespace-nowrap w-[80px] bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)]">
                 {t('gdriveCacheColActions')}
               </th>
             </tr>

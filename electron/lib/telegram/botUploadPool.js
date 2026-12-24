@@ -466,6 +466,7 @@ class BotUploadPool {
       }
       if (canPost) {
         worker.inaccessibleChats.delete(numericId);
+        worker.lastError = null;
       }
     }
 

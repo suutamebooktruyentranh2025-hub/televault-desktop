@@ -165,7 +165,10 @@ function registerGDriveHandlers(ipcMain, ctx) {
   let repairing = false;
   ipcMain.handle('gdrive:repairPaths', async (_evt, token) => {
     const svc = ctx.getGDriveSyncService();
-    if (!svc?.vault || svc._syncInProgress || repairing) return { busy: true };
+    if (!svc) return { skipped: true, reason: 'service_unavailable' };
+    if (!svc.vault) return { skipped: true, reason: 'vault_not_ready' };
+    if (repairing) return { busy: true, reason: 'repairing' };
+    if (svc._syncInProgress) return { busy: true, reason: 'sync_in_progress' };
     const plan = planRepairs(svc);
     const digest = createHash('sha256')
       .update(JSON.stringify([ctx.getActiveAccountId?.(), svc.vault.chatId, plan.items]))
@@ -263,15 +266,17 @@ function registerGDriveHandlers(ipcMain, ctx) {
   ipcMain.handle('gdrive:removeQueueBatch', async (_evt, { driveFileIds }) => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'Service not available' };
+    const ids = Array.isArray(driveFileIds) ? [...new Set(driveFileIds.filter(Boolean))] : [];
+    if (ids.length === 0) return { ok: true, removedCount: 0 };
     if (typeof svc.removeQueueBatch === 'function') {
-      svc.removeQueueBatch(driveFileIds);
+      svc.removeQueueBatch(ids);
     } else {
-      for (const id of driveFileIds || []) {
+      for (const id of ids) {
         svc.removeQueueItem(id);
       }
     }
     broadcastGDriveChanged();
-    return { ok: true };
+    return { ok: true, removedCount: ids.length };
   });
 
   ipcMain.handle('gdrive:clearQueue', async () => {
@@ -465,12 +470,44 @@ function registerGDriveHandlers(ipcMain, ctx) {
     return { ok: true };
   });
 
+  ipcMain.handle('gdrive:removeErrorsBatch', (_evt, { driveFileIds }) => {
+    const svc = ctx.getGDriveSyncService();
+    if (!svc) return { ok: false, error: 'Service not available' };
+    const ids = Array.isArray(driveFileIds) ? [...new Set(driveFileIds.filter(Boolean))] : [];
+    if (ids.length === 0) return { ok: true, removedCount: 0 };
+    if (typeof svc.db.gdriveSyncErrorsRemoveBatch === 'function') {
+      svc.db.gdriveSyncErrorsRemoveBatch(ids);
+    } else {
+      for (const id of ids) {
+        svc.db.gdriveSyncErrorRemove(id);
+      }
+    }
+    broadcastGDriveChanged();
+    return { ok: true, removedCount: ids.length };
+  });
+
   ipcMain.handle('gdrive:removeHistoryItem', (_evt, { driveFileId }) => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false };
     svc.db.gdriveManifestDelete(driveFileId);
     broadcastGDriveChanged();
     return { ok: true };
+  });
+
+  ipcMain.handle('gdrive:removeHistoryBatch', (_evt, { driveFileIds }) => {
+    const svc = ctx.getGDriveSyncService();
+    if (!svc) return { ok: false, error: 'Service not available' };
+    const ids = Array.isArray(driveFileIds) ? [...new Set(driveFileIds.filter(Boolean))] : [];
+    if (ids.length === 0) return { ok: true, removedCount: 0 };
+    if (typeof svc.db.gdriveManifestDeleteBatch === 'function') {
+      svc.db.gdriveManifestDeleteBatch(ids);
+    } else {
+      for (const id of ids) {
+        svc.db.gdriveManifestDelete(id);
+      }
+    }
+    broadcastGDriveChanged();
+    return { ok: true, removedCount: ids.length };
   });
 
   ipcMain.handle('gdrive:getSyncTargets', async () => {

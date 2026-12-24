@@ -1,9 +1,9 @@
-import React from 'react';
-import { IconClose } from '../../../components/DriveIcons';
+import React, { useMemo } from 'react';
+import { getSelectionSummary, toggleSelectAll } from '../../../utils/gdriveSelection';
 
 export function GDriveErrorsTab({
   t,
-  gdriveErrors,
+  gdriveErrors = [],
   selectedErrorIds,
   setSelectedErrorIds,
   visibleErrorsCount,
@@ -12,8 +12,12 @@ export function GDriveErrorsTab({
   applyErrorSelection,
   handleSelectionClick,
   handleRetryFile,
-  handleRetryErrors,
 }) {
+  const selectionSummary = useMemo(
+    () => getSelectionSummary(selectedErrorIds, gdriveErrors, (item) => item.driveFileId),
+    [selectedErrorIds, gdriveErrors],
+  );
+
   return (
     <div className="h-full flex flex-col">
       {gdriveErrors.length === 0 ? (
@@ -21,96 +25,40 @@ export function GDriveErrorsTab({
           {t('gdriveSyncErrorsEmpty')}
         </div>
       ) : (
-        <div className={`flex-1 overflow-y-auto ${selectedErrorIds.size > 0 ? 'gd-list-has-selection' : ''}`}>
-          {selectedErrorIds.size > 0 && (
-            <div className="shrink-0 bg-[var(--gd-surface)] border-b border-[var(--gd-border)] p-2 flex items-center justify-between text-xs shadow-sm sticky top-0 z-10">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-[var(--gd-primary)]">
-                  {t('gdriveSelectedFilesCount', { n: selectedErrorIds.size })}
-                </span>
-                <button
-                  type="button"
-                  className="px-2 py-1 text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:underline"
-                  onClick={() => {
-                    setSelectedErrorIds(new Set());
-                    lastSelectedErrorRef.current = null;
-                  }}
-                >
-                  {t('gdriveBtnDeselect')}
-                </button>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="px-3 py-1 bg-[#0066cc]/10 hover:bg-[#0066cc]/20 text-[#0066cc] rounded font-medium flex items-center gap-1 transition-colors"
-                  onClick={() => {
-                    const ids = Array.from(selectedErrorIds);
-                    if (typeof handleRetryErrors === 'function') {
-                      handleRetryErrors(ids);
-                    } else {
-                      for (const id of ids) {
-                        handleRetryFile(id);
-                      }
-                    }
-                    setSelectedErrorIds(new Set());
-                    if (lastSelectedErrorRef) lastSelectedErrorRef.current = null;
-                  }}
-                >
-                  {t('gdriveBtnRetrySelected')}
-                </button>
-                <button
-                  type="button"
-                  className="px-3 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-500 rounded font-medium flex items-center gap-1 transition-colors"
-                  onClick={() => {
-                    for (const id of selectedErrorIds) {
-                      window.televault?.gdrive?.removeErrorItem(id);
-                    }
-                    setSelectedErrorIds(new Set());
-                  }}
-                >
-                  <IconClose className="h-4 w-4" />
-                  {t('gdriveBtnDeleteSelected')}
-                </button>
-              </div>
-            </div>
-          )}
+        <div className={`flex-1 overflow-y-auto ${selectionSummary.selectedCount > 0 ? 'gd-list-has-selection' : ''}`}>
           <table className="w-full table-fixed border-collapse text-sm">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-[var(--gd-surface)]">
               <tr className="border-b border-[var(--gd-border)] text-left text-xs font-medium text-[var(--gd-text-secondary)]">
-                <th className="w-10 px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                <th className="w-10 px-3 py-1.5" onClick={(e) => e.stopPropagation()}>
                   <input
                     type="checkbox"
                     className="cursor-pointer accent-[var(--gd-primary)] align-middle"
-                    checked={gdriveErrors.length > 0 && selectedErrorIds.size === gdriveErrors.length}
+                    checked={selectionSummary.allSelected}
                     ref={(el) => {
                       if (el) {
-                        el.indeterminate = selectedErrorIds.size > 0 && selectedErrorIds.size < gdriveErrors.length;
+                        el.indeterminate = selectionSummary.someSelected;
                       }
                     }}
                     onChange={() => {
-                      if (selectedErrorIds.size === gdriveErrors.length) {
-                        setSelectedErrorIds(new Set());
-                        if (lastSelectedErrorRef) lastSelectedErrorRef.current = null;
-                      } else {
-                        const allIds = gdriveErrors.map((item) => item.driveFileId);
-                        setSelectedErrorIds(new Set(allIds));
-                      }
+                      const next = toggleSelectAll(selectedErrorIds, gdriveErrors, (item) => item.driveFileId);
+                      setSelectedErrorIds(next);
+                      if (next.size === 0 && lastSelectedErrorRef) lastSelectedErrorRef.current = null;
                     }}
-                    title={selectedErrorIds.size === gdriveErrors.length ? t('gdriveBtnDeselect') : t('gdriveBtnSelectAll')}
+                    title={selectionSummary.allSelected ? t('gdriveBtnDeselect') : t('gdriveBtnSelectAll')}
                     aria-label={t('gdriveBtnSelectAll')}
                   />
                 </th>
-                <th className="w-2/5 px-3 py-2 min-w-0">{t('gdriveSyncErrorColFile')}</th>
-                <th className="px-3 py-2 min-w-0">{t('gdriveSyncErrorColError')}</th>
-                <th className="w-36 px-3 py-2 whitespace-nowrap">{t('gdriveSyncErrorColTime')}</th>
-                <th className="w-16 px-3 py-2 text-center whitespace-nowrap">{t('gdriveColStatus')}</th>
-                <th className="w-14 px-2 py-2" aria-hidden />
+                <th className="w-2/5 px-3 py-1.5 min-w-0">{t('gdriveSyncErrorColFile')}</th>
+                <th className="px-3 py-1.5 min-w-0">{t('gdriveSyncErrorColError')}</th>
+                <th className="w-36 px-3 py-1.5 whitespace-nowrap">{t('gdriveSyncErrorColTime')}</th>
+                <th className="w-16 px-3 py-1.5 text-center whitespace-nowrap">{t('gdriveColStatus')}</th>
+                <th className="w-14 px-2 py-1.5" aria-hidden />
               </tr>
             </thead>
             <tbody>
               {gdriveErrors.slice(0, visibleErrorsCount).map((err, idx) => (
-                <tr 
-                  key={err.driveFileId ? `${err.driveFileId}-${idx}` : idx} 
+                <tr
+                  key={err.driveFileId ? `${err.driveFileId}-${idx}` : idx}
                   className={`gd-row border-b border-[var(--gd-border)] cursor-pointer hover:bg-[var(--gd-hover)] transition-colors ${selectedErrorIds.has(err.driveFileId) ? 'selected' : ''}`}
                   onMouseDown={(e) => {
                     if (e.shiftKey || e.ctrlKey || e.metaKey) {
@@ -118,14 +66,14 @@ export function GDriveErrorsTab({
                     }
                   }}
                   onClick={(e) => {
-                    const orderedKeys = gdriveErrors.slice(0, visibleErrorsCount).map(i => i.driveFileId);
+                    const orderedKeys = gdriveErrors.slice(0, visibleErrorsCount).map((i) => i.driveFileId);
                     handleSelectionClick(e, err.driveFileId, orderedKeys, applyErrorSelection);
                   }}
                 >
                   <td className="w-10 px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
-                      className="gd-row-checkbox"
+                      className="gd-row-checkbox cursor-pointer accent-[var(--gd-primary)] align-middle"
                       checked={selectedErrorIds.has(err.driveFileId)}
                       onChange={() => applyErrorSelection(err.driveFileId, { additive: true, range: false })}
                     />
@@ -155,7 +103,7 @@ export function GDriveErrorsTab({
                     <div className="gd-row-actions justify-end shrink-0">
                       <button
                         type="button"
-                        className="gd-row-action text-[var(--gd-primary)]"
+                        className="gd-row-action text-[var(--gd-primary)] cursor-pointer"
                         onClick={() => handleRetryFile(err.driveFileId)}
                         title={t('gdriveSyncErrorActionRetry')}
                       >
@@ -174,7 +122,7 @@ export function GDriveErrorsTab({
             <div className="p-3 flex justify-center">
               <button
                 type="button"
-                className="px-4 py-2 text-xs font-medium text-[var(--gd-primary)] border border-[var(--gd-primary)] rounded hover:bg-[var(--gd-primary-light)]/10 transition-colors"
+                className="px-4 py-2 text-xs font-medium text-[var(--gd-primary)] border border-[var(--gd-primary)] rounded hover:bg-[var(--gd-primary-light)]/10 transition-colors cursor-pointer"
                 onClick={() => setVisibleErrorsCount((c) => c + 50)}
               >
                 {t('gdriveShowMore')}

@@ -406,13 +406,16 @@ export function VaultContentArea({
         }
       >
         {/* Breadcrumb Bar at the top of Vault content */}
-        {showBreadcrumb && (
+        {showBreadcrumb && (() => {
+          const activeCrumbs = isTrash ? navigation.trash_breadcrumbs : vault.breadcrumbs;
+          const showBreadcrumbCrumb = isTrash || (Array.isArray(activeCrumbs) && activeCrumbs.length > 1);
+          return (
           <div className="flex min-h-10 shrink-0 items-center justify-between bg-[var(--gd-surface)] px-4 py-2">
             <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
               <DriveBreadcrumb
-                crumbs={isTrash ? navigation.trash_breadcrumbs : vault.breadcrumbs}
+                crumbs={activeCrumbs}
                 onNavigate={vault.goTo}
-                showSingle={true}
+                showSingle={isTrash}
               />
               {isTrash && itemCount > 0 && (
                 <span className="px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)] border border-[var(--gd-border)]/70 shrink-0">
@@ -424,7 +427,7 @@ export function VaultContentArea({
                   className="text-xs text-[var(--gd-text-secondary)] whitespace-nowrap select-none opacity-75 hidden sm:inline shrink-0"
                   title={folderSummary.tooltip}
                 >
-                  • {folderSummary.text}
+                  {showBreadcrumbCrumb ? `• ${folderSummary.text}` : folderSummary.text}
                 </span>
               )}
             </div>
@@ -449,7 +452,8 @@ export function VaultContentArea({
               </TooltipButton>
             )}
           </div>
-        )}
+          );
+        })()}
         {isTrash && itemCount > 0 && (
           <div className="mx-4 mb-2 flex shrink-0 items-center gap-2 rounded-lg bg-[var(--gd-surface-elevated)] px-3 py-2 text-xs text-[var(--gd-text-secondary)]">
             <svg className="h-4 w-4 shrink-0 text-[var(--gd-text-secondary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
@@ -629,7 +633,7 @@ export function VaultContentArea({
               : 'invisible absolute inset-0 pointer-events-none -z-10'
           }
         >
-          <GDriveSyncScreen />
+          <GDriveSyncScreen isActive={section === 'gdrive'} />
         </div>
       )}
 

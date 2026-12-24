@@ -8,7 +8,7 @@ import { VaultShell } from './components/VaultShell';
 import { useI18n } from './context/I18nContext';
 
 export default function App() {
-  const { state, saveTelegramApi, submitPhone, submitEmail, submitEmailCode, submitRegistration, submitCode, submitPassword, signOut, switchAccount, addAccount, resetTelegramApi, factoryReset } =
+  const { state, saveTelegramApi, submitPhone, submitEmail, submitEmailCode, submitRegistration, submitCode, submitPassword, signOut, switchAccount, addAccount, removeAccount, resetTelegramApi, factoryReset } =
     useSession();
   const { t } = useI18n();
   let content;
@@ -45,6 +45,7 @@ export default function App() {
         onSignOut={signOut}
         onSwitchAccount={switchAccount}
         onAddAccount={addAccount}
+        onRemoveAccount={removeAccount}
         floodWaitSec={state.floodWaitSec || 0}
       />
     );

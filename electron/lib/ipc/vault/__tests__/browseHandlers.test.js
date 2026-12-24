@@ -169,3 +169,65 @@ test('vault:allTags returns tag index without triggering network resync', async 
   assert.equal(res.tags['Truyện xưa'], 5);
   assert.equal(channelCalled, false, 'vault:allTags should never call channel network resync');
 });
+
+test('vault:search supports multi-token and separator-normalized queries (e.g. Win breaker)', async () => {
+  const db = openIndexDb(':memory:');
+  try {
+    db.upsert({ messageId: 1, path: '/Manga/Wind Breaker/Ch01.cbz', size: 1, sha256: 'h1', mtime: new Date() });
+    db.upsert({ messageId: 2, path: '/Manga/Wind_Breaker-Ch02.cbz', size: 1, sha256: 'h2', mtime: new Date() });
+    db.upsert({ messageId: 3, path: '/Manga/One Piece/Ch01.cbz', size: 1, sha256: 'h3', mtime: new Date() });
+    const handlers = new Map();
+    registerBrowseHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+      isReady: () => true,
+      getDb: () => db,
+    });
+
+    const search = handlers.get('vault:search');
+    const res = await search({}, { query: 'Win breaker' });
+    assert.equal(res.ok, true);
+    assert.deepEqual(
+      res.files.map((f) => f.path),
+      ['/Manga/Wind Breaker/Ch01.cbz', '/Manga/Wind_Breaker-Ch02.cbz'],
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('openIndexDb migrates legacy files table without search_text and backfills existing rows', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const Database = require('better-sqlite3');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-search-migrate-'));
+  const dbPath = path.join(tmpDir, 'legacy.db');
+  try {
+    const legacy = new Database(dbPath);
+    legacy.exec(`
+      CREATE TABLE files(
+        message_id INTEGER PRIMARY KEY,
+        path TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        mtime TEXT NOT NULL,
+        local_path TEXT,
+        last_used TEXT,
+        td_file_id INTEGER
+      );
+      INSERT INTO files(message_id, path, size, sha256, mtime)
+      VALUES (10, '/Manga/Wind_Breaker - Vol.01.cbz', 100, 'abc', '2025-01-01T00:00:00.000Z');
+    `);
+    legacy.close();
+
+    const db = openIndexDb(dbPath);
+    try {
+      const res = await db.searchPage({ query: 'win breaker' });
+      assert.equal(res.files.length, 1);
+      assert.equal(res.files[0].path, '/Manga/Wind_Breaker - Vol.01.cbz');
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

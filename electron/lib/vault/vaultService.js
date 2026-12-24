@@ -61,6 +61,16 @@ function isMessageNotFoundError(e) {
   );
 }
 
+function isLegacyGDriveTempUpload(p) {
+  if (!p || p.kind !== 'upload' || !p.localPath) return false;
+  const normalized = String(p.localPath).replaceAll('\\', '/');
+  if (normalized.includes('/gdrive-sync/')) return true;
+  const localBase = path.basename(String(p.localPath));
+  const destBase = path.basename(String(p.destPath || ''));
+  if (!destBase) return false;
+  return /^[A-Za-z0-9_-]{20,}_/.test(localBase) && localBase.endsWith(`_${destBase}`);
+}
+
 function isBotAccessError(e) {
   if (!e) return false;
   const code = Number(e?.code);
@@ -106,6 +116,7 @@ class VaultService {
     this._pendingTrashTempIds = new Set();
     /** @type {AbortController | null} */
     this._activeJournalController = null;
+    this._ephemeralTaskSeq = 0;
     this.editPacingMs = editPacingMs !== undefined
       ? editPacingMs
       : (process.env.NODE_ENV === 'test' ? 0 : 2500);
@@ -930,15 +941,19 @@ class VaultService {
     }
 
     const label = path.basename(destPath);
-    const persistId = this.db.transferAdd({
-      kind: 'upload',
-      label,
-      localPath,
-      destPath,
-      size,
-    });
+    const shouldPersist = options.persist !== false && options.metadata?.source !== 'gdrive';
+    const persistId = shouldPersist
+      ? this.db.transferAdd({
+        kind: 'upload',
+        label,
+        localPath,
+        destPath,
+        size,
+      })
+      : null;
+    const taskId = persistId != null ? `up:${persistId}` : `up:ephemeral:${++this._ephemeralTaskSeq}`;
     const task = new TransferTask({
-      id: `up:${persistId}`,
+      id: taskId,
       kind: 'upload',
       label,
       localPath,
@@ -1490,6 +1505,10 @@ class VaultService {
           this.db.transferRemove(p.id);
           continue;
         }
+        if (isLegacyGDriveTempUpload(p)) {
+          this.db.transferRemove(p.id);
+          continue;
+        }
         // Failed rows: restore UI only — never re-hash large files during boot.
         if (p.status === 'failed') {
           this.queue.restorePaused(this._taskFromPending(p, 'failed'));
@@ -1631,4 +1650,4 @@ class VaultService {
   }
 }
 
-module.exports = { VaultService, FolderMoveException };
+module.exports = { VaultService, FolderMoveException, isLegacyGDriveTempUpload };

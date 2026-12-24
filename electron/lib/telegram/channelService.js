@@ -277,6 +277,63 @@ class ChannelService {
     return this._scanHistoryFull(chatId, onProgress, opts);
   }
 
+  async _invokeGetChatHistoryWithRetry(chatId, fromMessageId, {
+    timeoutMs = 20000,
+    maxRetries = 2,
+    retryDelayMs,
+    signal,
+  } = {}) {
+    const delayMs = retryDelayMs !== undefined
+      ? retryDelayMs
+      : (this._bootTimeoutMs < 1000 ? Math.min(20, this._bootTimeoutMs) : 1000);
+    const req = {
+      _: 'getChatHistory',
+      chat_id: chatId,
+      from_message_id: fromMessageId,
+      offset: 0,
+      limit: 100,
+      only_local: false,
+    };
+
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      if (signal?.aborted) {
+        const err = new Error('Scan aborted');
+        err.name = 'AbortError';
+        throw err;
+      }
+      try {
+        return await invokeWithTimeout(this.client, req, timeoutMs);
+      } catch (err) {
+        if (err?.code !== 'TDLIB_TIMEOUT' || attempt >= maxRetries) {
+          throw err;
+        }
+        console.warn(
+          `[TeleVault] getChatHistory(${chatId}, from=${fromMessageId}) timed out (attempt ${attempt + 1}/${maxRetries + 1}); retrying in ${delayMs}ms`,
+        );
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            if (signal) signal.removeEventListener('abort', onAbort);
+            resolve();
+          }, delayMs);
+          const onAbort = () => {
+            clearTimeout(timer);
+            const abortErr = new Error('Scan aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          };
+          if (signal) {
+            if (signal.aborted) {
+              onAbort();
+              return;
+            }
+            signal.addEventListener('abort', onAbort, { once: true });
+          }
+        });
+      }
+    }
+    return { messages: [] };
+  }
+
   /**
    * Full network history walk — used on first sync or empty local index.
    * Reconciles DB to the complete set of message ids seen on Telegram.
@@ -287,6 +344,7 @@ class ChannelService {
     let scanned = 0;
     let maxId = 0;
     const seenIds = new Set();
+    const timeoutMs = this._bootTimeoutMs < 15000 ? this._bootTimeoutMs : 30000;
 
     while (true) {
       if (signal?.aborted) {
@@ -296,13 +354,10 @@ class ChannelService {
         throw err;
       }
 
-      const page = await this.client.invoke({
-        _: 'getChatHistory',
-        chat_id: chatId,
-        from_message_id: fromMessageId,
-        offset: 0,
-        limit: 100,
-        only_local: false,
+      const page = await this._invokeGetChatHistoryWithRetry(chatId, fromMessageId, {
+        timeoutMs,
+        maxRetries: 2,
+        signal,
       });
 
       if (signal?.aborted) {
@@ -348,7 +403,8 @@ class ChannelService {
    * Fetch only messages newer than lastKnown. Does not reconcile — offline
    * deletes are handled by listenUpdates while the app is running.
    */
-  async _scanHistoryIncremental(chatId, lastKnown, onProgress) {
+  async _scanHistoryIncremental(chatId, lastKnown, onProgress, opts = {}) {
+    const signal = opts?.signal;
     let fromMessageId = 0;
     let scanned = 0;
     let maxId = lastKnown;
@@ -357,22 +413,18 @@ class ChannelService {
     while (true) {
       let page;
       try {
-        page = await invokeWithTimeout(
-          this.client,
-          {
-            _: 'getChatHistory',
-            chat_id: chatId,
-            from_message_id: fromMessageId,
-            offset: 0,
-            limit: 100,
-            only_local: false,
-          },
+        page = await this._invokeGetChatHistoryWithRetry(chatId, fromMessageId, {
           timeoutMs,
-        );
+          maxRetries: 2,
+          signal,
+        });
       } catch (err) {
-        if (err?.code === 'TDLIB_TIMEOUT' && fromMessageId === 0 && (this.db?.countEntries?.() || 0) > 0) {
-          console.warn(`[TeleVault] _scanHistoryIncremental(${chatId}) timed out; continuing with local index`);
-          return 0;
+        if (err?.code === 'TDLIB_TIMEOUT' && (this.db?.countEntries?.() || 0) > 0) {
+          console.warn(
+            `[TeleVault] _scanHistoryIncremental(${chatId}) timed out at from=${fromMessageId} (scanned=${scanned}); continuing with local index`,
+          );
+          if (scanned > 0) this._emitChange();
+          return scanned;
         }
         throw err;
       }

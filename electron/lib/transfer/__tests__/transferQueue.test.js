@@ -185,3 +185,13 @@ test('parallel uploads and a retry respect an extended account cooldown', async 
   assert.deepEqual(starts, [0, 11000, 12500]);
   assert.ok(tasks.every(task => task.status === 'done' && !task.error));
 });
+
+test('setMaxConcurrent allows scaling above 5 up to hard cap of 20', () => {
+  const queue = new TransferQueue({ maxConcurrent: 2, pacingMs: 0 });
+  queue.setMaxConcurrent(8);
+  assert.equal(queue.maxConcurrent, 8);
+  queue.setMaxConcurrent(50);
+  assert.equal(queue.maxConcurrent, 20);
+  queue.setMaxConcurrent(0);
+  assert.equal(queue.maxConcurrent, 1);
+});

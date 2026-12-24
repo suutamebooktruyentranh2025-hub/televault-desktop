@@ -33,7 +33,7 @@ export const GDriveQueueRow = memo(({
   item,
   isSelected,
   onToggle,
-  onClick,
+  onSelectRow,
   isCurrentSync = false,
   syncPhase = null,
   downloadProgress = 0,
@@ -101,12 +101,12 @@ export const GDriveQueueRow = memo(({
           e.preventDefault();
         }
       }}
-      onClick={onClick}
+      onClick={(e) => onSelectRow?.(e, item.driveFileId)}
     >
       <td className="w-10 px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
         <input
           type="checkbox"
-          className="gd-row-checkbox"
+          className="gd-row-checkbox cursor-pointer accent-[var(--gd-primary)] align-middle"
           checked={isSelected}
           onChange={() => onToggle(item.driveFileId, { additive: true, range: false })}
         />
@@ -224,6 +224,7 @@ export const GDriveQueueRow = memo(({
          prevProps.item.size === nextProps.item.size &&
          prevProps.item.fileName === nextProps.item.fileName &&
          prevProps.isSelected === nextProps.isSelected &&
+         prevProps.onSelectRow === nextProps.onSelectRow &&
          prevProps.isCurrentSync === nextProps.isCurrentSync &&
          prevProps.syncPhase === nextProps.syncPhase &&
          prevProps.downloadProgress === nextProps.downloadProgress &&

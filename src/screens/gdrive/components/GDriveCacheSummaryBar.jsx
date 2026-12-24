@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { computeSyncProgressPercent } from '../../../utils/gdriveWorkspaceState';
 
 function formatSize(bytes) {
   if (!bytes || bytes <= 0) return '0 B';
@@ -36,11 +37,15 @@ export function GDriveCacheSummaryBar({ summary = {}, t, onRescanVault, onCancel
   const skippedCount = summary.skippedCount || 0;
   const trashedCount = summary.trashedCount || 0;
 
-  const pct = totalFiles > 0 ? Math.round((syncedCount / totalFiles) * 100) : 0;
+  const pct = computeSyncProgressPercent({
+    syncedCount,
+    totalCount: totalFiles,
+    pendingCount: pendingCount + queuedCount,
+  });
 
   if (collapsed) {
     return (
-      <div className="shrink-0 mb-2.5 px-3 py-1.5 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-2xs flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="shrink-0 mb-1.5 px-3 py-1.5 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-2xs flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
           {/* Total Badge */}
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--gd-surface-elevated)] border border-[var(--gd-border)]/60 text-xs font-medium text-[var(--gd-text)]">
@@ -163,7 +168,7 @@ export function GDriveCacheSummaryBar({ summary = {}, t, onRescanVault, onCancel
   }
 
   return (
-    <div className="shrink-0 mb-3">
+    <div className="shrink-0 mb-2">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
       {/* Card 1: Tổng mục */}
       <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-3 shadow-xs flex flex-col justify-between">

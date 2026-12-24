@@ -17,7 +17,7 @@ const sharedHttpsAgent = new https.Agent({
 });
 
 const BASE = 'https://www.googleapis.com/drive/v3';
-const FIELDS_FILE = 'id,name,mimeType,size,modifiedTime,md5Checksum,parents,trashed';
+const FIELDS_FILE = 'id,name,mimeType,size,modifiedTime,md5Checksum,parents,shortcutDetails,trashed';
 const FIELDS_LIST = `files(${FIELDS_FILE}),nextPageToken`;
 
 function getResumeOffset(tempPath, expectedSize) {
@@ -43,12 +43,14 @@ class GDriveApi {
   /**
    * List children of a folder.
    * @param {string} folderId - Drive folder ID ('root' for My Drive root)
-   * @returns {Promise<Array<{ id: string, name: string, mimeType: string, size: number, modifiedTime: string, isFolder: boolean }>>}
+   * @param {{ signal?: AbortSignal }} [opts]
+   * @returns {Promise<Array<{ id: string, name: string, mimeType: string, size: number, modifiedTime: string, isFolder: boolean, shortcutTargetId: string|null }>>}
    */
-  async listFolder(folderId = 'root') {
+  async listFolder(folderId = 'root', opts = {}) {
     const files = [];
     let pageToken = null;
     do {
+      if (opts.signal?.aborted) throw createAbortError();
       const q = folderId === 'sharedWithMe'
         ? `sharedWithMe = true and trashed = false`
         : `'${folderId}' in parents and trashed = false`;
@@ -57,6 +59,8 @@ class GDriveApi {
 
       const data = await this._get(url);
       for (const f of data.files || []) {
+        const isFolderShortcut = f.mimeType === 'application/vnd.google-apps.shortcut'
+          && f.shortcutDetails?.targetMimeType === 'application/vnd.google-apps.folder';
         files.push({
           id: f.id,
           name: f.name,
@@ -64,7 +68,9 @@ class GDriveApi {
           size: Number(f.size) || 0,
           modifiedTime: f.modifiedTime,
           md5Checksum: f.md5Checksum || null,
-          isFolder: f.mimeType === 'application/vnd.google-apps.folder',
+          isFolder: f.mimeType === 'application/vnd.google-apps.folder' || isFolderShortcut,
+          shortcutTargetId: f.shortcutDetails?.targetId || null,
+          shortcutTargetMimeType: f.shortcutDetails?.targetMimeType || null,
         });
       }
       pageToken = data.nextPageToken;
@@ -499,6 +505,15 @@ class GDriveApi {
             return;
           }
 
+          // Retry transient 5xx responses
+          if (res.statusCode >= 500 && res.statusCode < 600 && _retryCount < 2) {
+            const delay = 1000 * Math.pow(2, _retryCount);
+            setTimeout(() => {
+              this._get(url, _retryCount + 1).then(resolve, reject);
+            }, delay);
+            return;
+          }
+
           if (this.rateLimiter) this.rateLimiter.reportSuccess();
 
           let data;
@@ -532,6 +547,13 @@ class GDriveApi {
       });
       req.on('timeout', () => {
         req.destroy();
+        if (_retryCount < 2) {
+          const delay = 1000 * Math.pow(2, _retryCount);
+          setTimeout(() => {
+            this._get(url, _retryCount + 1).then(resolve, reject);
+          }, delay);
+          return;
+        }
         reject(new Error('Google Drive API Request Timeout'));
       });
       req.on('error', reject);

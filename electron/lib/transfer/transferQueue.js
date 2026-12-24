@@ -42,6 +42,8 @@ class TransferTask {
   }
 }
 
+const MAX_CONCURRENT_HARD_CAP = 20;
+
 class TransferQueue {
   /**
    * @param {{
@@ -84,7 +86,8 @@ class TransferQueue {
   }
 
   setMaxConcurrent(n) {
-    this.maxConcurrent = Math.max(1, Math.min(5, n));
+    const parsed = Math.floor(Number(n) || 1);
+    this.maxConcurrent = Math.max(1, Math.min(MAX_CONCURRENT_HARD_CAP, parsed));
     this._pump();
   }
 

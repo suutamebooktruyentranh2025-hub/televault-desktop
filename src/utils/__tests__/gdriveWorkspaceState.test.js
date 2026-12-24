@@ -6,6 +6,12 @@ import {
   mapTabToWorkspace,
   getGDriveActivityStripContainerClass,
   resolveGDriveHeaderSlot,
+  resolveLiveGDriveHeaderSlot,
+  getScanPhaseProgress,
+  filterLiveScanItems,
+  resolvePreScanRepairAction,
+  resolveGDriveSyncTargetSelector,
+  computeSyncProgressPercent,
 } from '../gdriveWorkspaceState.js';
 
 test('resolveGDriveTargetLabel returns personalLabel when chatId is empty or personal', () => {
@@ -80,4 +86,192 @@ test('resolveGDriveHeaderSlot returns matching element or null safely', () => {
   assert.equal(resolveGDriveHeaderSlot(fakeDoc, 'tv-gdrive-header-slot'), fakeEl);
   assert.equal(resolveGDriveHeaderSlot(fakeDoc, 'missing'), null);
   assert.equal(resolveGDriveHeaderSlot(null, 'tv-gdrive-header-slot'), null);
+});
+
+test('resolveLiveGDriveHeaderSlot rebinds when cached element is detached or replaced', () => {
+  const firstEl = { id: 'tv-gdrive-header-slot', isConnected: false };
+  const secondEl = { id: 'tv-gdrive-header-slot', isConnected: true };
+  let active = secondEl;
+  const fakeDoc = { getElementById: (id) => (id === 'tv-gdrive-header-slot' ? active : null) };
+
+  // Null current -> returns live element
+  assert.equal(resolveLiveGDriveHeaderSlot(null, fakeDoc), secondEl);
+  // Detached/old current -> returns new live element
+  assert.equal(resolveLiveGDriveHeaderSlot(firstEl, fakeDoc), secondEl);
+  // Same connected current -> returns same reference
+  assert.equal(resolveLiveGDriveHeaderSlot(secondEl, fakeDoc), secondEl);
+  // Missing slot -> returns null
+  active = null;
+  assert.equal(resolveLiveGDriveHeaderSlot(secondEl, fakeDoc), null);
+  // Detached slot returned by document -> returns null
+  active = { id: 'tv-gdrive-header-slot', isConnected: false };
+  assert.equal(resolveLiveGDriveHeaderSlot(secondEl, fakeDoc), null);
+});
+
+test('getScanPhaseProgress returns expected percentage per scan phase', () => {
+  assert.equal(getScanPhaseProgress('saving'), 95);
+  assert.equal(getScanPhaseProgress('materializing'), 80);
+  assert.equal(getScanPhaseProgress('fetching'), 55);
+  assert.equal(getScanPhaseProgress('scanning'), 30);
+  assert.equal(getScanPhaseProgress(null), 30);
+});
+
+test('filterLiveScanItems filters by type and trimmed case-insensitive query', () => {
+  const items = [
+    { id: '1', name: 'Comics', isFolder: true },
+    { id: '2', name: 'Chapter 01.pdf', isFolder: false },
+    { id: '3', name: 'Chapter 02.CBZ', isFolder: false },
+    { id: '4', name: 'Notes', isFolder: true },
+  ];
+
+  assert.deepEqual(filterLiveScanItems(null, {}), []);
+  assert.deepEqual(filterLiveScanItems([], { query: 'a', typeFilter: 'files' }), []);
+  assert.equal(filterLiveScanItems(items, { query: '', typeFilter: 'all' }).length, 4);
+  assert.deepEqual(
+    filterLiveScanItems(items, { query: '', typeFilter: 'files' }).map((i) => i.id),
+    ['2', '3'],
+  );
+  assert.deepEqual(
+    filterLiveScanItems(items, { query: '', typeFilter: 'folders' }).map((i) => i.id),
+    ['1', '4'],
+  );
+  assert.deepEqual(
+    filterLiveScanItems(items, { query: '  chapter ', typeFilter: 'files' }).map((i) => i.id),
+    ['2', '3'],
+  );
+  assert.deepEqual(
+    filterLiveScanItems(items, { query: 'comics', typeFilter: 'folders' }).map((i) => i.id),
+    ['1'],
+  );
+  assert.deepEqual(
+    filterLiveScanItems(items, { query: 'comics', typeFilter: 'files' }),
+    [],
+  );
+});
+
+test('resolvePreScanRepairAction routes skipped, busy, empty, and prompt states cleanly', () => {
+  assert.deepEqual(resolvePreScanRepairAction(null), { action: 'proceed' });
+  assert.deepEqual(resolvePreScanRepairAction(undefined), { action: 'proceed' });
+  assert.deepEqual(
+    resolvePreScanRepairAction({ skipped: true, reason: 'vault_not_ready' }),
+    { action: 'proceed' },
+  );
+  assert.deepEqual(
+    resolvePreScanRepairAction({ token: 'abc', count: 0, total: 0 }),
+    { action: 'proceed' },
+  );
+  assert.deepEqual(
+    resolvePreScanRepairAction({ busy: true, reason: 'repairing' }),
+    { action: 'abort', toastKey: 'gdriveRepairBusy' },
+  );
+  assert.deepEqual(
+    resolvePreScanRepairAction({ busy: true, reason: 'sync_in_progress' }),
+    { action: 'abort', toastKey: 'gdriveScanDisabledSyncing' },
+  );
+  assert.deepEqual(
+    resolvePreScanRepairAction({ busy: true }),
+    { action: 'abort', toastKey: 'gdriveScanDisabledSyncing' },
+  );
+  assert.deepEqual(
+    resolvePreScanRepairAction({ token: 'abc', count: 3, total: 5 }),
+    { action: 'prompt' },
+  );
+});
+
+test('resolveGDriveSyncTargetSelector hides selector when only personal or read-only shared vaults exist', () => {
+  assert.deepEqual(resolveGDriveSyncTargetSelector('', []), {
+    showSelector: false,
+    selectableSharedTargets: [],
+    selectedTargetId: '',
+  });
+  assert.deepEqual(
+    resolveGDriveSyncTargetSelector('', [{ chatId: '100', isPersonal: true, label: 'Personal' }]),
+    {
+      showSelector: false,
+      selectableSharedTargets: [],
+      selectedTargetId: '',
+    },
+  );
+  assert.deepEqual(
+    resolveGDriveSyncTargetSelector('', [
+      { chatId: '100', isPersonal: true, label: 'Personal' },
+      { chatId: '200', isPersonal: false, label: 'Read-only Vault', canWrite: false },
+    ]),
+    {
+      showSelector: false,
+      selectableSharedTargets: [],
+      selectedTargetId: '',
+    },
+  );
+});
+
+test('resolveGDriveSyncTargetSelector shows selector with writable shared vaults', () => {
+  const writable = { chatId: '200', isPersonal: false, label: 'Team Vault', canWrite: true };
+  const implicitWritable = { chatId: '300', isPersonal: false, label: 'Archive Vault' };
+  const readOnly = { chatId: '400', isPersonal: false, label: 'Viewer Vault', canWrite: false };
+  assert.deepEqual(
+    resolveGDriveSyncTargetSelector('', [
+      { chatId: '100', isPersonal: true, label: 'Personal' },
+      writable,
+      implicitWritable,
+      readOnly,
+    ]),
+    {
+      showSelector: true,
+      selectableSharedTargets: [writable, implicitWritable],
+      selectedTargetId: '',
+    },
+  );
+});
+
+test('resolveGDriveSyncTargetSelector keeps selector visible when a non-empty shared target is currently selected', () => {
+  const readOnlySelected = { chatId: '400', isPersonal: false, label: 'Viewer Vault', canWrite: false };
+  const writable = { chatId: '200', isPersonal: false, label: 'Team Vault', canWrite: true };
+
+  // Selected target is read-only: keep selector visible and include it so label renders
+  assert.deepEqual(
+    resolveGDriveSyncTargetSelector('400', [
+      { chatId: '100', isPersonal: true, label: 'Personal' },
+      writable,
+      readOnlySelected,
+    ]),
+    {
+      showSelector: true,
+      selectableSharedTargets: [writable, readOnlySelected],
+      selectedTargetId: '400',
+    },
+  );
+
+  // Selected target is not yet in syncTargets (e.g. still loading/unavailable)
+  assert.deepEqual(resolveGDriveSyncTargetSelector('999', []), {
+    showSelector: true,
+    selectableSharedTargets: [],
+    selectedTargetId: '999',
+  });
+});
+
+test('computeSyncProgressPercent never displays 100% while files remain pending or active', () => {
+  assert.equal(computeSyncProgressPercent({ syncedCount: 0, totalCount: 0 }), 0);
+  assert.equal(computeSyncProgressPercent({ syncedCount: 0, totalCount: 10 }), 0);
+  assert.equal(computeSyncProgressPercent({ syncedCount: 50, totalCount: 200 }), 25);
+
+  // High ratios that Math.round would falsely bump to 100%
+  assert.equal(computeSyncProgressPercent({ syncedCount: 19950, totalCount: 20000 }), 99);
+  assert.equal(computeSyncProgressPercent({ syncedCount: 249, totalCount: 250 }), 99);
+
+  // Even if syncedCount >= totalCount, remaining pending/active tasks cap at 99%
+  assert.equal(
+    computeSyncProgressPercent({ syncedCount: 10, totalCount: 10, activeCount: 1 }),
+    99,
+  );
+  assert.equal(
+    computeSyncProgressPercent({ syncedCount: 10, totalCount: 10, pendingCount: 2 }),
+    99,
+  );
+
+  // True completion returns 100%
+  assert.equal(
+    computeSyncProgressPercent({ syncedCount: 10, totalCount: 10, pendingCount: 0, activeCount: 0 }),
+    100,
+  );
 });

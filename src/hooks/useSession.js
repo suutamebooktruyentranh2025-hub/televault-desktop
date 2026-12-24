@@ -154,6 +154,12 @@ export function useSession() {
     applyState(next);
   }, [applyState]);
 
+  const removeAccount = useCallback(async (accountId) => {
+    if (!api?.removeAccount) return;
+    const next = await api.removeAccount(accountId);
+    applyState(next);
+  }, [applyState]);
+
 
   const resetTelegramApi = useCallback(async () => {
     if (!api) return;
@@ -183,6 +189,7 @@ export function useSession() {
     signOut,
     switchAccount,
     addAccount,
+    removeAccount,
     resetTelegramApi,
     factoryReset,
     checkAccountStatus,

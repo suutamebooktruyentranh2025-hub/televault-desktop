@@ -219,6 +219,26 @@ describe('BotUploadPool', () => {
     assert.equal(res.username, 'vault_tester_bot');
     assert.equal(res.canPost, true);
 
+    // Confirm stale lastError is cleared when testBot verifies write access
+    pool._workers.set(bot.id, {
+      ...pool._workers.get(bot.id),
+      botId: bot.id,
+      ready: true,
+      status: 'ready',
+      lastError: 'Not enough rights to send documents to the chat',
+      inaccessibleChats: new Set([-1004310533766]),
+      resolvedChats: new Set(),
+      uploadEvents: [],
+      cooldownUntil: 0,
+      activeUploads: 0,
+      client: factory({ botId: bot.id }),
+    });
+    const retest = await pool.testBot(bot.id, -1004310533766);
+    assert.equal(retest.ok, true);
+    assert.equal(retest.canPost, true);
+    assert.equal(pool._workers.get(bot.id).lastError, null);
+    assert.equal(pool._workers.get(bot.id).inaccessibleChats.has(-1004310533766), false);
+
     await pool.dispose();
   });
 

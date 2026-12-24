@@ -6,7 +6,7 @@ const {
   shouldEnqueueDriveFile,
   buildVaultLookupIndex,
 } = require('./gdriveDiscovery');
-const { fetchFullIndex } = require('./gdriveCacheIndexer');
+const { fetchFullIndex, fetchScopedIndex } = require('./gdriveCacheIndexer');
 const { applyChangesToCache, isTokenExpiredError } = require('./gdriveCacheDelta');
 const { isAuthError, FRIENDLY_AUTH_ERROR_MSG } = require('./gdriveFloodController');
 const { isMacOSMetadata } = require('./fileFilters');
@@ -241,21 +241,32 @@ const scannerMethods = {
       );
 
       if (shouldFetchIndex) {
-        if (typeof this.api?.listAllFilesFlat === 'function') {
+        const useScoped = subs.length > 0 && (
+          typeof this.api?.listAllFilesFlat === 'function' || typeof this.api?.listFolder === 'function'
+        );
+        const onIndexProgress = (p) => {
+          if (!this._isLifecycleCurrent(captured_generation)) return;
+          this.scanPhase = p.phase;
+          this.scanInfo = {
+            currentFolder: p.currentFolder || '/',
+            filesFound: p.loadedCount,
+            totalCount: p.totalCount,
+            recentItems: p.recentItems || [],
+          };
+          if (typeof this.onChange === 'function') this.onChange();
+        };
+
+        if (useScoped) {
           this.scanPhase = 'indexing';
           this.scanInfo = { currentFolder: '/', filesFound: 0 };
           if (typeof this.onChange === 'function') this.onChange();
-          await fetchFullIndex(this.api, this.db, (p) => {
-            if (!this._isLifecycleCurrent(captured_generation)) return;
-            this.scanPhase = p.phase;
-            this.scanInfo = {
-              currentFolder: '/',
-              filesFound: p.loadedCount,
-              totalCount: p.totalCount,
-              recentItems: p.recentItems || [],
-            };
-            if (typeof this.onChange === 'function') this.onChange();
-          }, { signal: controller.signal });
+          await fetchScopedIndex(this.api, this.db, subs, onIndexProgress, { signal: controller.signal });
+          if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
+        } else if (typeof this.api?.listAllFilesFlat === 'function') {
+          this.scanPhase = 'indexing';
+          this.scanInfo = { currentFolder: '/', filesFound: 0 };
+          if (typeof this.onChange === 'function') this.onChange();
+          await fetchFullIndex(this.api, this.db, onIndexProgress, { signal: controller.signal });
           if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
         }
       }
@@ -662,8 +673,13 @@ const scannerMethods = {
           console.warn('[GDriveSyncService] Changes token expired (410), resetting token...');
           this.db.gdriveStateSet('changes_page_token', '');
           this.db.gdriveStateSet('cache_status', 'stale');
-          if (typeof this.api?.listAllFilesFlat === 'function' && typeof this.db?.gdriveCacheNodesUpsertBatch === 'function') {
-            await fetchFullIndex(this.api, this.db, null, { signal: controller.signal });
+          if (typeof this.db?.gdriveCacheNodesUpsertBatch === 'function') {
+            const subs = this.db.gdriveSubscriptionsAll().filter((s) => s.enabled);
+            if (subs.length > 0 && (typeof this.api?.listAllFilesFlat === 'function' || typeof this.api?.listFolder === 'function')) {
+              await fetchScopedIndex(this.api, this.db, subs, null, { signal: controller.signal });
+            } else if (typeof this.api?.listAllFilesFlat === 'function') {
+              await fetchFullIndex(this.api, this.db, null, { signal: controller.signal });
+            }
           }
           return;
         }

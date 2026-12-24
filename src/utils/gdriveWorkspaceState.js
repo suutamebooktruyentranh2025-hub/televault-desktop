@@ -73,3 +73,125 @@ export function resolveGDriveHeaderSlot(doc, slotId = 'tv-gdrive-header-slot') {
   if (!doc || typeof doc.getElementById !== 'function' || !slotId) return null;
   return doc.getElementById(slotId) || null;
 }
+
+/**
+ * Resolve the currently connected DOM header slot element, automatically
+ * rebinding when a cached node becomes detached (e.g. after tab switches).
+ *
+ * @param {HTMLElement | null | undefined} currentEl
+ * @param {Document | null | undefined} doc
+ * @param {string} [slotId]
+ * @returns {HTMLElement | null}
+ */
+export function resolveLiveGDriveHeaderSlot(currentEl, doc, slotId = 'tv-gdrive-header-slot') {
+  const live = resolveGDriveHeaderSlot(doc, slotId);
+  if (!live || live.isConnected === false) return null;
+  if (currentEl && currentEl === live && currentEl.isConnected !== false) {
+    return currentEl;
+  }
+  return live;
+}
+
+/**
+ * Return a normalized progress percentage (0-100) for the active Google Drive scan phase.
+ *
+ * @param {string | null | undefined} phase
+ * @returns {number}
+ */
+export function getScanPhaseProgress(phase) {
+  if (phase === 'saving') return 95;
+  if (phase === 'materializing') return 80;
+  if (phase === 'fetching') return 55;
+  return 30;
+}
+
+/**
+ * Filter live-scanned Google Drive items by type ('all' | 'files' | 'folders')
+ * and case-insensitive trimmed substring match on item name.
+ *
+ * @param {Array<{ name?: string, isFolder?: boolean }>} items
+ * @param {{ query?: string, typeFilter?: 'all' | 'files' | 'folders' }} [options]
+ * @returns {Array<{ name?: string, isFolder?: boolean }>}
+ */
+export function filterLiveScanItems(items, { query = '', typeFilter = 'all' } = {}) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return [];
+  const q = String(query || '').trim().toLowerCase();
+
+  return list.filter((item) => {
+    if (typeFilter === 'files' && item?.isFolder) return false;
+    if (typeFilter === 'folders' && !item?.isFolder) return false;
+    if (q && !String(item?.name || '').toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+/**
+ * Decide how `handleScanNow` should react to the optional pre-scan Unicode
+ * path-repair check (`window.televault.gdrive.repairPaths()`).
+ *
+ * @param {{ skipped?: boolean, busy?: boolean, reason?: string, count?: number } | null | undefined} plan
+ * @returns {{ action: 'proceed' | 'prompt' } | { action: 'abort', toastKey: string }}
+ */
+export function resolvePreScanRepairAction(plan) {
+  if (!plan || plan.skipped || (!plan.busy && !plan.count)) {
+    return { action: 'proceed' };
+  }
+  if (plan.busy) {
+    return {
+      action: 'abort',
+      toastKey: plan.reason === 'repairing' ? 'gdriveRepairBusy' : 'gdriveScanDisabledSyncing',
+    };
+  }
+  return { action: 'prompt' };
+}
+
+/**
+ * Determine whether the sync destination vault dropdown should be shown and
+ * which shared vault options are selectable.
+ *
+ * @param {string | number | null | undefined} syncTargetChatId
+ * @param {Array<{ chatId?: string | number, isPersonal?: boolean, label?: string, canWrite?: boolean }>} syncTargets
+ * @returns {{ showSelector: boolean, selectableSharedTargets: Array<object>, selectedTargetId: string }}
+ */
+export function resolveGDriveSyncTargetSelector(syncTargetChatId, syncTargets) {
+  const selectedTargetId = syncTargetChatId == null ? '' : String(syncTargetChatId).trim();
+  const list = Array.isArray(syncTargets) ? syncTargets : [];
+  const selectableSharedTargets = list.filter((target) => {
+    if (!target || target.isPersonal) return false;
+    const idStr = String(target.chatId ?? '').trim();
+    if (selectedTargetId && idStr === selectedTargetId) return true;
+    return target.canWrite !== false;
+  });
+  return {
+    showSelector: selectableSharedTargets.length > 0 || selectedTargetId.length > 0,
+    selectableSharedTargets,
+    selectedTargetId,
+  };
+}
+
+/**
+ * Compute sync progress percentage without falsely rounding up to 100% while
+ * files are still pending, active, or less than totalCount.
+ *
+ * @param {{ syncedCount?: number, totalCount?: number, pendingCount?: number, activeCount?: number }} [counts]
+ * @returns {number} Integer in [0, 100]
+ */
+export function computeSyncProgressPercent({
+  syncedCount = 0,
+  totalCount = 0,
+  pendingCount = 0,
+  activeCount = 0,
+} = {}) {
+  const synced = Math.max(0, Number(syncedCount) || 0);
+  const total = Math.max(0, Number(totalCount) || 0);
+  const pending = Math.max(0, Number(pendingCount) || 0);
+  const active = Math.max(0, Number(activeCount) || 0);
+
+  if (total <= 0) return 0;
+
+  const hasRemaining = pending > 0 || active > 0 || synced < total;
+  if (!hasRemaining) return 100;
+
+  return Math.max(0, Math.min(99, Math.floor((synced / total) * 100)));
+}
