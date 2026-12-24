@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/phiên%20bản-1.0.0-blue.svg" alt="Phiên bản 1.0.0" />
+  <img src="https://img.shields.io/badge/phiên%20bản-2.0.0-blue.svg" alt="Phiên bản 2.0.0" />
   <img src="https://img.shields.io/badge/Electron-34+-47848F?logo=electron&logoColor=white" alt="Electron" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
   <img src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" alt="Vite" />

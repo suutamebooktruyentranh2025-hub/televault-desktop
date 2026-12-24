@@ -1,3 +1,25 @@
+# Release Notes - TeleVault Desktop v2.0.0
+
+**Ngày phát hành / Release Date:** 2026-12-24
+
+## Tính năng chính
+
+- 🚀 **Tăng tốc Upload Telegram (Upload Boost):** Bổ sung **Multi-Bot Upload Pool** (hỗ trợ cả Vault cá nhân và Shared Vault, tự dịch lỗi quyền bot rõ ràng kèm nút kiểm tra quyền ghi), Smart Pacing & Cooldown, tự động xoay vòng nhiều tài khoản trên Shared Vault và mở rộng số luồng tải đồng thời tự động theo số lượng bot đang bật (tối đa 20 luồng).
+- ⚡ **Tìm kiếm Vault siêu nhanh & thông minh hơn:** Hỗ trợ tách từ (multi-token) và chuẩn hóa dấu phân cách (`-`, `_`, `.`, `/`) kèm cột `search_text` chuẩn hóa sẵn trong SQLite (ví dụ gõ `Win breaker` khớp ngay `Wind Breaker`, `Wind_Breaker`).
+- 👤 **Quản lý Tài khoản đầy đủ:** Hiển thị `@username` Telegram, cô lập và ẩn/hiện Shared Vault theo từng tài khoản, bổ sung tính năng **Xóa tài khoản** (trên menu chuyển tài khoản ở Sidebar và trong **Cài đặt → Tài khoản**) kèm hộp thoại xác nhận và dọn sạch dữ liệu cục bộ.
+- 🔄 **Đồng bộ Google Drive ổn định & linh hoạt hơn:** Quét nhanh theo phạm vi thư mục theo dõi, hỗ trợ xóa hàng loạt các mục đã chọn ở Hàng đợi / Lỗi / Lịch sử, tự phục hồi mượt sau khi tắt app đột ngột (không còn rò rỉ file tạm Drive sang popup upload thủ công và giải phóng ngay tác vụ kẹt `running`).
+
+## Cải tiến và sửa lỗi
+
+- Sửa lỗi hiển thị `100%` sớm trên thanh tiến trình đồng bộ Google Drive và hiển thị rõ số file còn lại (`Còn {n} file`).
+- Khắc phục vòng lặp MD5 retry khi tải file Google Drive và tăng khả năng chịu lỗi timeout khi quét lịch sử TDLib.
+- Ẩn dropdown chọn Vault đích thừa khi chưa có Shared Vault có quyền ghi; tự xóa dòng lỗi bot ngay khi bấm **Kiểm tra** thành công.
+- **Đồng bộ giao diện (UI Polish):** Thống nhất tab header kiểu **Soft Primary Pills** cho cả Google Drive và Cài đặt, đồng nhất thanh tiêu đề card Cài đặt và khung Kiểm tra cập nhật, bỏ nhãn lặp thừa và bổ sung giải thích rõ cho **Thư mục tải xuống**, **Thư mục tạm Drive** và **Giới hạn cache**.
+
+[Toàn bộ thay đổi từ v1.0.0 đến v2.0.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v1.0.0...v2.0.0)
+
+---
+
 # Release Notes - TeleVault Desktop v1.0.0
 
 **Ngày phát hành / Release Date** 2026-12-19
