@@ -207,3 +207,67 @@ test('session backup restore includes td, api creds, and gdrive tokens', async (
     fs.rmSync(temp_root, { recursive: true, force: true });
   }
 });
+
+test('createAppBackupArchive emits monotonic staged progress for safe and session backups', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-bak-progress-'));
+  try {
+    const fixture = makeAccountFixture(root);
+    const chatId = '-100777';
+    const gdrivePath = getSharedGDriveDbPath(root, chatId);
+    fs.mkdirSync(path.dirname(gdrivePath), { recursive: true });
+    const gdriveDb = openIndexDb(gdrivePath);
+    gdriveDb.close();
+
+    // Safe backup (no sessions)
+    const safeEvents = [];
+    await createAppBackupArchive({
+      accountDir: fixture.account_dir,
+      userDataPath: root,
+      accountId: 'acc1',
+      zipPath: path.join(root, 'safe-progress.zip'),
+      includeSessions: false,
+      gdriveVaultChatIds: [chatId],
+      onProgress: (event) => safeEvents.push(event),
+    });
+
+    const safeStages = safeEvents.map((e) => e.stage);
+    assert.ok(safeStages.includes('copying_db'));
+    assert.ok(safeStages.includes('copying_vaults'));
+    assert.ok(!safeStages.includes('copying_sessions'));
+    assert.ok(safeStages.includes('packing'));
+    assert.equal(safeEvents.at(-1)?.stage, 'done');
+    assert.equal(safeEvents.at(-1)?.percent, 100);
+    for (let i = 1; i < safeEvents.length; i += 1) {
+      assert.ok(
+        safeEvents[i].percent >= safeEvents[i - 1].percent,
+        `percent dropped from ${safeEvents[i - 1].percent} to ${safeEvents[i].percent}`,
+      );
+    }
+
+    // Full backup (with sessions)
+    const fullEvents = [];
+    await createAppBackupArchive({
+      accountDir: fixture.account_dir,
+      userDataPath: root,
+      accountId: 'acc1',
+      zipPath: path.join(root, 'full-progress.zip'),
+      includeSessions: true,
+      gdriveVaultChatIds: [chatId],
+      onProgress: (event) => fullEvents.push(event),
+    });
+
+    const sessionEvents = fullEvents.filter((e) => e.stage === 'copying_sessions');
+    assert.ok(sessionEvents.length >= 1);
+    assert.ok(sessionEvents.some((e) => e.completed === e.total && e.total >= 1));
+    assert.equal(fullEvents.at(-1)?.stage, 'done');
+    assert.equal(fullEvents.at(-1)?.percent, 100);
+    for (let i = 1; i < fullEvents.length; i += 1) {
+      assert.ok(
+        fullEvents[i].percent >= fullEvents[i - 1].percent,
+        `percent dropped from ${fullEvents[i - 1].percent} to ${fullEvents[i].percent}`,
+      );
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

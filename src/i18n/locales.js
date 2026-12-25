@@ -302,11 +302,18 @@ export const vi = {
   settingsBackupHint:
     'Sao lưu index vault + tiến trình Google Drive để tránh upload trùng sau khi xóa dữ liệu hoặc chuyển máy. File backup không được mã hóa — hãy tự bảo vệ.',
   settingsBackupExport: 'Xuất bản sao lưu',
+  settingsBackupExporting: 'Đang xuất...',
   settingsBackupImport: 'Nhập bản sao lưu',
   settingsBackupIncludeSessions: 'Kèm session đăng nhập (Telegram + Google Drive)',
   settingsBackupIncludeSessionsHint:
     'Ai cầm file này có thể chiếm tài khoản. Chỉ bật khi bạn cần restore sang máy khác mà không muốn đăng nhập lại.',
   settingsBackupExportDone: 'Đã lưu backup: {path}',
+  settingsBackupProgressPreparing: 'Đang chuẩn bị dữ liệu sao lưu...',
+  settingsBackupProgressCopyingDb: 'Đang sao chép cơ sở dữ liệu...',
+  settingsBackupProgressCopyingVaults: 'Đang sao chép dữ liệu kho ({completed}/{total})...',
+  settingsBackupProgressCopyingSessions: 'Đang sao chép phiên đăng nhập ({completed}/{total})...',
+  settingsBackupProgressPacking: 'Đang nén bản sao lưu ({completed}/{total})...',
+  settingsBackupProgressDone: 'Hoàn tất xuất bản sao lưu',
   settingsBackupImportConfirm:
     'Import sẽ XÓA và thay thế toàn bộ dữ liệu local hiện tại bằng bản backup. Hãy xuất backup hiện tại trước nếu còn cần. App sẽ khởi động lại. Tiếp tục?',
   settingsBackupError: 'Backup thất bại: {error}',
@@ -1495,11 +1502,18 @@ export const en = {
   settingsBackupHint:
     'Back up the vault index and Google Drive sync progress to avoid duplicate uploads after wiping data or moving machines. Backup files are not encrypted — keep them private.',
   settingsBackupExport: 'Export backup',
+  settingsBackupExporting: 'Exporting...',
   settingsBackupImport: 'Import backup',
   settingsBackupIncludeSessions: 'Include login sessions (Telegram + Google Drive)',
   settingsBackupIncludeSessionsHint:
     'Anyone with this file can take over the accounts. Enable only when restoring to another machine without signing in again.',
   settingsBackupExportDone: 'Backup saved: {path}',
+  settingsBackupProgressPreparing: 'Preparing backup data...',
+  settingsBackupProgressCopyingDb: 'Copying database...',
+  settingsBackupProgressCopyingVaults: 'Copying vault databases ({completed}/{total})...',
+  settingsBackupProgressCopyingSessions: 'Copying session files ({completed}/{total})...',
+  settingsBackupProgressPacking: 'Packing backup archive ({completed}/{total})...',
+  settingsBackupProgressDone: 'Backup export complete',
   settingsBackupImportConfirm:
     'Import will DELETE and replace all current local data with the backup. Export a backup of the current data first if you still need it. The app will restart. Continue?',
   settingsBackupError: 'Backup failed: {error}',

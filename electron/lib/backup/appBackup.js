@@ -2,7 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const Database = require('better-sqlite3');
-const { createZipFromDirectory, extractZipToDirectory } = require('./zipStore');
+const { createZipFromDirectoryAsync, extractZipToDirectory } = require('./zipStore');
 const { getSharedGDriveDbPath } = require('../gdrive/sharedGDriveStore');
 const { getSharedVaultIndexDbPath } = require('../vault/vaultIndexStore');
 
@@ -39,15 +39,27 @@ function sanitizeDbCopyForSafeBackup(dbPath) {
  * Copy live index.db to dest using SQLite backup API when possible.
  * @param {string} sourceDbPath
  * @param {string} destDbPath
+ * @param {(ratio: number) => void} [onProgress]
  */
-async function copyIndexDb(sourceDbPath, destDbPath) {
+async function copyIndexDb(sourceDbPath, destDbPath, onProgress) {
   if (!fs.existsSync(sourceDbPath)) {
     throw new Error('index.db_not_found');
   }
   fs.mkdirSync(path.dirname(destDbPath), { recursive: true });
   const source = new Database(sourceDbPath, { readonly: true, fileMustExist: true });
   try {
-    await source.backup(destDbPath);
+    if (typeof onProgress === 'function') {
+      await source.backup(destDbPath, {
+        progress({ totalPages, remainingPages }) {
+          if (totalPages > 0) {
+            onProgress(Math.max(0, Math.min(1, (totalPages - remainingPages) / totalPages)));
+          }
+          return 50;
+        },
+      });
+    } else {
+      await source.backup(destDbPath);
+    }
   } finally {
     source.close();
   }
@@ -56,6 +68,32 @@ async function copyIndexDb(sourceDbPath, destDbPath) {
 function copyDirectoryRecursive(sourceDir, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
   fs.cpSync(sourceDir, destDir, { recursive: true });
+}
+
+function collectFilesRecursive(rootDir, out = []) {
+  for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    const absPath = path.join(rootDir, entry.name);
+    if (entry.isDirectory()) {
+      collectFilesRecursive(absPath, out);
+    } else if (entry.isFile()) {
+      out.push(absPath);
+    }
+  }
+  return out;
+}
+
+async function copyDirectoryRecursiveAsync(sourceDir, destDir, onFileProgress) {
+  const files = collectFilesRecursive(sourceDir);
+  await fs.promises.mkdir(destDir, { recursive: true });
+  for (let i = 0; i < files.length; i += 1) {
+    const srcFile = files[i];
+    const rel = path.relative(sourceDir, srcFile);
+    const destFile = path.join(destDir, rel);
+    await fs.promises.mkdir(path.dirname(destFile), { recursive: true });
+    await fs.promises.copyFile(srcFile, destFile);
+    onFileProgress?.({ completed: i + 1, total: files.length });
+    await new Promise((resolve) => setImmediate(resolve));
+  }
 }
 
 /**
@@ -67,45 +105,101 @@ function copyDirectoryRecursive(sourceDir, destDir) {
  *   includeSessions?: boolean,
  *   appVersion?: string,
  *   gdriveVaultChatIds?: Array<string|number>,
+ *   vaultIndexChatIds?: Array<string|number>,
+ *   onProgress?: (event: { stage: string, percent: number, completed?: number, total?: number }) => void,
  * }} opts
  */
 async function createAppBackupArchive(opts) {
   const include_sessions = Boolean(opts.includeSessions);
   const staging_dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-backup-stage-'));
+  let lastPercent = 0;
+  const emit = (stage, percent, extra = {}) => {
+    const clamped = Math.max(lastPercent, Math.min(100, Math.round(percent)));
+    lastPercent = clamped;
+    opts.onProgress?.({ stage, percent: clamped, ...extra });
+  };
   try {
+    emit('copying_db', 10);
     const staged_db = path.join(staging_dir, 'index.db');
-    await copyIndexDb(path.join(opts.accountDir, 'index.db'), staged_db);
+    await copyIndexDb(
+      path.join(opts.accountDir, 'index.db'),
+      staged_db,
+      (ratio) => emit('copying_db', 10 + ratio * 25),
+    );
     if (!include_sessions) {
       sanitizeDbCopyForSafeBackup(staged_db);
     }
+    emit('copying_db', 40);
 
-    const gdriveVaultChatIds = [];
+    const gdriveTargets = [];
     for (const chatId of new Set((opts.gdriveVaultChatIds || []).map(normalizeVaultChatId))) {
       const source = getSharedGDriveDbPath(opts.userDataPath, chatId);
-      if (!fs.existsSync(source)) continue;
-      const staged = getSharedGDriveDbPath(staging_dir, chatId);
-      await copyIndexDb(source, staged);
-      if (!include_sessions) sanitizeDbCopyForSafeBackup(staged);
-      gdriveVaultChatIds.push(chatId);
+      if (fs.existsSync(source)) {
+        gdriveTargets.push({ chatId, source, staged: getSharedGDriveDbPath(staging_dir, chatId) });
+      }
+    }
+    const vaultIndexTargets = [];
+    for (const chatId of new Set((opts.vaultIndexChatIds || []).map(normalizeVaultChatId))) {
+      const source = getSharedVaultIndexDbPath(opts.userDataPath, chatId);
+      if (fs.existsSync(source)) {
+        vaultIndexTargets.push({ chatId, source, staged: getSharedVaultIndexDbPath(staging_dir, chatId) });
+      }
+    }
+
+    const totalVaultDbs = gdriveTargets.length + vaultIndexTargets.length;
+    let copiedVaultDbs = 0;
+    const gdriveVaultChatIds = [];
+    for (const target of gdriveTargets) {
+      await copyIndexDb(target.source, target.staged);
+      if (!include_sessions) sanitizeDbCopyForSafeBackup(target.staged);
+      gdriveVaultChatIds.push(target.chatId);
+      copiedVaultDbs += 1;
+      emit('copying_vaults', 40 + (copiedVaultDbs / totalVaultDbs) * 20, {
+        completed: copiedVaultDbs,
+        total: totalVaultDbs,
+      });
     }
 
     const vaultIndexChatIds = [];
-    for (const chatId of new Set((opts.vaultIndexChatIds || []).map(normalizeVaultChatId))) {
-      const source = getSharedVaultIndexDbPath(opts.userDataPath, chatId);
-      if (!fs.existsSync(source)) continue;
-      const staged = getSharedVaultIndexDbPath(staging_dir, chatId);
-      await copyIndexDb(source, staged);
-      vaultIndexChatIds.push(chatId);
+    for (const target of vaultIndexTargets) {
+      await copyIndexDb(target.source, target.staged);
+      vaultIndexChatIds.push(target.chatId);
+      copiedVaultDbs += 1;
+      emit('copying_vaults', 40 + (copiedVaultDbs / totalVaultDbs) * 20, {
+        completed: copiedVaultDbs,
+        total: totalVaultDbs,
+      });
     }
 
     if (include_sessions) {
       const td_source = path.join(opts.accountDir, 'td');
-      if (fs.existsSync(td_source)) {
-        copyDirectoryRecursive(td_source, path.join(staging_dir, 'td'));
-      }
       const api_source = path.join(opts.userDataPath, apiCredentialsFileName(opts.accountId));
-      if (fs.existsSync(api_source)) {
-        fs.copyFileSync(api_source, path.join(staging_dir, apiCredentialsFileName(opts.accountId)));
+      const hasTd = fs.existsSync(td_source);
+      const hasApi = fs.existsSync(api_source);
+      const tdFilesCount = hasTd ? collectFilesRecursive(td_source).length : 0;
+      const totalSessionFiles = tdFilesCount + (hasApi ? 1 : 0);
+
+      if (totalSessionFiles > 0) {
+        emit('copying_sessions', 60, { completed: 0, total: totalSessionFiles });
+      }
+      if (hasTd) {
+        await copyDirectoryRecursiveAsync(
+          td_source,
+          path.join(staging_dir, 'td'),
+          ({ completed }) => {
+            emit('copying_sessions', 60 + (completed / totalSessionFiles) * 15, {
+              completed,
+              total: totalSessionFiles,
+            });
+          },
+        );
+      }
+      if (hasApi) {
+        await fs.promises.copyFile(api_source, path.join(staging_dir, apiCredentialsFileName(opts.accountId)));
+        emit('copying_sessions', 75, {
+          completed: totalSessionFiles,
+          total: totalSessionFiles,
+        });
       }
     }
 
@@ -120,7 +214,12 @@ async function createAppBackupArchive(opts) {
     };
     fs.writeFileSync(path.join(staging_dir, MANIFEST_NAME), JSON.stringify(manifest, null, 2), 'utf8');
 
-    createZipFromDirectory(staging_dir, opts.zipPath);
+    const packStart = include_sessions ? 75 : 60;
+    await createZipFromDirectoryAsync(staging_dir, opts.zipPath, ({ completed, total }) => {
+      const ratio = total > 0 ? completed / total : 1;
+      emit('packing', packStart + ratio * (98 - packStart), { completed, total });
+    });
+    emit('done', 100);
     return { ok: true, includesSessions: include_sessions, zipPath: opts.zipPath };
   } finally {
     fs.rmSync(staging_dir, { recursive: true, force: true });

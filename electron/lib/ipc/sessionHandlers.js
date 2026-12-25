@@ -731,6 +731,7 @@ function registerSessionHandlers(ctx) {
 
     const driveService = gdriveSyncService;
     try {
+      safeBroadcast('backup:exportProgress', { stage: 'preparing', percent: 5 });
       await driveService?.waitForSyncTarget();
       if ((accountManager.getActiveAccountId() || 'default') !== account_id) {
         throw new Error('backup_account_changed');
@@ -745,6 +746,7 @@ function registerSessionHandlers(ctx) {
         appVersion: app.getVersion(),
         gdriveVaultChatIds: [telegram.vault?.chatId, driveService?.vault?.chatId].filter(Boolean),
         vaultIndexChatIds: [telegram.primaryChatId, telegram.vault?.chatId, driveService?.vault?.chatId].filter(Boolean),
+        onProgress: (progress) => safeBroadcast('backup:exportProgress', progress),
       });
       return { ok: true, path: result.zipPath, includesSessions: result.includesSessions };
     } catch (e) {

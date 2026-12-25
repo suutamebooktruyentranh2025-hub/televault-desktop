@@ -23,13 +23,19 @@ function walkFiles(root_dir) {
   return files;
 }
 
+const CRC32_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i += 1) {
+  let c = i;
+  for (let j = 0; j < 8; j += 1) {
+    c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+  }
+  CRC32_TABLE[i] = c >>> 0;
+}
+
 function crc32(buffer) {
   let crc = 0xffffffff;
   for (let i = 0; i < buffer.length; i += 1) {
-    crc ^= buffer[i];
-    for (let j = 0; j < 8; j += 1) {
-      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
+    crc = CRC32_TABLE[(crc ^ buffer[i]) & 0xff] ^ (crc >>> 8);
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
@@ -46,44 +52,30 @@ function u32(value) {
   return buf;
 }
 
-/**
- * Create an uncompressed ZIP from all files under sourceDir.
- * @param {string} sourceDir
- * @param {string} zipPath
- */
-function createZipFromDirectory(sourceDir, zipPath) {
-  const files = walkFiles(sourceDir);
-  /** @type {Buffer[]} */
-  const parts = [];
-  /** @type {{ name: Buffer, crc: number, size: number, offset: number }[]} */
-  const central = [];
-  let offset = 0;
+function appendZipEntry(file, data, parts, central, offset) {
+  const name_buf = Buffer.from(file.relativePath, 'utf8');
+  const crc = crc32(data);
+  const local = Buffer.concat([
+    u32(0x04034b50),
+    u16(20),
+    u16(0),
+    u16(ZIP_STORED),
+    u16(0),
+    u16(0),
+    u32(crc),
+    u32(data.length),
+    u32(data.length),
+    u16(name_buf.length),
+    u16(0),
+    name_buf,
+    data,
+  ]);
+  central.push({ name: name_buf, crc, size: data.length, offset });
+  parts.push(local);
+  return offset + local.length;
+}
 
-  for (const file of files) {
-    const data = fs.readFileSync(file.absolutePath);
-    const name_buf = Buffer.from(file.relativePath, 'utf8');
-    const crc = crc32(data);
-    const local = Buffer.concat([
-      u32(0x04034b50),
-      u16(20),
-      u16(0),
-      u16(ZIP_STORED),
-      u16(0),
-      u16(0),
-      u32(crc),
-      u32(data.length),
-      u32(data.length),
-      u16(name_buf.length),
-      u16(0),
-      name_buf,
-      data,
-    ]);
-    central.push({ name: name_buf, crc, size: data.length, offset });
-    parts.push(local);
-    offset += local.length;
-  }
-
-  const central_start = offset;
+function finalizeZipBuffer(parts, central, central_start) {
   /** @type {Buffer[]} */
   const central_parts = [];
   for (const entry of central) {
@@ -119,9 +111,55 @@ function createZipFromDirectory(sourceDir, zipPath) {
     u32(central_start),
     u16(0),
   ]);
+  return Buffer.concat([...parts, central_buf, end]);
+}
+
+/**
+ * Create an uncompressed ZIP from all files under sourceDir.
+ * @param {string} sourceDir
+ * @param {string} zipPath
+ */
+function createZipFromDirectory(sourceDir, zipPath) {
+  const files = walkFiles(sourceDir);
+  /** @type {Buffer[]} */
+  const parts = [];
+  /** @type {{ name: Buffer, crc: number, size: number, offset: number }[]} */
+  const central = [];
+  let offset = 0;
+
+  for (const file of files) {
+    const data = fs.readFileSync(file.absolutePath);
+    offset = appendZipEntry(file, data, parts, central, offset);
+  }
 
   fs.mkdirSync(path.dirname(zipPath), { recursive: true });
-  fs.writeFileSync(zipPath, Buffer.concat([...parts, central_buf, end]));
+  fs.writeFileSync(zipPath, finalizeZipBuffer(parts, central, offset));
+}
+
+/**
+ * Async variant of createZipFromDirectory that yields between files and reports progress.
+ * @param {string} sourceDir
+ * @param {string} zipPath
+ * @param {(progress: { completed: number, total: number }) => void} [onProgress]
+ */
+async function createZipFromDirectoryAsync(sourceDir, zipPath, onProgress) {
+  const files = walkFiles(sourceDir);
+  /** @type {Buffer[]} */
+  const parts = [];
+  /** @type {{ name: Buffer, crc: number, size: number, offset: number }[]} */
+  const central = [];
+  let offset = 0;
+
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    const data = await fs.promises.readFile(file.absolutePath);
+    offset = appendZipEntry(file, data, parts, central, offset);
+    onProgress?.({ completed: i + 1, total: files.length });
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  await fs.promises.mkdir(path.dirname(zipPath), { recursive: true });
+  await fs.promises.writeFile(zipPath, finalizeZipBuffer(parts, central, offset));
 }
 
 /**
@@ -169,5 +207,6 @@ function extractZipToDirectory(zipPath, destDir) {
 
 module.exports = {
   createZipFromDirectory,
+  createZipFromDirectoryAsync,
   extractZipToDirectory,
 };

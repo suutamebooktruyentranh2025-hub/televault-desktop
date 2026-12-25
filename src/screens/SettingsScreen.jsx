@@ -12,6 +12,7 @@ import { ThemeCardPicker } from '../components/ThemeCardPicker';
 import { UploadBoostSettings } from '../components/UploadBoostSettings';
 import { formatTelegramUsername } from '../utils/accountDisplay';
 import { buildConcurrentTransferOptions } from '../utils/transferConcurrency';
+import { formatBackupExportProgress } from '../utils/backupProgress';
 
 const settingsApi = window.televault?.settings;
 const sessionApi = window.televault?.session;
@@ -81,6 +82,15 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
   const [saveAsDir, setSaveAsDir] = useState('');
   const [include_sessions, setIncludeSessions] = useState(false);
   const [backup_busy, setBackupBusy] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [exportProgress, setExportProgress] = useState(null);
+
+  useEffect(() => {
+    const unsubscribe = backupApi?.onExportProgress?.((payload) => {
+      setExportProgress(payload);
+    });
+    return () => unsubscribe?.();
+  }, []);
 
   const [syncFolder, setSyncFolder] = useState('');
   const [syncMode, setSyncMode] = useState('upload-only');
@@ -190,6 +200,8 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
   async function handleExportBackup() {
     if (backup_busy) return;
     setBackupBusy(true);
+    setExportingBackup(true);
+    setExportProgress(null);
     try {
       const result = await backupApi?.export(include_sessions);
       if (result?.cancelled) return;
@@ -202,6 +214,8 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
       showToast(t('settingsBackupExportDone', { path: result.path }));
     } finally {
       setBackupBusy(false);
+      setExportingBackup(false);
+      setExportProgress(null);
     }
   }
 
@@ -513,21 +527,58 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      className="h-9 rounded-xl border border-[var(--gd-border)] px-3.5 text-xs font-semibold text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] disabled:opacity-50 cursor-pointer transition-colors"
+                      className="h-9 inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[var(--gd-border)] px-3.5 text-xs font-semibold text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] disabled:opacity-50 cursor-pointer transition-colors"
                       onClick={() => void handleExportBackup()}
                       disabled={backup_busy}
                     >
-                      {t('settingsBackupExport')}
+                      {exportingBackup ? t('settingsBackupExporting') : t('settingsBackupExport')}
                     </button>
                     <button
                       type="button"
-                      className="h-9 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20 disabled:opacity-50 cursor-pointer transition-colors"
+                      className="h-9 inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20 disabled:opacity-50 cursor-pointer transition-colors"
                       onClick={() => void handleImportBackup()}
                       disabled={backup_busy}
                     >
                       {t('settingsBackupImport')}
                     </button>
                   </div>
+                  {(() => {
+                    const formattedProgress = formatBackupExportProgress(exportProgress, t);
+                    if (!formattedProgress) return null;
+                    return (
+                      <div className="rounded-xl border border-[var(--gd-primary)]/25 bg-[var(--gd-primary-light)]/45 px-3.5 py-2.5 space-y-1.5">
+                        <div className="flex items-center gap-2">
+                          <svg
+                            className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--gd-primary)]"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            aria-hidden="true"
+                          >
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                            <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                          </svg>
+                          <span className="flex-1 min-w-0 truncate text-xs font-medium text-[var(--gd-primary)]">
+                            {formattedProgress.label}
+                          </span>
+                          <span className="shrink-0 text-xs font-semibold tabular-nums text-[var(--gd-primary)]">
+                            {formattedProgress.percent}%
+                          </span>
+                        </div>
+                        <div
+                          className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--gd-surface-elevated)]"
+                          role="progressbar"
+                          aria-valuenow={formattedProgress.percent}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                        >
+                          <div
+                            className="h-full rounded-full bg-[var(--gd-primary)] transition-[width] duration-200"
+                            style={{ width: `${formattedProgress.percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

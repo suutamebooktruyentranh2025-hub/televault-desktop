@@ -184,6 +184,11 @@ contextBridge.exposeInMainWorld('televault', {
     export: (includeSessions) =>
       ipcRenderer.invoke('backup:export', { includeSessions: Boolean(includeSessions) }),
     import: () => ipcRenderer.invoke('backup:import'),
+    onExportProgress: (callback) => {
+      const listener = (_evt, payload) => callback(payload);
+      ipcRenderer.on('backup:exportProgress', listener);
+      return () => ipcRenderer.removeListener('backup:exportProgress', listener);
+    },
   },
   sync: {
     getConfig: () => ipcRenderer.invoke('sync:getConfig'),
