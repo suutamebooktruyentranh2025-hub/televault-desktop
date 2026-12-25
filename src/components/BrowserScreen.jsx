@@ -1,5 +1,6 @@
 import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TooltipButton } from './TooltipButton';
+import { ViewModeToggle } from './ViewModeToggle';
 import { formatDate, formatSize } from '../utils/format';
 import { formatFolderSummary } from '../utils/folderSummary';
 import { sanitizeFolderPath } from '../utils/pathUtils';
@@ -22,9 +23,7 @@ import {
   IconDuplicate,
   IconFolder,
   IconFolderGrid,
-  IconGridView,
   IconLabel,
-  IconListView,
   IconMoveTo,
   IconMoreVert,
   IconNewFolder,
@@ -673,20 +672,7 @@ export function BrowserScreen({
                 <div className="mx-0.5 h-4 w-[1px] bg-[var(--gd-border)]" />
               </>
             )}
-            <IconToggle
-              active={viewMode === 'list'}
-              label={t('viewList')}
-              onClick={() => viewMode !== 'list' && onToggleViewMode()}
-            >
-              <IconListView className="h-5 w-5" />
-            </IconToggle>
-            <IconToggle
-              active={viewMode === 'grid'}
-              label={t('viewGrid')}
-              onClick={() => viewMode !== 'grid' && onToggleViewMode()}
-            >
-              <IconGridView className="h-5 w-5" />
-            </IconToggle>
+            <ViewModeToggle viewMode={viewMode} onToggle={onToggleViewMode} />
           </div>
         </div>
       )}
@@ -727,8 +713,6 @@ export function BrowserScreen({
                 key={folder.path || folder.name}
                 name={folder.name}
                 path={folderPath}
-                countText={formatFolderItemCount(folder, t)}
-                tooltip={formatFolderTooltip(folder, t) || folder.path}
                 selected={selectedFolders?.has(folderPath)}
                 draggable={!readonly && !isTrash}
                 onDragStart={(e) => handleItemDragStart(e, 'folder', folder)}
@@ -1032,21 +1016,6 @@ function SortHeader({ active, direction, onClick, label, children }) {
   );
 }
 
-function IconToggle({ active, label, onClick, children }) {
-  return (
-    <TooltipButton
-      type="button"
-      tooltip={label}
-      onClick={onClick}
-      className={`rounded-full p-2 ${
-        active ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)]' : 'text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)]'
-      }`}
-    >
-      {children}
-    </TooltipButton>
-  );
-}
-
 function GridMenuButton({ onClick }) {
   const { t } = useI18n();
   return (
@@ -1332,8 +1301,6 @@ const FileTableRow = memo(function FileTableRow({
 const FolderGridCard = memo(function FolderGridCard({
   name,
   path,
-  countText,
-  tooltip,
   selected,
   onMouseDown,
   onClick,
@@ -1358,7 +1325,6 @@ const FolderGridCard = memo(function FolderGridCard({
     <div
       role="button"
       tabIndex={0}
-      title={tooltip}
       data-folder-path={path}
       className={`gd-grid-folder ${selected ? 'selected' : ''} ${isDropTarget ? 'drop-target' : ''} ${isDragging ? 'gd-drag-source' : ''}`}
       draggable={draggable}
@@ -1391,11 +1357,6 @@ const FolderGridCard = memo(function FolderGridCard({
             {path}
           </div>
         )}
-        {countText && (
-          <div className="truncate text-[11px] font-normal text-[var(--gd-text-secondary)]">
-            {countText}
-          </div>
-        )}
       </div>
       <GridTrashActions
         onRestore={onRestore}
@@ -1413,8 +1374,6 @@ const FolderGridCard = memo(function FolderGridCard({
     prev.selected === next.selected &&
     prev.isDropTarget === next.isDropTarget &&
     prev.isDragging === next.isDragging &&
-    prev.countText === next.countText &&
-    prev.tooltip === next.tooltip &&
     prev.actionsDisabled === next.actionsDisabled &&
     prev.actionsBusy === next.actionsBusy &&
     prev.draggable === next.draggable

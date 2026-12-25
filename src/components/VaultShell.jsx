@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TooltipButton } from './TooltipButton';
+import { ViewModeToggle } from './ViewModeToggle';
 import { DriveSidebar } from './DriveSidebar';
 import { DriveBreadcrumb } from './DriveBreadcrumb';
 import { DriveTopBar } from './DriveTopBar';
@@ -33,9 +34,7 @@ import {
   IconDownload,
   IconDuplicate,
   IconGDriveLogo,
-  IconGridView,
   IconHome,
-  IconListView,
   IconMoveTo,
   IconRefresh,
   IconSettings,
@@ -461,30 +460,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           </>
         )}
         <div className="mx-0.5 h-4 w-[1px] bg-[var(--gd-border)]" />
-        <TooltipButton
-          type="button"
-          tooltip={t('viewList')}
-          onClick={() => vault.viewMode !== 'list' && vault.toggleViewMode()}
-          className={`rounded-full p-1.5 transition-colors ${
-            vault.viewMode === 'list'
-              ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)]'
-              : 'text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)]'
-          }`}
-        >
-          <IconListView className="h-4 w-4" />
-        </TooltipButton>
-        <TooltipButton
-          type="button"
-          tooltip={t('viewGrid')}
-          onClick={() => vault.viewMode !== 'grid' && vault.toggleViewMode()}
-          className={`rounded-full p-1.5 transition-colors ${
-            vault.viewMode === 'grid'
-              ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)]'
-              : 'text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)]'
-          }`}
-        >
-          <IconGridView className="h-4 w-4" />
-        </TooltipButton>
+        <ViewModeToggle viewMode={vault.viewMode} onToggle={vault.toggleViewMode} />
       </div>
     );
   } else if (isSharedSection) {
@@ -533,30 +509,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           </TooltipButton>
         )}
         <div className="mx-0.5 h-4 w-[1px] bg-[var(--gd-border)]" />
-        <TooltipButton
-          type="button"
-          tooltip={t('viewList')}
-          onClick={() => vault.viewMode !== 'list' && vault.toggleViewMode()}
-          className={`rounded-full p-1.5 transition-colors ${
-            vault.viewMode === 'list'
-              ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)]'
-              : 'text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)]'
-          }`}
-        >
-          <IconListView className="h-4 w-4" />
-        </TooltipButton>
-        <TooltipButton
-          type="button"
-          tooltip={t('viewGrid')}
-          onClick={() => vault.viewMode !== 'grid' && vault.toggleViewMode()}
-          className={`rounded-full p-1.5 transition-colors ${
-            vault.viewMode === 'grid'
-              ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)]'
-              : 'text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)]'
-          }`}
-        >
-          <IconGridView className="h-4 w-4" />
-        </TooltipButton>
+        <ViewModeToggle viewMode={vault.viewMode} onToggle={vault.toggleViewMode} />
       </div>
     );
   }
