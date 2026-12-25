@@ -192,28 +192,71 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
   });
 
   ipcMain.handle('vault:clearFinishedTransfers', () => {
+    const queue = ctx.getQueue();
+    const sharedMgr = ctx.getSharedVaults?.();
+    if (queue && sharedMgr?.getInstance) {
+      for (const t of queue.tasks) {
+        if (
+          (t.status === 'failed' || t.status === 'done') &&
+          t.persistId != null &&
+          t.metadata?.isSharedVault &&
+          t.metadata?.targetChatId != null
+        ) {
+          const inst = sharedMgr.getInstance(t.metadata.targetChatId);
+          inst?.db?.transferRemove?.(t.persistId);
+        }
+      }
+    }
     ctx.getVault()?.clearFinishedTransfers();
     return { ok: true };
   });
 
-  ipcMain.handle('vault:retryTransfer', (_evt, { taskId }) => {
-    const vault = ctx.getVault();
+  async function resolveTaskVault(task) {
+    if (task?.metadata?.isSharedVault && task?.metadata?.targetChatId != null) {
+      const sharedMgr = ctx.getSharedVaults?.();
+      const queue = ctx.getQueue();
+      if (!sharedMgr) return null;
+      const inst = sharedMgr.getInstance?.(task.metadata.targetChatId);
+      if (inst?.vaultService) return inst.vaultService;
+      if (typeof sharedMgr.ensureUploadVault === 'function' && queue) {
+        return await sharedMgr.ensureUploadVault(task.metadata.targetChatId, {
+          queue,
+          onChange: () => sharedMgr.onChange?.(),
+        });
+      }
+      return null;
+    }
+    return ctx.getVault();
+  }
+
+  ipcMain.handle('vault:retryTransfer', async (_evt, { taskId }) => {
     const queue = ctx.getQueue();
-    if (!vault || !queue) return { ok: false, error: 'not_ready' };
+    if (!queue) return { ok: false, error: 'not_ready' };
     const task = queue.tasks.find((t) => t.id === taskId);
     if (!task) return { ok: false, error: 'not_found' };
-    vault.retryTransfer(task);
-    return { ok: true };
+    try {
+      const targetVault = await resolveTaskVault(task);
+      if (!targetVault) return { ok: false, error: 'not_ready' };
+      targetVault.retryTransfer(task);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
   });
 
-  ipcMain.handle('vault:resumeTransfer', (_evt, { taskId }) => {
-    const vault = ctx.getVault();
+  ipcMain.handle('vault:resumeTransfer', async (_evt, { taskId }) => {
     const queue = ctx.getQueue();
-    if (!vault || !queue) return { ok: false, error: 'not_ready' };
+    if (!queue) return { ok: false, error: 'not_ready' };
     const task = queue.tasks.find((t) => t.id === taskId);
     if (!task) return { ok: false, error: 'not_found' };
-    vault.resumeTransfer(task);
-    return { ok: true };
+    try {
+      const targetVault = await resolveTaskVault(task);
+      if (!targetVault) return { ok: false, error: 'not_ready' };
+      targetVault.resumeTransfer(task);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
   });
 
   ipcMain.handle('settings:get', () => {

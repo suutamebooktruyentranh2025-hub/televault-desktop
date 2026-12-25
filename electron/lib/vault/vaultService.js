@@ -102,7 +102,10 @@ class VaultService {
     this.getMainAccountLabel = typeof getMainAccountLabel === 'function' ? getMainAccountLabel : null;
     this.onChange = onChange || (() => {});
     this.onUploadDone = onUploadDone || null;
-    this.queue.onStatusChange = (task) => {
+    const handleStatus = (task) => {
+      if (task?.metadata?.targetChatId != null && Number(task.metadata.targetChatId) !== Number(this.chatId)) {
+        return;
+      }
       this._onTransferStatusChange(task);
       if (
         task.kind === 'upload' &&
@@ -113,6 +116,12 @@ class VaultService {
         void this.onUploadDone(task.destPath);
       }
     };
+    if (typeof this.queue?.addStatusListener === 'function') {
+      if (this._unsubQueueStatus) this._unsubQueueStatus();
+      this._unsubQueueStatus = this.queue.addStatusListener(handleStatus);
+    } else if (this.queue) {
+      this.queue.onStatusChange = handleStatus;
+    }
     /** @type {Set<number>} */
     this._pendingTrashTempIds = new Set();
     /** @type {AbortController | null} */
@@ -930,6 +939,7 @@ class VaultService {
       (t) =>
         t.kind === 'upload' &&
         t.destPath === destPath &&
+        (t.metadata?.targetChatId == null || this.chatId == null || Number(t.metadata.targetChatId) === Number(this.chatId)) &&
         (t.status === 'queued' || t.status === 'running' || t.status === 'paused'),
     );
     if (activeTask) {
@@ -952,7 +962,10 @@ class VaultService {
         size,
       })
       : null;
-    const taskId = persistId != null ? `up:${persistId}` : `up:ephemeral:${++this._ephemeralTaskSeq}`;
+    const taskId = persistId != null
+      ? (this.isSharedVault ? `up:shared:${this.chatId}:${persistId}` : `up:${persistId}`)
+      : (this.isSharedVault ? `up:shared:${this.chatId}:ephemeral:${++this._ephemeralTaskSeq}` : `up:ephemeral:${++this._ephemeralTaskSeq}`);
+    const callerMeta = options.metadata || {};
     const task = new TransferTask({
       id: taskId,
       kind: 'upload',
@@ -965,7 +978,9 @@ class VaultService {
         vaultPath: destPath,
         sha256: knownSha,
         preferBotPool: Boolean(this.botUploadPool?.isEnabled?.()),
-        ...(options.metadata || {}),
+        ...callerMeta,
+        targetChatId: callerMeta.targetChatId ?? this.chatId,
+        isSharedVault: callerMeta.isSharedVault ?? this.isSharedVault,
       },
       run: async (report, signal) => this._runUpload(localPath, destPath, report, signal, task),
     });
@@ -1621,7 +1636,9 @@ class VaultService {
   clearFinishedTransfers() {
     for (const t of this.queue.tasks) {
       if ((t.status === 'failed' || t.status === 'done') && t.persistId != null) {
-        this.db.transferRemove(t.persistId);
+        if (t.metadata?.targetChatId == null || Number(t.metadata.targetChatId) === Number(this.chatId)) {
+          this.db.transferRemove(t.persistId);
+        }
       }
     }
     this.queue.clearFinished();

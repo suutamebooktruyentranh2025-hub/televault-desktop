@@ -19,6 +19,7 @@ export function VaultContentArea({
   navigation,
   vault,
   sharedVaults,
+  sharedUploadActions,
   selection,
   actions,
   tagFilter,
@@ -301,6 +302,10 @@ export function VaultContentArea({
               : undefined
           }
           readonly={true}
+          canUpload={Boolean(sharedUploadActions?.canUpload)}
+          onCreateFolder={sharedUploadActions?.canUpload ? sharedUploadActions.onCreateFolder : undefined}
+          onUploadFiles={sharedUploadActions?.canUpload ? sharedUploadActions.onUploadFiles : undefined}
+          onUploadFolder={sharedUploadActions?.canUpload ? sharedUploadActions.onUploadFolder : undefined}
           viewMode={vault.viewMode}
           sortField={sharedVaults.sortField}
           sortDirection={sharedVaults.sortDirection}

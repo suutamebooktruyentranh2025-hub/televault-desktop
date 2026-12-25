@@ -23,6 +23,8 @@ import { useTagFilter } from '../hooks/vault/useTagFilter';
 import { VaultContentArea } from './vault/VaultContentArea';
 import { formatFolderSummary } from '../utils/folderSummary';
 import { formatWaitTime } from '../utils/format';
+import { appLog } from '../utils/logger';
+import { resolveUploadContext } from '../utils/sharedVaultUpload';
 import { DriveSelectionBar } from './DriveSelectionBar';
 import { UpdateBadge } from './updater/UpdateBadge';
 import { AppUpdateModal } from './updater/AppUpdateModal';
@@ -92,6 +94,58 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const selection = useVaultSelection();
   const navigation = useVaultNavigation({ t, vault, sharedVaults, clearSelection: selection.clearSelection });
   const isSharedSection = navigation.section === 'shared-vault';
+  const uploadCtx = resolveUploadContext({
+    section: navigation.section,
+    isSearching: navigation.isSearching,
+    isTrash: navigation.isTrash,
+    vaultView: navigation.vaultView,
+    activeSharedVault: sharedVaults.activeVault,
+  });
+
+  const handleSharedUploadPaths = useCallback(async (paths) => {
+    if (!paths?.length || !sharedVaults.activeVaultId) return;
+    appLog('info', t('uploadQueued', { n: paths.length }));
+    const result = await window.televault?.sharedVault?.uploadPaths?.(
+      sharedVaults.activeVaultId,
+      paths,
+      sharedVaults.currentFolder,
+    );
+    if (result?.ok && result.skipped > 0) {
+      showToast(t('uploadSkippedDuplicates', { n: result.skipped }));
+    } else if (result && !result.ok) {
+      if (result.error === 'free_trial_expired') {
+        showToast(t('freeTrialExpiredTitle'), { variant: 'error' });
+      } else {
+        showToast(t('sharedVaultUploadError', { error: result.error || t('unknownError') }), { variant: 'error' });
+      }
+    }
+  }, [sharedVaults.activeVaultId, sharedVaults.currentFolder, showToast, t]);
+
+  const handleSharedUploadFiles = useCallback(async () => {
+    const picked = await window.televault?.vault?.pickUploadFiles?.();
+    if (picked?.ok) await handleSharedUploadPaths(picked.paths);
+  }, [handleSharedUploadPaths]);
+
+  const handleSharedUploadFolder = useCallback(async () => {
+    const picked = await window.televault?.vault?.pickUploadFolder?.();
+    if (picked?.ok) await handleSharedUploadPaths(picked.paths);
+  }, [handleSharedUploadPaths]);
+
+  const handleSharedCreateFolder = useCallback(async () => {
+    if (!sharedVaults.activeVaultId) return;
+    const name = await prompt(t('folderName'));
+    if (!name?.trim()) return;
+    const result = await window.televault?.sharedVault?.createFolder?.(
+      sharedVaults.activeVaultId,
+      sharedVaults.currentFolder,
+      name.trim(),
+    );
+    if (!result?.ok) {
+      showToast(t('sharedVaultUploadError', { error: result?.error || t('unknownError') }), { variant: 'error' });
+    } else {
+      await sharedVaults.refresh?.();
+    }
+  }, [prompt, sharedVaults.activeVaultId, sharedVaults.currentFolder, sharedVaults.refresh, showToast, t]);
   const tagFilter = useTagFilter({
     chatId: isSharedSection ? sharedVaults.activeVaultId : null,
   });
@@ -291,6 +345,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
       );
     }
   } else if (isSharedSection) {
+    const canWriteShared = Boolean(sharedVaults.activeVault?.canWrite);
     topBarLeftContent = (
       <div className="flex items-center gap-2.5 min-w-0">
         <VaultAvatar
@@ -302,6 +357,17 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
         <h1 className="text-sm font-semibold text-[var(--gd-text)] truncate">
           {sharedVaults.activeVault?.title || t('navSharedWithMe')}
         </h1>
+        {sharedVaults.activeVault && (
+          <span
+            className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+              canWriteShared
+                ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)]'
+                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+            }`}
+          >
+            {canWriteShared ? t('sharedVaultCanUploadBadge') : t('sharedVaultReadOnly')}
+          </span>
+        )}
       </div>
     );
   } else if (navigation.section === 'gdrive') {
@@ -605,6 +671,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('application/x-televault-move')) {
             return;
           }
+          if (!uploadCtx.canDrop) return;
           e.preventDefault();
           setDragOver(true);
         }}
@@ -615,9 +682,13 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           }
           e.preventDefault();
           setDragOver(false);
-          if (navigation.section !== 'vault' || navigation.isSearching || navigation.isTrash) return;
+          if (!uploadCtx.canDrop) return;
           const paths = [...e.dataTransfer.files].map((f) => f.path).filter(Boolean);
-          void actions.uploadPaths(paths);
+          if (uploadCtx.target === 'shared') {
+            void handleSharedUploadPaths(paths);
+          } else if (uploadCtx.target === 'vault') {
+            void actions.uploadPaths(paths);
+          }
         }}
       >
         <DriveSidebar
@@ -638,9 +709,11 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
               selection.clearSelection();
             }
           }}
-          onNewFolder={actions.handleCreateFolder}
-          onUploadFiles={actions.handleUploadFiles}
-          onUploadFolder={actions.handleUploadFolder}
+          onNewFolder={uploadCtx.target === 'shared' ? handleSharedCreateFolder : actions.handleCreateFolder}
+          onUploadFiles={uploadCtx.target === 'shared' ? handleSharedUploadFiles : actions.handleUploadFiles}
+          onUploadFolder={uploadCtx.target === 'shared' ? handleSharedUploadFolder : actions.handleUploadFolder}
+          newButtonDisabled={!uploadCtx.canUpload}
+          newButtonTooltip={uploadCtx.disabledReason === 'readonly_shared' ? t('sharedVaultReadOnlyUploadHint') : null}
           ownedVaults={ownedVaults}
           activeOwnedVaultId={activeOwnedVaultId}
           syncTargetChatId={syncTargetChatId}
@@ -717,7 +790,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           )}
 
           <div className="relative flex min-h-0 flex-1 flex-col bg-[var(--gd-surface)]">
-            {dragOver && navigation.section === 'vault' && !navigation.isSearching && !navigation.isTrash && (
+            {dragOver && uploadCtx.canDrop && (
               <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center border-2 border-dashed border-[var(--gd-primary)] bg-[var(--gd-primary-light)]/60 text-[var(--gd-primary)]">
                 {t('uploadFile')}
               </div>
@@ -729,6 +802,12 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 navigation={navigation}
                 vault={vault}
                 sharedVaults={sharedVaults}
+                sharedUploadActions={{
+                  canUpload: uploadCtx.target === 'shared' && uploadCtx.canUpload,
+                  onUploadFiles: handleSharedUploadFiles,
+                  onUploadFolder: handleSharedUploadFolder,
+                  onCreateFolder: handleSharedCreateFolder,
+                }}
                 selection={selection}
                 actions={actions}
                 tagFilter={tagFilter}

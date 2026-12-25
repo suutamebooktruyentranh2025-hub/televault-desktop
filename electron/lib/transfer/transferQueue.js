@@ -65,6 +65,7 @@ class TransferQueue {
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.onChange = opts.onChange || (() => {});
     this.onStatusChange = opts.onStatusChange || null;
+    this._statusListeners = new Set();
     this.isPaused = false;
     this.pausedForFlood = false;
     this.pacingMs = opts.pacingMs ?? 1500;
@@ -161,9 +162,16 @@ class TransferQueue {
     resolve();
   }
 
+  addStatusListener(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this._statusListeners.add(fn);
+    return () => this._statusListeners.delete(fn);
+  }
+
   _notify(task) {
     this.onChange();
     if (this.onStatusChange) this.onStatusChange(task);
+    for (const fn of this._statusListeners) fn(task);
   }
 
   cancel(taskId) {

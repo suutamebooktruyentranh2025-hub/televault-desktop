@@ -371,6 +371,7 @@ function registerSessionHandlers(ctx) {
     getDb: () => telegram.db,
     getIgnoredFormats: getVaultIgnoredFormats,
     getQueue: () => telegram.queue,
+    guardUpload,
     isReady: () => telegram.syncComplete ?? false,
   });
 

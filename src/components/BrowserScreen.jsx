@@ -167,6 +167,7 @@ export function BrowserScreen({
   onApplyItemSelection,
   onSelectAll,
   readonly = false,
+  canUpload = !readonly,
   deleteForeverBusy = false,
   deleteForeverTargetKeys = [],
   onOpenDuplicates,
@@ -472,26 +473,35 @@ export function BrowserScreen({
   }, [loading, empty, onSelectAll]);
 
   function showEmptyMenu(e) {
-    if (readonly || isTrash) return;
-    e.preventDefault();
-    openMenu(setMenu, e, [
-      {
+    if (!canUpload || isTrash) return;
+    const items = [];
+    if (onCreateFolder) {
+      items.push({
         label: t('newFolder'),
         icon: <IconNewFolder className={menuIconClass} />,
         action: onCreateFolder,
-      },
-      { separator: true },
-      {
+      });
+    }
+    if (items.length > 0 && (onUploadFiles || onUploadFolder)) {
+      items.push({ separator: true });
+    }
+    if (onUploadFiles) {
+      items.push({
         label: t('uploadFile'),
         icon: <IconUploadFile className={menuIconClass} />,
         action: onUploadFiles,
-      },
-      {
+      });
+    }
+    if (onUploadFolder) {
+      items.push({
         label: t('uploadFolder'),
         icon: <IconUploadFolder className={menuIconClass} />,
         action: onUploadFolder,
-      },
-    ]);
+      });
+    }
+    if (items.length === 0) return;
+    e.preventDefault();
+    openMenu(setMenu, e, items);
   }
 
   function showFileMenu(e, file, anchor = null) {
@@ -698,7 +708,7 @@ export function BrowserScreen({
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[var(--gd-text-secondary)]">
             <IconFolder className="h-16 w-16 opacity-80" />
             <p className="text-base">{emptyText || t('emptyFolder')}</p>
-            {!emptyText && <p className="max-w-sm text-center text-sm">{readonly ? t('emptyFolderReadonlyHint') : t('emptyFolderHint')}</p>}
+            {!emptyText && <p className="max-w-sm text-center text-sm">{canUpload ? t('emptyFolderHint') : t('emptyFolderReadonlyHint')}</p>}
           </div>
         )
       ) : (

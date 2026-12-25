@@ -136,6 +136,10 @@ contextBridge.exposeInMainWorld('televault', {
     search: (chatId, query, cursor) => ipcRenderer.invoke('sharedVault:search', { chatId, query, cursor }),
     downloadFolder: (chatId, folderPath) => ipcRenderer.invoke('sharedVault:downloadFolder', { chatId, folderPath }),
     download: (chatId, messageId) => ipcRenderer.invoke('sharedVault:download', { chatId, messageId }),
+    uploadPaths: (chatId, localPaths, destFolder) =>
+      ipcRenderer.invoke('sharedVault:uploadPaths', { chatId, localPaths, destFolder }),
+    createFolder: (chatId, parentFolder, name) =>
+      ipcRenderer.invoke('sharedVault:createFolder', { chatId, parentFolder, name }),
     getStats: (chatId) => ipcRenderer.invoke('sharedVault:getStats', { chatId }),
     onChanged: (callback) => {
       const listener = () => callback();

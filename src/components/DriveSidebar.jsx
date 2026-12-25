@@ -37,6 +37,8 @@ export function DriveSidebar({
   onNewFolder,
   onUploadFiles,
   onUploadFolder,
+  newButtonDisabled = false,
+  newButtonTooltip = null,
   ownedVaults = [],
   activeOwnedVaultId,
   syncTargetChatId = null,
@@ -71,6 +73,12 @@ export function DriveSidebar({
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const newRef = useRef(null);
   const accountRef = useRef(null);
+
+  useEffect(() => {
+    if (newButtonDisabled && newOpen) {
+      setNewOpen(false);
+    }
+  }, [newButtonDisabled, newOpen]);
 
   useEffect(() => {
     if (hiddenSharedVaults.length === 0 && hiddenOpen) {
@@ -122,17 +130,31 @@ export function DriveSidebar({
         />
       </div>
 
-        <div ref={newRef} className="relative mb-4 px-2">
+        <div ref={newRef} className="relative mb-4 px-2 group/newbtn">
           <button
             type="button"
-            onClick={() => setNewOpen((v) => !v)}
-            className="gd-btn-new flex h-12 w-[min(156px,calc(100%-8px))] items-center gap-3 rounded-2xl px-5 text-sm font-medium transition-shadow"
+            disabled={newButtonDisabled}
+            onClick={() => {
+              if (!newButtonDisabled) setNewOpen((v) => !v);
+            }}
+            className={`gd-btn-new flex h-12 w-[min(156px,calc(100%-8px))] items-center gap-3 rounded-2xl px-5 text-sm font-medium transition-shadow ${
+              newButtonDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+            }`}
           >
             <IconAdd className="h-6 w-6 text-[var(--gd-primary)]" />
             <span>{t('newButton')}</span>
             <IconChevronDown className="ml-auto h-4 w-4 text-[var(--gd-text-secondary)]" />
           </button>
-          {newOpen && (
+          {newButtonDisabled && newButtonTooltip && (
+            <div
+              role="tooltip"
+              className="pointer-events-none absolute left-2 top-[52px] z-50 hidden group-hover/newbtn:flex max-w-[230px] whitespace-normal rounded-md bg-zinc-900/95 dark:bg-zinc-800/95 px-2.5 py-1.5 text-[11px] font-medium leading-snug text-white shadow-lg border border-white/10 backdrop-blur-xs"
+            >
+              <span className="absolute -top-1 left-6 h-2 w-2 rotate-45 bg-zinc-900/95 dark:bg-zinc-800/95 border-t border-l border-white/10" />
+              <span className="relative z-10">{newButtonTooltip}</span>
+            </div>
+          )}
+          {newOpen && !newButtonDisabled && (
             <div className="gd-menu absolute left-2 top-[52px] z-50 min-w-[220px] py-1">
               <MenuItem
                 icon={<IconNewFolder className="h-5 w-5" />}

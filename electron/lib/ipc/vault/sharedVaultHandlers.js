@@ -3,7 +3,7 @@ const fs = require('fs');
 const { shell } = require('electron');
 const { resolveSaveAsDirectory, folderExportName, copyToSaveDirectory, uniqueDestPath } = require('../../vault/fileExport');
 const { TransferTask } = require('../../transfer/transferQueue');
-const { beginVaultSearch } = require('./vaultShared');
+const { beginVaultSearch, walkFilesEntries } = require('./vaultShared');
 
 async function downloadSharedEntry(client, chatId, entry, report, signal, task) {
   if (Array.isArray(entry.parts) && entry.parts.length > 1) {
@@ -150,6 +150,80 @@ function registerSharedVaultHandlers(ipcMain, ctx) {
     const mgr = ctx.getSharedVaults();
     if (!mgr) return { ok: false, count: 0 };
     return mgr.getStats(chatId);
+  });
+
+  const guardUpload = ctx.guardUpload || (async () => true);
+
+  ipcMain.handle('sharedVault:uploadPaths', async (_evt, { chatId, localPaths, destFolder } = {}) => {
+    try {
+      const mgr = ctx.getSharedVaults();
+      const queue = ctx.getQueue?.();
+      const numericChatId = Number(chatId);
+      if (!mgr || !queue || !Number.isFinite(numericChatId)) {
+        return { ok: false, error: 'not_ready' };
+      }
+
+      const sharedVault = await mgr.ensureUploadVault(numericChatId, {
+        queue,
+        onChange: () => mgr.onChange?.(),
+      });
+      const folder = destFolder || '/';
+      const queued = [];
+      let skipped = 0;
+
+      for (const localPath of localPaths || []) {
+        if (!fs.existsSync(localPath)) continue;
+        const stat = fs.statSync(localPath);
+        if (stat.isDirectory()) {
+          const base = path.basename(localPath);
+          for (const { rel, full } of walkFilesEntries(localPath)) {
+            const relPosix = rel.replace(/\\/g, '/');
+          const dest = `${folder}${base}/${relPosix}`.replace(/\/+/g, '/');
+            if (!(await guardUpload(dest))) {
+              return { ok: false, error: 'free_trial_expired', count: queued.length, skipped };
+            }
+            const result = await sharedVault.enqueueUpload(full, dest);
+            if (result?.skipped) skipped += 1;
+            else queued.push(dest);
+          }
+        } else {
+          const dest = `${folder}${path.basename(localPath)}`.replace(/\/+/g, '/');
+          if (!(await guardUpload(dest))) {
+            return { ok: false, error: 'free_trial_expired', count: queued.length, skipped };
+          }
+          const result = await sharedVault.enqueueUpload(localPath, dest);
+          if (result?.skipped) skipped += 1;
+          else queued.push(dest);
+        }
+      }
+      return { ok: true, count: queued.length, skipped };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+
+  ipcMain.handle('sharedVault:createFolder', async (_evt, { chatId, parentFolder, name } = {}) => {
+    try {
+      const mgr = ctx.getSharedVaults();
+      const queue = ctx.getQueue?.();
+      const numericChatId = Number(chatId);
+      if (!mgr || !queue || !Number.isFinite(numericChatId)) {
+        return { ok: false, error: 'not_ready' };
+      }
+      const folderName = String(name || '').trim().replace(/[/\\]/g, '');
+      if (!folderName) return { ok: false, error: 'invalid_name' };
+
+      const sharedVault = await mgr.ensureUploadVault(numericChatId, {
+        queue,
+        onChange: () => mgr.onChange?.(),
+      });
+      const folderPath = `${parentFolder || '/'}${folderName}/`.replace(/\/+/g, '/');
+      await sharedVault.createFolder(folderPath);
+      mgr.onChange?.();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
   });
 
   ipcMain.handle('sharedVault:downloadFolder', async (_evt, { chatId, folderPath }) => {
