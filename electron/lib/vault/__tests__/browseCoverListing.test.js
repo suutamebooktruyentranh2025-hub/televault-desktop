@@ -85,6 +85,11 @@ describe('Vault browse cover listing & IPC', () => {
         getCoverCacheService: () => coverService,
       });
 
+      for (const channel of ['vault:getListing', 'vault:getFlatFiles', 'vault:getFlatStories', 'vault:allTags', 'vault:getFoldersDetails']) {
+        const stale = await handlers.get(channel)(null, { expectedChatId: -100222, folder: '/' });
+        assert.equal(stale.ok, false, channel);
+      }
+
       // 1. Hierarchical folder listing under /Manga/
       const listing = await handlers.get('vault:getListing')(null, {
         folder: '/Manga/',

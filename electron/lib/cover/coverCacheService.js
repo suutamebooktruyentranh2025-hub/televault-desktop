@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const fs = require('fs');
+const { md5FileStream } = require('../gdrive/downloadIntegrity');
 const path = require('path');
 const { isDir, isCoverImageFile, MAX_COVER_SOURCE_BYTES } = require('@televault/core');
 
@@ -264,10 +265,13 @@ class CoverCacheService {
     return destBase;
   }
 
-  _gdriveDestBase(driveFileId) {
+  _gdriveDestBase(driveFileId, revision) {
     const idSeg = normalizeDriveIdSegment(driveFileId);
     if (!idSeg) return null;
-    const destBase = path.resolve(this.coversDir, 'gdrive', idSeg);
+    const filename = revision
+      ? crypto.createHash('sha256').update(JSON.stringify([idSeg, revision])).digest('hex')
+      : idSeg;
+    const destBase = path.resolve(this.coversDir, 'gdrive', filename);
     if (!isContainedInside(this.coversDir, destBase)) return null;
     return destBase;
   }
@@ -296,10 +300,11 @@ class CoverCacheService {
   /**
    * Synchronous check for an already-cached Google Drive cover thumbnail on disk.
    * @param {string} driveFileId
+   * @param {string | null} [revision]
    * @returns {string | null}
    */
-  getCachedGDriveCoverPath(driveFileId) {
-    return this._findExistingCachedFile(this._gdriveDestBase(driveFileId));
+  getCachedGDriveCoverPath(driveFileId, revision) {
+    return this._findExistingCachedFile(this._gdriveDestBase(driveFileId, revision));
   }
 
   _getRecentFailure(key) {
@@ -413,24 +418,17 @@ class CoverCacheService {
             : null;
 
         if (!localFilePath) {
-          let downloaded;
-          try {
-            downloaded = await invokeWithTimeout(
-              client,
-              {
-                _: 'downloadFile',
-                file_id: fileObj.id,
-                priority: isServerThumb ? 16 : 8,
-                synchronous: true,
-              },
-              this.tdTimeoutMs,
-            );
-          } catch (dlErr) {
-            if (dlErr?.code === 'TDLIB_COVER_TIMEOUT') {
-              void client.invoke({ _: 'cancelDownloadFile', file_id: fileObj.id }).catch(() => {});
-            }
-            throw dlErr;
-          }
+          // TDLib cancellation applies to every consumer of this file ID, including foreground transfers.
+          const downloaded = await invokeWithTimeout(
+            client,
+            {
+              _: 'downloadFile',
+              file_id: fileObj.id,
+              priority: isServerThumb ? 16 : 8,
+              synchronous: true,
+            },
+            this.tdTimeoutMs,
+          );
           if (downloaded?.local?.is_downloading_completed && downloaded?.local?.path && isSafeRegularFile(downloaded.local.path)) {
             localFilePath = downloaded.local.path;
           }
@@ -514,35 +512,30 @@ class CoverCacheService {
   /**
    * Resolves (or lazily downloads & resizes) a Google Drive cover thumbnail.
    *
-   * @param {{ driveFileId: string, db?: any, api?: any, vaultDb?: any }} params
+   * @param {{ driveFileId: string, expectedRevision?: string | null, db?: any, api?: any, vaultDb?: any }} params
    * @returns {Promise<{ ok: true, path: string } | { ok: false, error: string }>}
    */
-  async getGDriveCover({ driveFileId, db = null, api = null, vaultDb = null } = {}) {
-    const destBase = this._gdriveDestBase(driveFileId);
-    if (!destBase) return { ok: false, error: 'invalid_drive_id' };
-
+  async getGDriveCover({ driveFileId, expectedRevision, db = null, api = null, vaultDb = null } = {}) {
+    const cleanId = normalizeDriveIdSegment(driveFileId);
+    if (!cleanId) return { ok: false, error: 'invalid_drive_id' };
+    const node = db?.gdriveCacheNodesGet?.(cleanId);
+    const revision = node?.md5Checksum || node?.modifiedTime || null;
+    if (expectedRevision !== undefined && revision !== expectedRevision) {
+      return { ok: false, error: 'cover_revision_changed' };
+    }
+    const destBase = this._gdriveDestBase(cleanId, revision);
     const cached = this._findExistingCachedFile(destBase);
     if (cached) return { ok: true, path: cached };
 
-    const cleanId = String(driveFileId).trim();
-
-    // Fast cross-check: if already synced to Vault and cached locally on disk, reuse without Drive API call
-    const manifest = typeof db?.gdriveManifestGet === 'function' ? db.gdriveManifestGet(cleanId) : null;
+    // Discovery can create a manifest from path and size alone. Verify the actual bytes below.
+    const manifest = node?.md5Checksum ? db?.gdriveManifestGet?.(cleanId) : null;
     const lookupVaultDb = vaultDb || db;
-    if (manifest?.vaultPath && typeof lookupVaultDb?.getEntriesByPath === 'function') {
-      const matches = lookupVaultDb.getEntriesByPath(manifest.vaultPath) || [];
-      const localHit = matches.find((e) => e?.localPath && isSafeRegularFile(e.localPath));
-      if (localHit) {
-        try {
-          const outPath = this._processIntoCache(localHit.localPath, destBase, localHit.path);
-          return { ok: true, path: outPath };
-        } catch {
-          // Continue to Drive API download
-        }
-      }
-    }
+    const localHit = manifest?.vaultPath && manifest.sha256 && manifest.md5 === node.md5Checksum
+      ? lookupVaultDb?.getEntriesByPath?.(manifest.vaultPath)?.find(
+          (entry) => entry?.sha256 === manifest.sha256 && entry.localPath && isSafeRegularFile(entry.localPath),
+        )
+      : null;
 
-    const node = typeof db?.gdriveCacheNodesGet === 'function' ? db.gdriveCacheNodesGet(cleanId) : null;
     if (node) {
       if (node.isFolder) return { ok: false, error: 'not_a_file' };
       if (Number(node.size) > MAX_COVER_SOURCE_BYTES) return { ok: false, error: 'cover_too_large' };
@@ -553,29 +546,41 @@ class CoverCacheService {
       }
     }
 
-    const key = `gdrive:${cleanId}`;
+    const key = `gdrive:${destBase}`;
     const recentErr = this._getRecentFailure(key);
     if (recentErr) return { ok: false, error: recentErr };
 
     if (this._inflight.has(key)) return this._inflight.get(key);
 
-    if (!api || typeof api.downloadFile !== 'function') {
-      return { ok: false, error: 'gdrive_api_unavailable' };
-    }
-
     const job = this._withGDriveSlot(async () => {
       const recheck = this._findExistingCachedFile(destBase);
       if (recheck) return { ok: true, path: recheck };
 
-      const tempDir = path.join(this.coversDir, '_tmp');
+      if (localHit) {
+        try {
+          if (await md5FileStream(localHit.localPath) === node.md5Checksum.toLowerCase()) {
+            return { ok: true, path: this._processIntoCache(localHit.localPath, destBase, localHit.path) };
+          }
+        } catch {
+          // A missing or unreadable local image can still be downloaded.
+        }
+      }
+      if (!api || typeof api.downloadFile !== 'function') {
+        return { ok: false, error: 'gdrive_api_unavailable' };
+      }
+
+      const tempRoot = path.join(this.coversDir, '_tmp');
+      let tempDir;
       const rawName = String(node?.name || 'cover.jpg').replace(/[/\\]/g, '_');
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.tdTimeoutMs);
       let downloadedPath = null;
       try {
-        ensureSafeDir(tempDir, this.coversDir);
+        ensureSafeDir(tempRoot, this.coversDir);
+        tempDir = fs.mkdtempSync(path.join(tempRoot, 'drive-'));
         downloadedPath = await api.downloadFile(cleanId, rawName, tempDir, null, {
           expectedSize: Number(node?.size) || 0,
+          expectedMd5: node?.md5Checksum || null,
           signal: controller.signal,
         });
         if (!downloadedPath || !isSafeRegularFile(downloadedPath)) {
@@ -591,17 +596,7 @@ class CoverCacheService {
         return { ok: false, error: errMsg };
       } finally {
         clearTimeout(timer);
-        if (downloadedPath) {
-          fs.rmSync(downloadedPath, { force: true });
-        } else {
-          try {
-            for (const f of fs.readdirSync(tempDir)) {
-              if (f.startsWith(`${cleanId}_`)) {
-                fs.rmSync(path.join(tempDir, f), { force: true });
-              }
-            }
-          } catch {}
-        }
+        if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
       }
     }).finally(() => {
       this._inflight.delete(key);

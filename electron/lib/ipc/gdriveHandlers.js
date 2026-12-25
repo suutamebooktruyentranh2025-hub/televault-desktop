@@ -814,7 +814,8 @@ function registerGDriveHandlers(ipcMain, ctx) {
       if (coverSvc && Array.isArray(res.items)) {
         for (const item of res.items) {
           const targetDriveId = item.isFolder ? item.coverDriveFileId : item.id;
-          item.coverLocalPath = targetDriveId ? coverSvc.getCachedGDriveCoverPath(targetDriveId) : null;
+          if (!item.isFolder) item.coverRevision = item.md5Checksum || item.modifiedTime || null;
+          item.coverLocalPath = targetDriveId ? coverSvc.getCachedGDriveCoverPath(targetDriveId, item.coverRevision) : null;
         }
       }
       return { ok: true, ...res };
@@ -823,13 +824,14 @@ function registerGDriveHandlers(ipcMain, ctx) {
     }
   });
 
-  ipcMain.handle('gdrive:getCoverThumbnail', async (_evt, { driveFileId } = {}) => {
+  ipcMain.handle('gdrive:getCoverThumbnail', async (_evt, { driveFileId, expectedRevision } = {}) => {
     const coverSvc = ctx.getCoverCacheService?.();
     if (!coverSvc) return { ok: false, error: 'cover_service_unavailable' };
     const svc = ctx.getGDriveSyncService?.();
     const db = svc?.db || ctx.getDb();
     return coverSvc.getGDriveCover({
       driveFileId,
+      expectedRevision,
       db,
       api: svc?.api || null,
       vaultDb: svc?.vault?.db || ctx.getDb(),
@@ -880,10 +882,11 @@ function registerGDriveHandlers(ipcMain, ctx) {
         items: targets,
         concurrency: 4,
         signal: controller.signal,
-        isCached: (item) => Boolean(coverSvc.getCachedGDriveCoverPath(item.driveFileId)),
+        isCached: (item) => Boolean(coverSvc.getCachedGDriveCoverPath(item.driveFileId, item.coverRevision)),
         fetchItem: (item) =>
           coverSvc.getGDriveCover({
             driveFileId: item.driveFileId,
+            expectedRevision: item.coverRevision,
             db,
             api: svc?.api || null,
             vaultDb: svc?.vault?.db || ctx.getDb(),

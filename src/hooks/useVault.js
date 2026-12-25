@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sanitizeFolderPath } from '../utils/pathUtils';
+import { vaultListingNamespace } from '../utils/vaultRequests';
+import { useVaultRequestGuard } from './useVaultRequestGuard';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../constants/vaultConstants';
 
 const vaultApi = window.televault?.vault;
@@ -10,7 +12,7 @@ function listingKey(scope, folder, field, direction) {
   return `${location}:${field}:${direction}`;
 }
 
-export function useVault({ enabled = true, rootLabel = 'My Vault', sharedId, sharedViewMode } = {}) {
+export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, sharedId, sharedViewMode } = {}) {
   const shared = sharedId !== undefined;
   const source = shared ? sharedApi : vaultApi;
   const storageKey = shared ? 'televault_shared_current_folder' : 'televault_current_folder';
@@ -33,15 +35,19 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', sharedId, sha
   const [sortDirection, setSortDirection] = useState('asc');
   const [personalViewMode, setViewMode] = useState('list');
   const viewMode = sharedViewMode ?? personalViewMode;
-  const namespace = `${sharedId ?? 'personal'}:${viewMode}:`;
-  const [allFolders, setAllFolders] = useState([]);
+  const namespace = vaultListingNamespace(ownedChatId, sharedId, viewMode);
+  const expectedChatId = !shared && Number.isFinite(Number(ownedChatId)) ? ownedChatId : undefined;
+  const metadataGuard = useVaultRequestGuard(ownedChatId);
+  const [metadata, setMetadata] = useState(null);
+  const currentMetadata = metadata?.ownedChatId === ownedChatId ? metadata : null;
+  const allFolders = currentMetadata?.folders ?? [];
+  const stats = currentMetadata?.stats ?? { count: 0, trashFolder: DEFAULT_TRASH_FOLDER };
   const [listing, setListing] = useState(null);
   const [request, setRequest] = useState(null);
   const pageHistory = useRef(new Map());
   const cacheKey = namespace + listingKey(browseScope, currentFolder, sortField, sortDirection);
-  const [stats, setStats] = useState({ count: 0, trashFolder: DEFAULT_TRASH_FOLDER });
   const [loading, setLoading] = useState(true);
-  const activeFetchIdRef = useRef(0);
+  const listingGuard = useVaultRequestGuard(cacheKey);
   const [folderListingCache] = useState(() => new Map());
   const current = listing?.key === cacheKey ? listing : folderListingCache.get(cacheKey);
   const folders = current?.folders ?? [];
@@ -49,10 +55,10 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', sharedId, sha
   const pagination = current?.pagination;
   const currentFolderCounts = current?.counts ?? null;
   const changePage = useCallback((page) => {
-    activeFetchIdRef.current += 1;
+    listingGuard.begin(cacheKey); // Invalidate any response still in flight.
     setLoading(true);
     setRequest({ key: cacheKey, page });
-  }, [cacheKey]);
+  }, [cacheKey, listingGuard]);
 
   const setBrowseScope = useCallback((newScope) => {
     setRequest(null);
@@ -92,6 +98,8 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', sharedId, sha
   }, [browseScope, folders.length, files.length, currentFolder, rootLabel, pagination?.total]);
 
   const reloadListing = useCallback(async (navigation = null) => {
+    const currentRequest = listingGuard.begin(cacheKey);
+    if (!currentRequest) return;
     if (!enabled || !source) {
       setLoading(false);
       return;
@@ -108,15 +116,14 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', sharedId, sha
       setLoading(false);
     }
     const version = canReuse ? cached.version : undefined;
-    const fetchId = ++activeFetchIdRef.current;
-    const options = { chatId: sharedId, trash: !shared && isTrashPath(currentFolder), sortField, sortDirection, page, version };
+    const options = { chatId: sharedId, expectedChatId, trash: !shared && isTrashPath(currentFolder), sortField, sortDirection, page, version };
     try {
       let result;
       if (browseScope === 'stories') result = await vaultApi.getFlatStories(options);
       else if (browseScope === 'files') result = await vaultApi.getFlatFiles(options);
       else if (shared) result = await source.getListing(sharedId, currentFolder, sortField, sortDirection, version, page);
-      else result = await source.getListing(currentFolder, sortField, sortDirection, version, page, targetPath);
-      if (fetchId !== activeFetchIdRef.current || !result?.ok || result.unchanged) return;
+      else result = await source.getListing(currentFolder, sortField, sortDirection, version, page, targetPath, expectedChatId);
+      if (!currentRequest() || !result?.ok || result.unchanged) return;
       const next = { ...result, key: cacheKey };
       if (next.pagination) pageHistory.current.set(cacheKey, next.pagination.page);
       folderListingCache.delete(cacheKey);
@@ -124,13 +131,15 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', sharedId, sha
       folderListingCache.set(cacheKey, next);
       setListing(next);
     } finally {
-      if (fetchId === activeFetchIdRef.current) setLoading(false);
+      if (currentRequest()) setLoading(false);
     }
-  }, [enabled, browseScope, currentFolder, sortField, sortDirection, viewMode, cacheKey, folderListingCache, sharedId, shared, source]);
+  }, [enabled, browseScope, currentFolder, sortField, sortDirection, viewMode, cacheKey, folderListingCache, sharedId, shared, source, expectedChatId, listingGuard]);
 
   // Reload global stats & allFolders list (rarely changes)
   const reloadMetadata = useCallback(async () => {
     if (!enabled || shared || !vaultApi) return;
+    const currentRequest = metadataGuard.begin(ownedChatId);
+    if (!currentRequest) return;
     try {
       const foldersPromise = typeof vaultApi.allFolders === 'function'
         ? vaultApi.allFolders().catch(() => ({ ok: false, folders: [] }))
@@ -140,12 +149,19 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', sharedId, sha
         vaultApi.getStats(),
         foldersPromise,
       ]);
-      if (stat?.ok) setStats({ count: stat.count, trashFolder: stat.trashFolder });
-      if (folderResult?.ok) setAllFolders(folderResult.folders);
+      if (!currentRequest()) return;
+      setMetadata((previous) => {
+        const prior = previous?.ownedChatId === ownedChatId ? previous : null;
+        return {
+          ownedChatId,
+          stats: stat?.ok ? { count: stat.count, trashFolder: stat.trashFolder } : prior?.stats,
+          folders: folderResult?.ok ? folderResult.folders : prior?.folders,
+        };
+      });
     } catch {
       // Ignore metadata fetch error
     }
-  }, [enabled, shared]);
+  }, [enabled, shared, ownedChatId, metadataGuard]);
 
   // Initial load: fetch metadata once
   useEffect(() => {
@@ -179,13 +195,13 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', sharedId, sha
   const goTo = useCallback((folder, targetPath = null) => {
     const nextFolder = sanitizeFolderPath(folder);
     if (nextFolder === currentFolder && browseScope === 'folders' && !targetPath) return;
-    activeFetchIdRef.current += 1;
+    listingGuard.begin(cacheKey); // Invalidate any response still in flight.
     const key = namespace + listingKey('folders', nextFolder, sortField, sortDirection);
     setBrowseScopeState('folders');
     setRequest(targetPath ? { key, targetPath } : null);
     setLoading(Boolean(targetPath) || !folderListingCache.has(key));
     setCurrentFolder(nextFolder);
-  }, [currentFolder, sortField, sortDirection, browseScope, namespace, folderListingCache]);
+  }, [currentFolder, sortField, sortDirection, browseScope, namespace, folderListingCache, listingGuard, cacheKey]);
 
   const toggleSort = useCallback((field) => {
     setRequest(null);
@@ -208,6 +224,8 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', sharedId, sha
   }, [folderListingCache, reloadListing, reloadMetadata]);
 
   return {
+    ownedChatId,
+    expectedChatId,
     currentFolder,
     browseScope,
     setBrowseScope,

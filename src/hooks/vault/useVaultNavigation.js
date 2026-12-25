@@ -198,7 +198,7 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
 
   const showSearch = (section === 'vault' && !isTrash && vaultView !== 'duplicates') || section === 'shared-vault';
   const sharedChatId = section === 'shared-vault' ? sharedVaults.activeVaultId : null;
-  const searchScope = section === 'shared-vault' ? `shared:${sharedChatId}` : section;
+  const searchScope = section === 'shared-vault' ? `shared:${sharedChatId}` : `${section}:${vault.ownedChatId}`;
   const search = showSearch && submittedSearch?.scope === searchScope ? submittedSearch : null;
   const result = search && completedSearch?.request === search ? completedSearch : null;
   const isSearching = Boolean(search);

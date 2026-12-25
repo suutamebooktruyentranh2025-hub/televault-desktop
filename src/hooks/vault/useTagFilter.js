@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useVaultRequestGuard } from '../useVaultRequestGuard';
 
 const api = window.televault?.vault;
 
 const STORAGE_KEY_TAGS = 'televault:active_tags';
 
-export function useTagFilter({ chatId = null } = {}) {
+export function useTagFilter({ chatId = null, ownedChatId, expectedChatId } = {}) {
+  const scope = ownedChatId === undefined ? `shared:${chatId}` : `owned:${ownedChatId}`;
+  const guard = useVaultRequestGuard(scope);
   const storageKey = chatId ? `televault:active_tags:${chatId}` : STORAGE_KEY_TAGS;
-  const [tagNames, setTagNames] = useState([]);
-  /** @type {[Record<string, string[]>, Function]} */
-  const [foldersByTag, setFoldersByTag] = useState({});
+  const [tags, setTags] = useState(null);
+  const tagNames = tags?.scope === scope ? tags.names : [];
+  const foldersByTag = tags?.scope === scope ? tags.folders : {};
   const [activeTags, setActiveTags] = useState(() => {
     try {
       const raw = localStorage.getItem(storageKey);
@@ -39,16 +42,18 @@ export function useTagFilter({ chatId = null } = {}) {
   }, [activeTags, storageKey]);
 
   const refresh = useCallback(async () => {
+    const currentRequest = guard.begin(scope);
+    if (!currentRequest) return;
     setLoading(true);
     try {
-      const result = await api?.allTags({ chatId });
+      const result = await api?.allTags({ chatId, expectedChatId });
+      if (!currentRequest()) return;
       if (result?.ok) {
         const folders = result.foldersByTag || {};
         const names = [
           ...new Set([...(result.names || []), ...Object.keys(folders)]),
         ];
-        setTagNames(names);
-        setFoldersByTag(folders);
+        setTags({ scope, names, folders });
         // Retain only active tags that still exist without recreating array if unchanged
         setActiveTags((prev) => {
           if (!prev || prev.length === 0) return prev;
@@ -60,9 +65,9 @@ export function useTagFilter({ chatId = null } = {}) {
         });
       }
     } finally {
-      setLoading(false);
+      if (currentRequest()) setLoading(false);
     }
-  }, [chatId]);
+  }, [chatId, expectedChatId, scope, guard]);
 
   useEffect(() => {
     void refresh();
@@ -113,27 +118,28 @@ export function useTagFilter({ chatId = null } = {}) {
   }, [activeTags, foldersByTag, EMPTY_FOLDERS]);
 
   const EMPTY_DETAILS = useMemo(() => ({}), []);
-  const [folderDetails, setFolderDetails] = useState(EMPTY_DETAILS);
+  const [details, setDetails] = useState(null);
+  const folderDetails = details?.scope === scope ? details.map : EMPTY_DETAILS;
 
   useEffect(() => {
     if (!filteredFolders.length || !api?.getFoldersDetails) {
-      setFolderDetails((prev) => (Object.keys(prev).length === 0 ? prev : EMPTY_DETAILS));
+      setDetails(null);
       return undefined;
     }
     let cancelled = false;
-    api.getFoldersDetails(filteredFolders, { chatId }).then((res) => {
+    api.getFoldersDetails(filteredFolders, { chatId, expectedChatId }).then((res) => {
       if (!cancelled && res?.ok && Array.isArray(res.folders)) {
         const map = {};
         for (const f of res.folders) {
           map[f.path] = f;
         }
-        setFolderDetails(map);
+        setDetails({ scope, map });
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [filteredFolders, EMPTY_DETAILS, chatId]);
+  }, [filteredFolders, scope, chatId, expectedChatId]);
 
   const filteredFolderItems = useMemo(() => {
     return filteredFolders.map((p) => {

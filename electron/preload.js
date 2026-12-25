@@ -31,8 +31,8 @@ contextBridge.exposeInMainWorld('televault', {
     listOwned: () => ipcRenderer.invoke('vault:listOwned'),
     switchOwned: (chatId) => ipcRenderer.invoke('vault:switchOwned', { chatId }),
     createOwned: (title) => ipcRenderer.invoke('vault:createOwned', { title }),
-    getListing: (folder, sortField, sortDirection, version, page, targetPath) =>
-      ipcRenderer.invoke('vault:getListing', { folder, sortField, sortDirection, version, page, targetPath }),
+    getListing: (folder, sortField, sortDirection, version, page, targetPath, expectedChatId) =>
+      ipcRenderer.invoke('vault:getListing', { folder, sortField, sortDirection, version, page, targetPath, expectedChatId }),
     getTree: (expanded) => ipcRenderer.invoke('vault:getTree', { expanded }),
     getStats: () => ipcRenderer.invoke('vault:getStats'),
     getDashboard: (rangeDays, topN) => ipcRenderer.invoke('vault:getDashboard', { rangeDays, topN }),
@@ -254,8 +254,8 @@ contextBridge.exposeInMainWorld('televault', {
     searchFolders: (opts) => ipcRenderer.invoke('gdrive:searchFolders', opts),
     getFolderAncestors: (opts) => ipcRenderer.invoke('gdrive:getFolderAncestors', opts),
     queryFolderChildren: (opts) => ipcRenderer.invoke('gdrive:queryFolderChildren', opts),
-    getCoverThumbnail: (driveFileId) =>
-      ipcRenderer.invoke('gdrive:getCoverThumbnail', { driveFileId }),
+    getCoverThumbnail: (driveFileId, expectedRevision) =>
+      ipcRenderer.invoke('gdrive:getCoverThumbnail', { driveFileId, expectedRevision }),
     prefetchCovers: (parentId = null) =>
       ipcRenderer.invoke('gdrive:prefetchCovers', { parentId }),
     cancelCoverPrefetch: () =>

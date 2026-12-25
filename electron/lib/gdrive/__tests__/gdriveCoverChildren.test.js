@@ -123,6 +123,7 @@ describe('gdriveCacheFolderChildren cover & format enrichment', () => {
       assert.equal(res.items.length, 2);
       const midnight = res.items.find((i) => i.id === 'fld_midnight');
       assert.equal(midnight.coverDriveFileId, 'img_midnight_cover');
+      assert.equal(midnight.coverRevision, '2026-12-17T00:00:00Z');
       assert.deepEqual(midnight.formats, ['cbz', 'mobi']);
       assert.equal(midnight.folderTotalFiles, 2);
       assert.equal(midnight.folderTotalSize, 150_000_000);
@@ -145,4 +146,31 @@ describe('gdriveCacheFolderChildren cover & format enrichment', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+});
+
+test('Drive prefetch follows folder IDs despite wildcard names, duplicate paths and trashed ancestors', (t) => {
+  const tmp = makeTempDir();
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const db = openIndexDb(path.join(tmp, 'drive.db'));
+  t.after(() => db.close());
+  const folders = [
+    ['selected', 'root', 'A_B%'], ['other', 'root', 'AxB9'], ['duplicate', 'root', 'A_B%'],
+    ['nested', 'selected', 'Series'], ['trash', 'selected', 'Trash'], ['hidden', 'trash', 'Hidden'],
+  ];
+  const now = new Date().toISOString();
+  db.gdriveCacheNodesUpsertBatch(folders.flatMap(([id, parentId, name]) => {
+    const drivePath = parentId === 'root' ? '/' + name + '/' : '/A_B%/' + name + '/';
+    return [
+      { id, parentId, name, drivePath, isFolder: 1, trashed: id === 'trash' ? 1 : 0, size: 0, mimeType: 'application/vnd.google-apps.folder' },
+      { id: 'img_' + id, parentId: id, name: 'cover.jpg', drivePath: drivePath + 'cover.jpg', isFolder: 0, size: 400, mimeType: 'image/jpeg' },
+    ];
+  }).map(row => ({ ...row, cachedAt: now, modifiedTime: now })));
+  const targets = db.gdriveCacheAllCoverTargets('selected');
+  assert.deepEqual(targets.map(row => row.folderId).sort(), ['nested', 'selected']);
+  assert.ok(targets.every(row => row.coverRevision === now));
+  assert.deepEqual(db.gdriveCacheAllCoverTargets('missing'), []);
+  const listing = db.gdriveCacheFolderChildren({ parentId: 'selected', includeSubfolders: true });
+  assert.deepEqual(listing.items.map(row => row.id).sort(), ['img_nested', 'img_selected']);
+  const sync = db.gdriveCacheSyncFolderFiles('selected', true);
+  assert.deepEqual(sync.files.map(row => row.id).sort(), ['img_nested', 'img_selected']);
 });

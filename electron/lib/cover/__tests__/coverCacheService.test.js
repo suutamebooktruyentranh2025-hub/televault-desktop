@@ -487,3 +487,62 @@ describe('CoverCacheService', () => {
     }
   });
 });
+
+test('a cover timeout leaves a foreground TDLib download of the same document running', async (t) => {
+  const tmp = makeTempDir();
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const active = new Set();
+  const client = {
+    async invoke(req) {
+      if (req._ === 'getMessage') {
+        return { content: { _: 'messageDocument', document: { file_name: 'cover.jpg', document: { id: 42, size: 1000 } } } };
+      }
+      if (req._ === 'cancelDownloadFile') active.delete(req.file_id);
+      if (req._ === 'downloadFile') {
+        active.add(req.file_id);
+        if (req.synchronous) return new Promise(() => {});
+      }
+    },
+  };
+  await client.invoke({ _: 'downloadFile', file_id: 42, priority: 32, synchronous: false });
+  const service = new CoverCacheService({ coversDir: tmp, tdTimeoutMs: 1000 });
+  const result = await service.getVaultCover({ chatId: -100, messageId: 10, client });
+  assert.match(result.error, /timeout.*downloadFile/);
+  assert.ok(active.has(42));
+});
+
+test('Drive image revisions invalidate disk hits and obsolete synced copies', async (t) => {
+  const tmp = makeTempDir();
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const service = new CoverCacheService({ coversDir: tmp, imageProcessor: fakeJpegProcessor });
+  // Both versions are two bytes. A size-only match can incorrectly mark v1 as synced.
+  const md5V1 = '6654c734ccab8f440ff0825eb443dc7f';
+  const md5V2 = '1b267619c4812cc46ee281747884ca50';
+  const node = { name: 'cover.jpg', size: 2, md5Checksum: md5V1, modifiedTime: 'time1' };
+  const oldPath = path.join(tmp, 'old.jpg');
+  fs.writeFileSync(oldPath, 'v1');
+  const db = {
+    gdriveCacheNodesGet: () => node,
+    gdriveManifestGet: () => ({ md5: node.md5Checksum, driveModifiedTime: node.modifiedTime, vaultPath: '/old.jpg', sha256: 'old' }),
+    getEntriesByPath: () => [{ localPath: oldPath, sha256: 'old' }],
+  };
+  let calls = 0;
+  const api = { async downloadFile(id, name, dir) {
+    calls++;
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, node.md5Checksum === md5V2 ? 'v2' : node.modifiedTime);
+    return file;
+  } };
+  const load = () => service.getGDriveCover({ driveFileId: 'image42', db, api });
+  const first = await load();
+  assert.equal(fs.readFileSync(first.path, 'utf8'), 'THUMB:v1');
+  assert.equal(calls, 0);
+  for (const revision of ['v2', 'time3', 'time4']) {
+    node.md5Checksum = revision === 'v2' ? md5V2 : null;
+    node.modifiedTime = revision;
+    const next = await load();
+    assert.equal(fs.readFileSync(next.path, 'utf8'), 'THUMB:' + revision);
+    assert.equal((await load()).path, next.path);
+  }
+  assert.equal(calls, 3);
+});

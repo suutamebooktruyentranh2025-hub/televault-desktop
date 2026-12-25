@@ -99,3 +99,8 @@ describe('coverUrl utilities', () => {
     assert.equal(lru.get('c'), 'tv-local://file?path=c');
   });
 });
+
+it('isolates renderer cache hits for different revisions of one Drive image', () => {
+  const key = revision => buildCoverCacheKey({ source: 'gdrive', id: 'image42', revision });
+  assert.notEqual(key('v1'), key('v2'));
+});

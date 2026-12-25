@@ -67,6 +67,7 @@ function normalizeIpcChatId(chatId) {
  *   source?: 'vault' | 'gdrive',
  *   chatId?: number | string | null,
  *   id?: number | string | null,
+ *   revision?: string | null,
  *   initialLocalPath?: string | null,
  *   enabled?: boolean,
  * }} opts
@@ -75,10 +76,11 @@ export function useCoverThumbnail({
   source = 'vault',
   chatId = null,
   id = null,
+  revision = null,
   initialLocalPath = null,
   enabled = true,
 } = {}) {
-  const cacheKey = enabled ? buildCoverCacheKey({ source, chatId, id }) : '';
+  const cacheKey = enabled ? buildCoverCacheKey({ source, chatId, id, revision }) : '';
   const initialUrl = enabled ? resolveInitialCoverUrl(initialLocalPath) : '';
 
   const [coverUrl, setCoverUrl] = useState(() => {
@@ -142,7 +144,7 @@ export function useCoverThumbnail({
     setLoading(true);
     const fetchPromise =
       source === 'gdrive'
-        ? window.televault?.gdrive?.getCoverThumbnail?.(id)
+        ? window.televault?.gdrive?.getCoverThumbnail?.(id, revision)
         : window.televault?.vault?.getCoverThumbnail?.(id, normalizeIpcChatId(chatId));
 
     if (!fetchPromise || typeof fetchPromise.then !== 'function') {
@@ -170,7 +172,7 @@ export function useCoverThumbnail({
       cancelled = true;
       setLoading(false);
     };
-  }, [enabled, source, chatId, id, cacheKey, coverUrl, imgError, isVisible]);
+  }, [enabled, source, chatId, id, revision, cacheKey, coverUrl, imgError, isVisible]);
 
   const onImgError = useCallback(() => {
     const { shouldFallback } = shouldFallbackToCoverIpcOnError({

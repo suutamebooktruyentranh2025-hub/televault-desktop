@@ -47,13 +47,13 @@ export function isPreviewableImageName(fileName) {
 
 /**
  * Builds a deterministic cache key for in-memory cover URL caching.
- * @param {{ source?: 'vault' | 'gdrive', chatId?: number | string | null, id?: number | string | null }} opts
+ * @param {{ source?: 'vault' | 'gdrive', chatId?: number | string | null, id?: number | string | null, revision?: string | null }} opts
  * @returns {string}
  */
-export function buildCoverCacheKey({ source = 'vault', chatId = null, id = null } = {}) {
+export function buildCoverCacheKey({ source = 'vault', chatId = null, id = null, revision = null } = {}) {
   if (id == null || id === '') return '';
   if (source === 'gdrive') {
-    return `gdrive:${String(id)}`;
+    return revision ? `gdrive:${id}:${revision}` : `gdrive:${id}`;
   }
   const scope =
     chatId == null || chatId === '' || chatId === 'personal'

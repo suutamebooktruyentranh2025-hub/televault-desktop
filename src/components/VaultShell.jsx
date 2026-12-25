@@ -85,7 +85,8 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
 
   const activeOwnedVault = ownedVaults.find((v) => Number(v.chatId) === Number(activeOwnedVaultId)) || ownedVaults[0] || null;
   const activeVaultDisplayLabel = ownedVaults.length > 1 && activeOwnedVault?.title ? activeOwnedVault.title : t('navVault');
-  const vault = useVault({ rootLabel: activeVaultDisplayLabel });
+  const ownedChatId = activeOwnedVaultId ?? activeOwnedVault?.chatId ?? (activeAccountId ? `personal:${activeAccountId}` : 'personal');
+  const vault = useVault({ rootLabel: activeVaultDisplayLabel, ownedChatId });
   const sharedVaults = useSharedVaults(vault.viewMode, activeAccountId);
   const transfers = useTransfers({ enabled: true });
   const hasUploadTasks = transfers?.tasks?.some((t) => t.status !== 'cancelled') ?? false;
@@ -146,6 +147,8 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
     }
   }, [prompt, sharedVaults.activeVaultId, sharedVaults.currentFolder, sharedVaults.refresh, showToast, t]);
   const tagFilter = useTagFilter({
+    ownedChatId: isSharedSection ? undefined : ownedChatId,
+    expectedChatId: isSharedSection ? undefined : vault.expectedChatId,
     chatId: isSharedSection ? sharedVaults.activeVaultId : null,
   });
   const actions = useVaultActions({
@@ -859,11 +862,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 section={navigation.section}
                 navigation={navigation}
                 vault={vault}
-                activeVaultChatId={
-                  activeOwnedVault?.chatId ??
-                  activeOwnedVaultId ??
-                  (activeAccountId ? `personal:${activeAccountId}` : 'personal')
-                }
+                activeVaultChatId={ownedChatId}
                 sharedVaults={sharedVaults}
                 sharedUploadActions={{
                   canUpload: uploadCtx.target === 'shared' && uploadCtx.canUpload,

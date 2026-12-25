@@ -404,7 +404,7 @@ export function GDriveFolderDetail({
             <div className="gd-grid p-3">
               {items.map((item, idx) => (
                 <GDriveCoverGridCard
-                  key={item.id || idx}
+                  key={JSON.stringify([item.id || idx, item.coverDriveFileId, item.coverRevision])}
                   item={item}
                   t={t}
                   includeSubfolders={includeSubfolders}
@@ -786,6 +786,7 @@ const GDriveCoverGridCard = memo(function GDriveCoverGridCard({
   const { coverUrl, loading: coverLoading, onImgError, targetRef } = useCoverThumbnail({
     source: 'gdrive',
     id: coverTargetId,
+    revision: item.coverRevision,
     initialLocalPath: item.coverLocalPath || null,
     enabled: Boolean(coverTargetId || item.coverLocalPath),
   });

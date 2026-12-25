@@ -72,7 +72,13 @@ function registerBrowseHandlers(ipcMain, ctx) {
     return (messageId) => coverSvc.getCachedVaultCoverPath(effectiveChatId, messageId);
   }
 
+  // A queued request can reach the main process after the active database changed.
+  function isStaleListing({ expectedChatId }) {
+    return expectedChatId != null && Number(expectedChatId) !== resolveEffectiveChatId(null);
+  }
+
   ipcMain.handle('vault:getListing', (_evt, options = {}) => {
+    if (isStaleListing(options)) return { ok: false, error: 'vault_changed', folders: [], files: [] };
     if (!ctx.isReady()) return { ok: false, error: 'not_ready', folders: [], files: [] };
     const db = ctx.getDb();
     const enrichedOpts = {
@@ -227,7 +233,8 @@ function getDayBoundsUtc(dateStr, timeZone) {
     return ctx.getDb?.() || null;
   }
 
-  ipcMain.handle('vault:allTags', (_evt, { chatId } = {}) => {
+  ipcMain.handle('vault:allTags', (_evt, { chatId, expectedChatId } = {}) => {
+    if (isStaleListing({ expectedChatId })) return { ok: false, error: 'vault_changed' };
     const db = resolveDb(chatId);
     if (!db) return { ok: false, tags: {}, foldersByTag: {} };
     db.reconcileFolderTagsFromMarkers();
@@ -242,7 +249,8 @@ function getDayBoundsUtc(dateStr, timeZone) {
     return { ok: true, folders: listAllFolders(db.getBrowseEntries?.() ?? db.getAll()) };
   });
 
-  ipcMain.handle('vault:getFoldersDetails', (_evt, { paths = [], chatId } = {}) => {
+  ipcMain.handle('vault:getFoldersDetails', (_evt, { paths = [], chatId, expectedChatId } = {}) => {
+    if (isStaleListing({ expectedChatId })) return { ok: false, error: 'vault_changed', folders: [] };
     const db = resolveDb(chatId);
     if (!db) return { ok: false, folders: [] };
     const all = db.getAll();
@@ -301,6 +309,7 @@ function getDayBoundsUtc(dateStr, timeZone) {
   }
 
   ipcMain.handle('vault:getFlatStories', (_evt, options = {}) => {
+    if (isStaleListing(options)) return { ok: false, error: 'vault_changed', folders: [], files: [] };
     const db = resolveDb(options.chatId);
     if (!db) return { ok: false, folders: [], files: [] };
     const enrichedOpts = {
@@ -397,6 +406,7 @@ function getDayBoundsUtc(dateStr, timeZone) {
   }
 
   ipcMain.handle('vault:getFlatFiles', (_evt, options = {}) => {
+    if (isStaleListing(options)) return { ok: false, error: 'vault_changed', folders: [], files: [] };
     const db = resolveDb(options.chatId);
     if (!db) return { ok: false, folders: [], files: [] };
     const enrichedOpts = {

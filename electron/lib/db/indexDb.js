@@ -16,6 +16,17 @@ const {
   sortVolumeFormats,
 } = require('@televault/core');
 
+// Drive permits duplicate names. UNION terminates even on cyclic cached metadata.
+const DRIVE_SUBTREE_IDS = `
+  WITH RECURSIVE subtree(id) AS (
+    SELECT id FROM gdrive_cache_nodes WHERE id = ? AND is_folder = 1 AND trashed = 0
+    UNION
+    SELECT n.id FROM gdrive_cache_nodes n JOIN subtree s ON n.parent_id = s.id
+    WHERE n.is_folder = 1 AND n.trashed = 0
+  )
+  SELECT id FROM subtree
+`;
+
 function createSchema(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS files(
@@ -1887,18 +1898,8 @@ function openIndexDb(dbPath) {
         whereClauses.push('c.is_folder = 0');
         whereClauses.push('c.trashed = 0');
         if (parentId && parentId !== 'root') {
-          const folderNode = db.prepare('SELECT drive_path FROM gdrive_cache_nodes WHERE id = ?').get(parentId);
-          const folderPath = folderNode?.drive_path;
-          if (folderPath) {
-            whereClauses.push(`(
-              c.drive_path LIKE (CASE WHEN ? LIKE '%/' THEN ? ELSE ? || '/' END || '%')
-              OR c.parent_id = ?
-            )`);
-            params.push(folderPath, folderPath, folderPath, parentId);
-          } else {
-            whereClauses.push('c.parent_id = ?');
-            params.push(parentId);
-          }
+          whereClauses.push(`c.parent_id IN (${DRIVE_SUBTREE_IDS})`);
+          params.push(parentId);
         }
       } else {
         // Hierarchical mode: direct children of parentId
@@ -2106,7 +2107,7 @@ function openIndexDb(dbPath) {
           const ph = fChunk.map(() => '?').join(',');
           directFiles.push(
             ...db.prepare(`
-              SELECT id, parent_id, name, size
+              SELECT id, parent_id, name, size, COALESCE(md5_checksum, modified_time) AS revision
               FROM gdrive_cache_nodes
               WHERE parent_id IN (${ph}) AND is_folder = 0 AND trashed = 0
             `).all(...fChunk),
@@ -2131,6 +2132,7 @@ function openIndexDb(dbPath) {
             if (score && (!st.bestScore || compareCoverScores(score, st.bestScore) < 0)) {
               st.bestScore = score;
               st.bestId = df.id;
+              st.revision = df.revision;
             }
           }
         }
@@ -2146,7 +2148,7 @@ function openIndexDb(dbPath) {
             const chunk = childIds.slice(i, i + 400);
             const cph = chunk.map(() => '?').join(',');
             const grandFiles = db.prepare(`
-              SELECT id, parent_id, name, size
+              SELECT id, parent_id, name, size, COALESCE(md5_checksum, modified_time) AS revision
               FROM gdrive_cache_nodes
               WHERE parent_id IN (${cph}) AND is_folder = 0 AND trashed = 0
             `).all(...chunk);
@@ -2165,6 +2167,7 @@ function openIndexDb(dbPath) {
                 if (score && (!st.bestScore || compareCoverScores(score, st.bestScore) < 0)) {
                   st.bestScore = score;
                   st.bestId = gf.id;
+                  st.revision = gf.revision;
                 }
               }
             }
@@ -2174,6 +2177,7 @@ function openIndexDb(dbPath) {
         for (const [fid, fItem] of folderItemMap) {
           const st = coverStateMap.get(fid);
           fItem.coverDriveFileId = st?.bestId || null;
+          fItem.coverRevision = st?.revision || null;
           fItem.formats = sortVolumeFormats(st?.formats);
         }
       }
@@ -2195,10 +2199,6 @@ function openIndexDb(dbPath) {
       const params = [];
 
       if (recursive) {
-        // Get the folder's drive_path first, then LIKE match
-        const folder = db.prepare('SELECT drive_path FROM gdrive_cache_nodes WHERE id = ? AND is_folder = 1').get(folderId);
-        if (!folder || !folder.drive_path) return { files: [] };
-        const prefix = folder.drive_path;
         sql = `
           SELECT c.id, c.name, c.size, c.modified_time, c.md5_checksum, c.drive_path, c.parent_id
           FROM gdrive_cache_nodes c
@@ -2207,13 +2207,13 @@ function openIndexDb(dbPath) {
           LEFT JOIN gdrive_sync_errors e ON c.id = e.drive_file_id
           WHERE c.is_folder = 0
             AND c.trashed = 0
-            AND c.drive_path LIKE (? || '%')
+            AND c.parent_id IN (${DRIVE_SUBTREE_IDS})
             AND m.drive_file_id IS NULL
             AND q.drive_file_id IS NULL
             AND NOT (${skippedFilterSql})
           ORDER BY c.drive_path ASC
         `;
-        params.push(prefix);
+        params.push(folderId);
       } else {
         sql = `
           SELECT c.id, c.name, c.size, c.modified_time, c.md5_checksum, c.drive_path, c.parent_id
@@ -2252,52 +2252,21 @@ function openIndexDb(dbPath) {
      * filters so folder covers still resolve when image extensions are excluded from sync.
      *
      * @param {string | null} [parentId]
-     * @returns {Array<{ folderId: string, name: string, driveFileId: string }>}
+     * @returns {Array<{ folderId: string, name: string, driveFileId: string, coverRevision: string | null }>}
      */
     gdriveCacheAllCoverTargets(parentId = null) {
-      let folderRows;
-      let fileRows;
-
-      if (parentId && parentId !== 'root') {
-        const rootFolder = db
-          .prepare('SELECT id, name, drive_path FROM gdrive_cache_nodes WHERE id = ? AND is_folder = 1 AND trashed = 0')
-          .get(parentId);
-        if (!rootFolder) return [];
-        const prefix = rootFolder.drive_path
-          ? (rootFolder.drive_path.endsWith('/') ? rootFolder.drive_path : `${rootFolder.drive_path}/`)
-          : null;
-        if (prefix) {
-          folderRows = db.prepare(`
-            SELECT id, parent_id, name
-            FROM gdrive_cache_nodes
-            WHERE is_folder = 1 AND trashed = 0 AND (id = ? OR drive_path LIKE (? || '%'))
-          `).all(parentId, prefix);
-          fileRows = db.prepare(`
-            SELECT id, parent_id, name, size
-            FROM gdrive_cache_nodes
-            WHERE is_folder = 0 AND trashed = 0 AND size > 0 AND size <= ?
-              AND (parent_id = ? OR drive_path LIKE (? || '%'))
-          `).all(MAX_COVER_SOURCE_BYTES, parentId, prefix);
-        } else {
-          folderRows = [rootFolder];
-          fileRows = db.prepare(`
-            SELECT id, parent_id, name, size
-            FROM gdrive_cache_nodes
-            WHERE is_folder = 0 AND trashed = 0 AND size > 0 AND size <= ? AND parent_id = ?
-          `).all(MAX_COVER_SOURCE_BYTES, parentId);
-        }
-      } else {
-        folderRows = db.prepare(`
-          SELECT id, parent_id, name
-          FROM gdrive_cache_nodes
-          WHERE is_folder = 1 AND trashed = 0
-        `).all();
-        fileRows = db.prepare(`
-          SELECT id, parent_id, name, size
-          FROM gdrive_cache_nodes
-          WHERE is_folder = 0 AND trashed = 0 AND size > 0 AND size <= ?
-        `).all(MAX_COVER_SOURCE_BYTES);
-      }
+      const scoped = parentId && parentId !== 'root';
+      const params = scoped ? [parentId] : [];
+      const folderRows = db.prepare(`
+        SELECT id, parent_id, name FROM gdrive_cache_nodes
+        WHERE is_folder = 1 AND trashed = 0 ${scoped ? `AND id IN (${DRIVE_SUBTREE_IDS})` : ''}
+      `).all(...params);
+      const fileRows = db.prepare(`
+        SELECT id, parent_id, name, COALESCE(md5_checksum, modified_time) AS revision
+        FROM gdrive_cache_nodes
+        WHERE is_folder = 0 AND trashed = 0 AND size > 0 AND size <= ?
+          ${scoped ? `AND parent_id IN (${DRIVE_SUBTREE_IDS})` : ''}
+      `).all(MAX_COVER_SOURCE_BYTES, ...params);
 
       const foldersById = new Map();
       for (const f of folderRows) {
@@ -2305,12 +2274,12 @@ function openIndexDb(dbPath) {
       }
 
       const bestByFolder = new Map();
-      function consider(folderId, folderName, relPath, driveFileId) {
+      function consider(folderId, folderName, relPath, file) {
         const score = scoreCoverCandidate(relPath, folderName);
         if (!score) return;
         const prev = bestByFolder.get(folderId);
         if (!prev || compareCoverScores(score, prev.score) < 0) {
-          bestByFolder.set(folderId, { folderId, name: folderName, driveFileId, score });
+          bestByFolder.set(folderId, { folderId, name: folderName, driveFileId: file.id, coverRevision: file.revision, score });
         }
       }
 
@@ -2322,16 +2291,16 @@ function openIndexDb(dbPath) {
         if (parentFolder) {
           const wrapperScore = scoreCoverCandidate(`${directFolder.name}/${file.name}`, parentFolder.name);
           if (wrapperScore) {
-            consider(parentFolder.id, parentFolder.name, `${directFolder.name}/${file.name}`, file.id);
+            consider(parentFolder.id, parentFolder.name, `${directFolder.name}/${file.name}`, file);
             continue;
           }
         }
 
-        consider(directFolder.id, directFolder.name, file.name, file.id);
+        consider(directFolder.id, directFolder.name, file.name, file);
       }
 
       return [...bestByFolder.values()]
-        .map(({ folderId, name, driveFileId }) => ({ folderId, name, driveFileId }))
+        .map(({ score, ...target }) => target)
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
     },
 
