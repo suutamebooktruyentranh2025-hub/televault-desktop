@@ -1,33 +1,38 @@
-import { useState } from 'react';
 import { TooltipButton } from './TooltipButton';
 import { useI18n } from '../context/I18nContext';
+import { FolderSearchToggle } from './FolderSearchToggle';
 import { IconSearch } from './DriveIcons';
 import { TelegramRateLimitBadge } from './TelegramRateLimitBadge';
 
-function VaultSearchForm({ initialQuery, onSubmit, onClear, t }) {
-  const [query, setQuery] = useState(initialQuery);
+function VaultSearchForm({ query, foldersOnly, searchActive, onSubmit, onEdit, t }) {
+  const hint = t(foldersOnly ? 'searchFolderPlaceholder' : 'searchHint');
 
   return (
     <form
       role="search"
-      className="gd-search flex h-9 min-w-[200px] w-full max-w-[460px] items-center gap-2.5 rounded-full bg-[var(--gd-surface-container)] px-3.5 focus-within:ring-2 focus-within:ring-[var(--gd-primary)]/30"
+      className="gd-search @container flex h-9 min-w-[200px] w-full max-w-[460px] items-center gap-2.5 rounded-full bg-[var(--gd-surface-container)] px-3.5 focus-within:ring-2 focus-within:ring-[var(--gd-primary)]/30"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit(query);
+        onSubmit(query, foldersOnly);
       }}
     >
       <input
         type="search"
-        aria-label={t('searchHint')}
+        aria-label={hint}
         value={query}
-        onChange={(event) => {
-          const value = event.target.value;
-          setQuery(value);
-          if (!value.trim()) onClear();
-        }}
-        placeholder={t('searchHint')}
+        onChange={event => onEdit(event.target.value, foldersOnly)}
+        placeholder={hint}
         className="min-w-0 flex-1 bg-transparent text-xs text-[var(--gd-text)] outline-none placeholder:text-[var(--gd-text-secondary)]"
       />
+      {foldersOnly != null && (
+        <FolderSearchToggle
+          foldersOnly={foldersOnly}
+          onChange={next => {
+            if (searchActive && query.trim()) onSubmit(query, next);
+            else onEdit(query, next);
+          }}
+        />
+      )}
       <TooltipButton
         type="submit"
         aria-label={t('vaultSearchSubmit')}
@@ -43,9 +48,10 @@ function VaultSearchForm({ initialQuery, onSubmit, onClear, t }) {
 
 export function DriveTopBar({
   searchQuery,
-  searchInputKey,
+  searchFoldersOnly,
+  searchActive,
   onSearchSubmit,
-  onSearchClear,
+  onSearchEdit,
   title,
   icon,
   showSearch = true,
@@ -96,10 +102,11 @@ export function DriveTopBar({
                 centerContent
               ) : (
                 <VaultSearchForm
-                  key={searchInputKey}
-                  initialQuery={searchQuery}
+                  searchActive={searchActive}
+                  query={searchQuery}
+                  foldersOnly={searchFoldersOnly}
                   onSubmit={onSearchSubmit}
-                  onClear={onSearchClear}
+                  onEdit={onSearchEdit}
                   t={t}
                 />
               )}

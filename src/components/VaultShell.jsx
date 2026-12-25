@@ -811,10 +811,11 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <DriveTopBar
+            searchActive={navigation.isSearching}
             searchQuery={navigation.searchQuery}
-            searchInputKey={navigation.searchInputKey}
+            searchFoldersOnly={navigation.searchFoldersOnly}
             onSearchSubmit={navigation.submitSearch}
-            onSearchClear={navigation.clearSubmittedSearch}
+            onSearchEdit={navigation.editSearch}
             showSearch={navigation.showSearch}
             helpAction={() => {
               setHelpDialogSection(null);

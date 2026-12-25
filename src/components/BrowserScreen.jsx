@@ -1,4 +1,5 @@
 import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { vaultSearchEntry } from '../utils/folderNavigation';
 import { useFolderHistory } from '../hooks/useFolderHistory';
 import { TooltipButton } from './TooltipButton';
 import { ViewModeToggle } from './ViewModeToggle';
@@ -138,6 +139,8 @@ export function BrowserScreen({
   folderHistory,
   historyActive = false,
   duplicatesActive = false,
+  vaultSearch,
+  searchDraft,
   onHistoryNavigate,
   selectedIds = EMPTY_SET,
   selectedFolders = EMPTY_SET,
@@ -210,13 +213,20 @@ export function BrowserScreen({
   const rememberScroll = useFolderHistory({
     history: folderHistory,
     active: historyActive,
-    entry: duplicatesActive ? { id: 'duplicates' } : {
+    entry: vaultSearch ? vaultSearchEntry(vaultSearch, viewMode, currentFolder)
+      : duplicatesActive ? { id: 'duplicates' } : {
       id: JSON.stringify([browseScope, currentFolder]),
+      searchDraft,
       folder: currentFolder, scope: browseScope, field: sortField, direction: sortDirection, viewMode,
       ...(pagination ? { page: pagination.page } : {}),
     },
     restore(entry) {
       onClearSelection?.();
+      if (entry.id === 'vault-search') {
+        if (viewMode !== entry.viewMode) onToggleViewMode();
+        onHistoryNavigate(entry);
+        return;
+      }
       if (entry.id === 'duplicates') {
         onOpenDuplicates();
         return;
@@ -333,7 +343,7 @@ export function BrowserScreen({
 
   const handleListScroll = (e) => {
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
-    if (historyActive && !duplicatesActive && !loading && e.currentTarget === scrollContainer.current) {
+    if (historyActive && !duplicatesActive && !vaultSearch && !loading && e.currentTarget === scrollContainer.current) {
       rememberScroll?.({ top: scrollTop, folderCount: visibleFolderCount, fileCount: visibleFileCount });
     }
     if (viewMode === 'list') {

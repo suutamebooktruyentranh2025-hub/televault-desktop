@@ -141,3 +141,37 @@ test('Back opens the source duplicate group and keeps only existing expanded gro
   assert.deepEqual(restoredDuplicateGroups(groups, { ...saved, expanded: ['source'] }), ['source']);
   assert.deepEqual(restoredDuplicateGroups(groups.slice(0, 1), saved), ['earlier']);
 });
+
+test('My Vault search survives opening the current folder, Back and Forward', async () => {
+  const { vaultSearchEntry } = await import('../folderNavigation.js');
+  const h = createFolderHistory();
+  const folder = { id: 'books', folder: '/Books/' };
+  const search = { query: 'Books', foldersOnly: true, scope: 'vault:1', cursors: [null, '/A/Books/'] };
+  h.visit(folder);
+  h.visit(vaultSearchEntry(search, 'grid', folder.folder));
+  h.remember({ top: 640 });
+  h.visit(folder);
+  const saved = h.move('back');
+  assert.deepEqual(saved.search, search);
+  assert.equal(saved.viewMode, 'grid');
+  h.visit(vaultSearchEntry(saved.search, saved.viewMode, folder.folder));
+  assert.equal(h.current().top, 640);
+  assert.equal(h.move('forward').folder, '/Books/');
+  h.move('back');
+  h.visit(vaultSearchEntry({ ...search, foldersOnly: false, cursors: [null] }, 'grid', folder.folder));
+  assert.equal(h.current().top, undefined);
+  assert.equal(h.move('back').id, 'books');
+});
+
+test('a folder keeps the query and mode without activating the results page', async () => {
+  const { folderSearchDraft } = await import('../folderNavigation.js');
+  const h = createFolderHistory();
+  const search = { scope: 'vault:1', query: 'Truyện', foldersOnly: false, cursors: [null, 'next'] };
+  h.visit({ id: 'vault-search', search });
+  h.visit({ id: 'books', searchDraft: folderSearchDraft(search) });
+  assert.deepEqual(h.move('back').search, search);
+  const folder = h.move('forward');
+  assert.equal(folder.search, undefined);
+  assert.deepEqual(folder.searchDraft, { scope: 'vault:1', query: 'Truyện', foldersOnly: false });
+  assert.equal(folderSearchDraft(null), null);
+});

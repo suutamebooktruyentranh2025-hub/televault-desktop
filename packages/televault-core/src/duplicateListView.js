@@ -16,24 +16,26 @@ function groupWastedBytes(group_item) {
 /**
  * @param {Array<{ originalPath?: string, members?: Array<{ path?: string }> }>} groups
  * @param {string} query_text
+ * @param {boolean} [foldersOnly]
  */
-function filterDuplicateGroups(groups, query_text) {
+function filterDuplicateGroups(groups, query_text, foldersOnly = false) {
   const normalized_query = String(query_text || '')
     .trim()
     .toLowerCase();
   if (!normalized_query) return [...(groups || [])];
 
-  return (groups || []).filter((group_item) => {
-    const original_path = String(group_item.originalPath || '').toLowerCase();
-    if (original_path.includes(normalized_query)) return true;
-    for (const member_item of group_item.members || []) {
-      const member_path = String(member_item.path || '').toLowerCase();
-      if (member_path.includes(normalized_query)) return true;
-      const file_name = member_path.slice(member_path.lastIndexOf('/') + 1);
-      if (file_name.includes(normalized_query)) return true;
-    }
-    return false;
-  });
+  if (foldersOnly && normalized_query.includes('/')) return [];
+
+  function matches(path) {
+    const normalized = String(path || '').toLowerCase();
+    if (!foldersOnly) return normalized.includes(normalized_query);
+    const separator = normalized.lastIndexOf('/');
+    return separator > 0 && normalized.slice(0, separator).includes(normalized_query);
+  }
+
+  return (groups || []).filter(group =>
+    matches(group.originalPath) || (group.members || []).some(member => matches(member.path)),
+  );
 }
 
 /**

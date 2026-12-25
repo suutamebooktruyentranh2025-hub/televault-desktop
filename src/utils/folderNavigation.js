@@ -1,3 +1,14 @@
+// Only submitted searches carry page cursors. Folder entries retain the input alone.
+export function folderSearchDraft(search) {
+  if (!search) return null;
+  const { scope, query, foldersOnly } = search;
+  return { scope, query, foldersOnly };
+}
+
+export function vaultSearchEntry(search, viewMode, folder) {
+  return { id: 'vault-search', search, viewMode, folder };
+}
+
 export function createFolderHistory(limit = 100) {
   const entries = [];
   let index = -1;

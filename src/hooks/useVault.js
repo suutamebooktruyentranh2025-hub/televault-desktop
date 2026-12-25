@@ -148,7 +148,7 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
         : Promise.resolve({ ok: false, folders: [] });
 
       const [stat, folderResult] = await Promise.all([
-        vaultApi.getStats(),
+        vaultApi.getStats().catch(() => null),
         foldersPromise,
       ]);
       if (!currentRequest()) return;
@@ -157,11 +157,14 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
         return {
           ownedChatId,
           stats: stat?.ok ? { count: stat.count, trashFolder: stat.trashFolder } : prior?.stats,
-          folders: folderResult?.ok ? folderResult.folders : prior?.folders,
+          folders: folderResult?.ok ? folderResult.folders : (prior?.folders ?? null),
         };
       });
     } catch {
-      // Ignore metadata fetch error
+      if (currentRequest()) {
+        setMetadata(previous => previous && previous.ownedChatId === ownedChatId
+          ? previous : { ownedChatId, folders: null });
+      }
     }
   }, [enabled, shared, ownedChatId, metadataGuard]);
 
@@ -249,6 +252,7 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
     pagination,
     changePage,
     allFolders,
+    folderIndex: currentMetadata?.folders,
     breadcrumbs,
     stats,
     loading,

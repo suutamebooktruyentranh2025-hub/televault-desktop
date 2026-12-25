@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { formatDate, formatSize } from '../utils/format';
 import { useI18n } from '../context/I18nContext';
 import { RowQuickActions } from './BrowserScreen';
@@ -8,6 +8,7 @@ import { useCoverThumbnail } from '../hooks/useCoverThumbnail';
 import { applyConditionalTruncationTitle, isPreviewableImageName } from '../utils/coverUrl';
 import {
   fileTypeIcon,
+  IconFolder,
   IconDownload,
   IconRename,
   IconMoveTo,
@@ -31,6 +32,10 @@ function openMenu(setMenu, e, items, anchor = null) {
 
 export function SearchResultsBody({
   files,
+  folders = [],
+  search,
+  history,
+  onOpenFolder,
   loading,
   failed,
   page,
@@ -51,6 +56,13 @@ export function SearchResultsBody({
 }) {
   const { t } = useI18n();
   const [menu, setMenu] = useState(null);
+  const listRef = useRef(null);
+
+  useLayoutEffect(() => {
+    if (!search || loading || !listRef.current) return;
+    const saved = history.current();
+    listRef.current.scrollTop = saved?.search === search ? saved.top ?? 0 : 0;
+  }, [history, search, loading]);
 
   if (loading) {
     return (
@@ -60,7 +72,7 @@ export function SearchResultsBody({
     );
   }
 
-  if (failed || (files.length === 0 && !onPrevious)) {
+  if (failed || (files.length === 0 && folders.length === 0 && !onPrevious)) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-[var(--gd-text-secondary)]">
         {t(failed ? 'errorGeneric' : 'emptySearch')}
@@ -122,12 +134,42 @@ export function SearchResultsBody({
 
   function handleOpenFolder(file) {
     const vaultDir = file.path.substring(0, file.path.lastIndexOf('/'));
-    window.dispatchEvent(new CustomEvent('gd-navigate', { detail: vaultDir + '/' }));
+    if (onOpenFolder) onOpenFolder(vaultDir + '/');
+    else window.dispatchEvent(new CustomEvent('gd-navigate', { detail: vaultDir + '/' }));
   }
 
   const list = (
-    <div className={`min-h-0 flex-1 overflow-auto ${viewMode === 'grid' ? '' : 'px-2 pb-4'} ${selectedIds.size > 0 ? 'gd-list-has-selection' : ''}`}>
-      {viewMode === 'grid' ? (
+    <div
+      ref={listRef}
+      onScroll={event => {
+        if (search && history.current()?.search === search) {
+          history.remember({ top: event.currentTarget.scrollTop });
+        }
+      }}
+      className={`min-h-0 flex-1 overflow-auto ${viewMode === 'grid' ? '' : 'px-2 pb-4'} ${selectedIds.size > 0 ? 'gd-list-has-selection' : ''}`}>
+      {folders.length > 0 ? (
+        <div className={viewMode === 'grid' ? 'gd-grid px-6 pt-4 pb-6' : 'py-2'}>
+          {folders.map(({ name, path }) => (
+            <button
+              key={path}
+              type="button"
+              data-folder-result={path}
+              onClick={() => onOpenFolder(path)}
+              className={`flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left hover:bg-[var(--gd-hover)] focus-visible:outline-[var(--gd-primary)] ${
+                viewMode === 'grid'
+                  ? 'rounded-xl bg-[var(--gd-grid-card)]'
+                  : 'border-b border-[var(--gd-border)]'
+              }`}
+            >
+              <IconFolder className="h-6 w-6 shrink-0" />
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium text-[var(--gd-text)]" onMouseEnter={e => applyConditionalTruncationTitle(e, name)}>{name}</span>
+                <span className="block truncate text-xs text-[var(--gd-text-secondary)]" onMouseEnter={e => applyConditionalTruncationTitle(e, path)}>{path}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : viewMode === 'grid' ? (
         <div className="gd-grid px-6 pt-4 pb-6">
           {files.map((file) => (
             <SearchFileGridCard

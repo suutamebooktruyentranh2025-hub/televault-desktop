@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useVaultRequestGuard } from '../hooks/useVaultRequestGuard';
 import { restoredDuplicateGroups } from '../utils/folderNavigation';
 import { IconDeleteForever, IconFolder, IconRename } from '../components/DriveIcons';
+import { FolderSearchToggle } from '../components/FolderSearchToggle';
 import { SettingsSelect } from '../components/SettingsSelect';
 import {
   filterDuplicateGroups,
@@ -96,6 +97,8 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
   const [delete_progress, set_delete_progress] = useState(null);
   const [selected_message_ids, set_selected_message_ids] = useState([]);
   const [search_query, set_search_query] = useState(saved?.query ?? '');
+  const [foldersOnly, setFoldersOnly] = useState(saved?.foldersOnly ?? false);
+  const searchLabel = t(foldersOnly ? 'searchFolderPlaceholder' : 'duplicatesSearchPlaceholder');
   const [sort_field, set_sort_field] = useState(saved?.field ?? 'wasted');
   const [sort_direction, set_sort_direction] = useState(saved?.direction ?? 'desc');
 
@@ -183,12 +186,12 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
   }, [run_scan]);
 
   const visible_groups = useMemo(() => {
-    const filtered_groups = filterDuplicateGroups(group_list, search_query);
+    const filtered_groups = filterDuplicateGroups(group_list, search_query, foldersOnly);
     return sortDuplicateGroups(filtered_groups, {
       field: sort_field,
       direction: sort_direction,
     });
-  }, [group_list, search_query, sort_field, sort_direction]);
+  }, [group_list, search_query, foldersOnly, sort_field, sort_direction]);
 
   const visible_summary = useMemo(() => build_summary(visible_groups), [visible_groups]);
 
@@ -208,7 +211,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
     const list = listRef.current;
     const anchor = list.querySelector('[data-duplicate-group="' + CSS.escape(String(groupId)) + '"]');
     history.remember({ duplicateState: {
-      query: search_query, field: sort_field, direction: sort_direction,
+      query: search_query, foldersOnly, field: sort_field, direction: sort_direction,
       expanded: expanded_group_ids, selected: selected_message_ids,
       top: list.scrollTop, anchor: String(groupId),
       offset: anchor ? anchor.getBoundingClientRect().top - list.getBoundingClientRect().top : 0,
@@ -437,14 +440,14 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
         <div className="gd-settings-card !overflow-visible">
           <div className="flex flex-col gap-2.5 p-3">
             <div className="flex items-center gap-2">
-              <div className="relative min-w-[160px] flex-1">
+              <div className="@container relative flex pr-1 min-w-[160px] flex-1 items-center rounded-lg border border-[var(--gd-border)] bg-[var(--gd-input-bg)] focus-within:border-[var(--gd-primary)] transition-colors">
                 <input
                   type="search"
                   value={search_query}
                   onChange={(event_object) => set_search_query(event_object.target.value)}
-                  placeholder={t('duplicatesSearchPlaceholder')}
-                  className="w-full text-xs pl-8 pr-3 h-[38px] rounded-lg border border-[var(--gd-border)] bg-[var(--gd-input-bg)] text-[var(--gd-text)] placeholder:text-[var(--gd-text-secondary)] focus:outline-hidden focus:border-[var(--gd-primary)] transition-colors"
-                  aria-label={t('duplicatesSearchPlaceholder')}
+                  placeholder={searchLabel}
+                  className="h-9 min-w-0 flex-1 bg-transparent pl-8 pr-1 text-xs text-[var(--gd-text)] placeholder:text-[var(--gd-text-secondary)] focus:outline-hidden"
+                  aria-label={searchLabel}
                 />
                 <svg
                   className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--gd-text-secondary)] opacity-60 pointer-events-none"
@@ -454,6 +457,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                 >
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                 </svg>
+                <FolderSearchToggle foldersOnly={foldersOnly} onChange={setFoldersOnly} />
               </div>
 
               <div className="shrink-0 flex items-center h-[38px] px-3 text-xs font-medium text-[var(--gd-text-secondary)] bg-[var(--gd-hover)]/70 rounded-lg border border-[var(--gd-border)]/60 whitespace-nowrap">

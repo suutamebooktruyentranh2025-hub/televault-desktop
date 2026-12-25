@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../../constants/vaultConstants';
+import { folderSearchDraft } from '../../utils/folderNavigation';
+import { searchFolderPage } from '../../utils/vaultFolderSearch';
 import { normalizeSettingsTab } from '../../utils/settingsTabs';
 
 export function sectionTitle(section, t, isTrash, vaultView = 'files') {
@@ -56,7 +58,7 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
 
   const [submittedSearch, setSubmittedSearch] = useState(null);
   const [completedSearch, setCompletedSearch] = useState(null);
-  const [searchInputVersion, setSearchInputVersion] = useState(0);
+  const [draft, setDraft] = useState(null);
   const [localSyncStatus, setLocalSyncStatus] = useState(null);
   const [gdriveSyncStatus, setGDriveSyncStatus] = useState(null);
 
@@ -200,19 +202,26 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
   const sharedChatId = section === 'shared-vault' ? sharedVaults.activeVaultId : null;
   const searchScope = section === 'shared-vault' ? `shared:${sharedChatId}` : `${section}:${vault.ownedChatId}`;
   const search = showSearch && submittedSearch?.scope === searchScope ? submittedSearch : null;
-  const result = search && completedSearch?.request === search ? completedSearch : null;
+  const input = showSearch && draft?.scope === searchScope ? draft : null;
+  const folderPage = useMemo(() => {
+    if (!search?.foldersOnly) return null;
+    return searchFolderPage(vault.folderIndex, search.query, search.cursors.at(-1) ?? '');
+  }, [search, vault.folderIndex]);
+  const result = folderPage ?? (search && completedSearch?.request === search ? completedSearch : null);
   const isSearching = Boolean(search);
 
   const clearSearch = useCallback(() => {
     setSubmittedSearch(null);
-    setSearchInputVersion((value) => value + 1);
+    setDraft(null);
   }, []);
 
-  function submitSearch(value) {
+  function submitSearch(value, foldersOnly = section === 'vault') {
     const query = value.trim();
     if (!query || !showSearch || (section === 'shared-vault' && !sharedChatId)) return;
     clearSelection();
-    setSubmittedSearch({ query, scope: searchScope, cursors: [null] });
+    const request = { query, foldersOnly, scope: searchScope, cursors: [null] };
+    setDraft(folderSearchDraft(request));
+    setSubmittedSearch(request);
   }
 
   function goToSearchPage(direction) {
@@ -228,6 +237,14 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
 
   useEffect(() => {
     if (!search) return undefined;
+    if (search.foldersOnly) {
+      if (folderPage?.ok && !folderPage.folders.length && search.cursors.length > 1) {
+        setSubmittedSearch(current => current === search
+          ? { ...search, cursors: search.cursors.slice(0, -1) }
+          : current);
+      }
+      return undefined;
+    }
     let cancelled = false;
     let requestId = 0;
     let refreshTimer;
@@ -265,7 +282,7 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
       clearTimeout(refreshTimer);
       unsubscribe?.();
     };
-  }, [search, sharedChatId]);
+  }, [search, sharedChatId, folderPage]);
 
   return {
     section,
@@ -274,12 +291,25 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
     setSettingsTab,
     vaultView,
     setVaultView,
-    searchQuery: search?.query || '',
-    searchInputKey: `${searchScope}:${searchInputVersion}`,
+    vaultSearch: section === 'vault' ? search : null,
+    restoreSearch(saved) {
+      // The saved request can still match a file page from before navigation.
+      setCompletedSearch(null);
+      setSubmittedSearch(saved?.cursors ? saved : null);
+      setDraft(folderSearchDraft(saved));
+    },
+    searchDraft: search ? null : input,
+    leaveSearchResults: () => setSubmittedSearch(null),
+    editSearch(query, foldersOnly) {
+      setDraft({ scope: searchScope, query, foldersOnly });
+      if (!query.trim()) setSubmittedSearch(null);
+    },
+    searchQuery: input?.query || '',
+    searchFoldersOnly: section === 'vault' ? (input?.foldersOnly ?? true) : null,
     submitSearch,
     clearSearch,
-    clearSubmittedSearch: () => setSubmittedSearch(null),
     searchResults: result?.files || [],
+    searchFolders: folderPage?.folders || [],
     searchLoading: isSearching && !result,
     searchFailed: Boolean(result && !result.ok),
     searchPage: search?.cursors.length || 1,

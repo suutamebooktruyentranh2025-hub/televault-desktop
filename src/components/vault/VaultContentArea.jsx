@@ -519,12 +519,23 @@ export function VaultContentArea({
           pagination={isTagFiltered ? null : vault.pagination}
           folderHistory={vault.folderHistory}
           duplicatesActive={duplicatesActive}
-          historyActive={duplicatesActive || (isVaultMainActive && !isTagFiltered)}
+          vaultSearch={navigation.vaultSearch}
+          searchDraft={navigation.searchDraft}
+          historyActive={duplicatesActive || Boolean(navigation.vaultSearch) || (isVaultMainActive && !isTagFiltered)}
           onHistoryNavigate={entry => {
-            if (duplicatesActive) {
+            if (entry.id === 'vault-search') {
               setSection('vault');
-              navigation.clearSearch();
               tagFilter?.clearTags?.();
+              if (isTrash) vault.goTo(entry.folder);
+              navigation.restoreSearch(entry.search);
+              return;
+            }
+            if (duplicatesActive || isSearching) {
+              setSection('vault');
+              tagFilter?.clearTags?.();
+            }
+            if (isSearching || entry.searchDraft !== navigation.searchDraft) {
+              navigation.restoreSearch(entry.searchDraft ?? null);
             }
             vault.navigateHistory(entry);
           }}
@@ -611,7 +622,10 @@ export function VaultContentArea({
           }}
           deleteForeverBusy={delete_forever_busy}
           deleteForeverTargetKeys={delete_forever_target_keys}
-          onOpenDuplicates={() => setVaultView?.('duplicates')}
+          onOpenDuplicates={() => {
+            if (isSearching) navigation.clearSearch();
+            setVaultView?.('duplicates');
+          }}
           hideToolbar={true}
         />
         {showCreateTagDialog && (
@@ -635,6 +649,14 @@ export function VaultContentArea({
           <SearchResultsBody
             key={searchPage}
             files={searchResults}
+            folders={navigation.searchFolders}
+            search={navigation.vaultSearch}
+            history={vault.folderHistory}
+            onOpenFolder={path => {
+              navigation.leaveSearchResults();
+              setVaultView('files');
+              openFolder(null, path);
+            }}
             loading={searchLoading}
             failed={searchFailed}
             page={searchPage}
