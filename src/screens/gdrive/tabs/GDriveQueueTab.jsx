@@ -1,6 +1,11 @@
 import React, { useMemo, useCallback, useRef } from 'react';
 import { GDriveQueueRow } from '../components/GDriveQueueRow';
 import { getSelectionSummary, toggleSelectAll } from '../../../utils/gdriveSelection';
+import {
+  buildActiveTasksMap,
+  classifyQueueItemStage,
+  filterActivityItems,
+} from '../../../utils/gdriveActivityView';
 
 export function GDriveQueueTab({
   t,
@@ -20,32 +25,63 @@ export function GDriveQueueTab({
   gdriveUploadProgress,
   handleScanNow,
   isScanning,
+  searchQuery = '',
+  stageFilter = 'all',
+  density = 'comfortable',
 }) {
-  const activeTasksMap = useMemo(() => {
-    const byId = new Map();
-    const byName = new Map();
-    if (Array.isArray(gdriveActiveTasks)) {
-      for (const task of gdriveActiveTasks) {
-        if (task.driveFileId) byId.set(task.driveFileId, task);
-        if (task.fileName) byName.set(task.fileName, task);
-      }
-    }
-    return { byId, byName };
-  }, [gdriveActiveTasks]);
+  const activeTasksMap = useMemo(
+    () => buildActiveTasksMap(gdriveActiveTasks),
+    [gdriveActiveTasks],
+  );
+  const allowFallback = !gdriveActiveTasks || gdriveActiveTasks.length === 0;
+  const fallbackSync = useMemo(
+    () => ({
+      fileName: gdriveCurrentSyncFile,
+      phase: gdriveSyncPhase,
+      downloadProgress: gdriveDownloadProgress,
+      uploadProgress: gdriveUploadProgress,
+      speedBps: gdriveCurrentSyncSpeedBps,
+    }),
+    [gdriveCurrentSyncFile, gdriveSyncPhase, gdriveDownloadProgress, gdriveUploadProgress, gdriveCurrentSyncSpeedBps],
+  );
 
-  const visibleItems = useMemo(
-    () => gdriveQueue.slice(0, visibleQueueCount),
-    [gdriveQueue, visibleQueueCount],
+  const enrichedQueue = useMemo(() => {
+    return gdriveQueue.map((item) => ({
+      item,
+      state: classifyQueueItemStage(item, activeTasksMap, fallbackSync, allowFallback),
+    }));
+  }, [gdriveQueue, activeTasksMap, fallbackSync, allowFallback]);
+
+  const filteredEntries = useMemo(
+    () =>
+      filterActivityItems(enrichedQueue, {
+        query: searchQuery,
+        stageFilter,
+        getFileName: (e) => e.item.fileName,
+        getPath: (e) => e.item.drivePath,
+        getStage: (e) => e.state.stage,
+      }),
+    [enrichedQueue, searchQuery, stageFilter],
+  );
+
+  const visibleEntries = useMemo(
+    () => filteredEntries.slice(0, visibleQueueCount),
+    [filteredEntries, visibleQueueCount],
   );
   const orderedKeysRef = useRef([]);
   orderedKeysRef.current = useMemo(
-    () => visibleItems.map((i) => i.driveFileId),
-    [visibleItems],
+    () => visibleEntries.map((e) => e.item.driveFileId),
+    [visibleEntries],
+  );
+
+  const filteredItems = useMemo(
+    () => filteredEntries.map((e) => e.item),
+    [filteredEntries],
   );
 
   const selectionSummary = useMemo(
-    () => getSelectionSummary(selectedQueueIds, gdriveQueue, (item) => item.driveFileId),
-    [selectedQueueIds, gdriveQueue],
+    () => getSelectionSummary(selectedQueueIds, filteredItems, (item) => item.driveFileId),
+    [selectedQueueIds, filteredItems],
   );
 
   const handleSelectRow = useCallback(
@@ -78,12 +114,16 @@ export function GDriveQueueTab({
             </button>
           )}
         </div>
+      ) : filteredEntries.length === 0 ? (
+        <div className="flex-1 flex items-center justify-center px-4 text-xs text-[var(--gd-text-secondary)]">
+          {t('gdriveActivityNoMatches')}
+        </div>
       ) : (
-        <div className={`flex-1 overflow-y-auto overflow-x-hidden ${selectionSummary.selectedCount > 0 ? 'gd-list-has-selection' : ''}`}>
-          <table className="w-full table-fixed border-collapse text-sm">
+        <div className={`flex-1 overflow-y-auto overflow-x-auto ${selectionSummary.selectedCount > 0 ? 'gd-list-has-selection' : ''}`}>
+          <table className="w-full min-w-[720px] table-fixed border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-[var(--gd-surface)]">
-              <tr className="border-b border-[var(--gd-border)] text-left text-xs font-medium text-[var(--gd-text-secondary)]">
-                <th className="w-10 px-3 py-1.5" onClick={(e) => e.stopPropagation()}>
+              <tr className="border-b border-[var(--gd-border)] text-left text-xs font-semibold text-[var(--gd-text-secondary)]">
+                <th className="w-10 px-3 py-2" onClick={(e) => e.stopPropagation()}>
                   <input
                     type="checkbox"
                     className="cursor-pointer accent-[var(--gd-primary)] align-middle"
@@ -94,7 +134,7 @@ export function GDriveQueueTab({
                       }
                     }}
                     onChange={() => {
-                      const next = toggleSelectAll(selectedQueueIds, gdriveQueue, (item) => item.driveFileId);
+                      const next = toggleSelectAll(selectedQueueIds, filteredItems, (item) => item.driveFileId);
                       setSelectedQueueIds(next);
                       if (next.size === 0 && lastSelectedRef) lastSelectedRef.current = null;
                     }}
@@ -102,75 +142,37 @@ export function GDriveQueueTab({
                     aria-label={t('gdriveBtnSelectAll')}
                   />
                 </th>
-                <th className="px-3 py-1.5 min-w-0">{t('gdriveColFileName')}</th>
-                <th className="w-24 px-3 py-1.5 text-right whitespace-nowrap">{t('gdriveColSize')}</th>
-                <th className="w-64 px-3 py-1.5 whitespace-nowrap">{t('gdriveColStatus')}</th>
-                <th className="w-20 px-2 py-1.5" aria-hidden />
+                <th className="px-3 py-2 min-w-0">{t('gdriveColFileName')}</th>
+                <th className="w-28 px-3 py-2 text-right whitespace-nowrap">{t('gdriveColSize')}</th>
+                <th className="w-[290px] px-4 py-2 whitespace-nowrap">{t('gdriveActivityColPipeline')}</th>
+                <th className="w-24 px-3 py-2 text-right whitespace-nowrap">{t('gdriveActivityColActions')}</th>
               </tr>
             </thead>
             <tbody>
-              {visibleItems.map((item, idx) => {
-                const task = (item.driveFileId && activeTasksMap.byId.get(item.driveFileId))
-                  || (item.fileName && activeTasksMap.byName.get(item.fileName));
-
-                let isCurrentSync = false;
-                let syncPhase = null;
-                let downloadProgress = 0;
-                let uploadProgress = 0;
-                let speedBps = 0;
-                let uploaderLabel = null;
-                let uploaderType = null;
-
-                if (task) {
-                  isCurrentSync = true;
-                  syncPhase = task.phase || 'download';
-                  speedBps = task.speedBps || 0;
-                  uploaderLabel = task.uploaderLabel || null;
-                  uploaderType = task.uploaderType || null;
-                  if (task.downloadProgress !== undefined) {
-                    downloadProgress = task.downloadProgress;
-                  } else {
-                    downloadProgress = task.phase === 'download' ? (task.progress || 0) : 1;
-                  }
-                  if (task.uploadProgress !== undefined) {
-                    uploadProgress = task.uploadProgress;
-                  } else {
-                    uploadProgress = task.phase === 'upload' ? (task.progress || 0) : 0;
-                  }
-                } else if (!gdriveActiveTasks || gdriveActiveTasks.length === 0) {
-                  if (item.fileName === gdriveCurrentSyncFile) {
-                    isCurrentSync = true;
-                    syncPhase = gdriveSyncPhase;
-                    downloadProgress = gdriveDownloadProgress;
-                    uploadProgress = gdriveUploadProgress;
-                    speedBps = gdriveCurrentSyncSpeedBps;
-                  }
-                }
-
-                return (
-                  <GDriveQueueRow
-                    key={item.driveFileId ? `${item.driveFileId}-${idx}` : idx}
-                    item={item}
-                    isSelected={selectedQueueIds.has(item.driveFileId)}
-                    onToggle={applyQueueSelection}
-                    onSelectRow={handleSelectRow}
-                    isCurrentSync={isCurrentSync}
-                    syncPhase={syncPhase}
-                    downloadProgress={downloadProgress}
-                    uploadProgress={uploadProgress}
-                    speedBps={speedBps}
-                    uploaderLabel={uploaderLabel}
-                    uploaderType={uploaderType}
-                  />
-                );
-              })}
+              {visibleEntries.map(({ item, state }, idx) => (
+                <GDriveQueueRow
+                  key={item.driveFileId ? `${item.driveFileId}-${idx}` : idx}
+                  item={item}
+                  isSelected={selectedQueueIds.has(item.driveFileId)}
+                  onToggle={applyQueueSelection}
+                  onSelectRow={handleSelectRow}
+                  isCurrentSync={state.isCurrentSync}
+                  syncPhase={state.syncPhase}
+                  downloadProgress={state.downloadProgress}
+                  uploadProgress={state.uploadProgress}
+                  speedBps={state.speedBps}
+                  uploaderLabel={state.uploaderLabel}
+                  uploaderType={state.uploaderType}
+                  density={density}
+                />
+              ))}
             </tbody>
           </table>
-          {visibleQueueCount < gdriveQueue.length && (
+          {visibleQueueCount < filteredEntries.length && (
             <div className="p-3 flex justify-center">
               <button
                 type="button"
-                className="px-4 py-2 text-xs font-medium text-[var(--gd-primary)] border border-[var(--gd-primary)] rounded hover:bg-[var(--gd-primary-light)]/10 transition-colors cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[var(--gd-primary)] border border-[var(--gd-primary)]/40 rounded-lg hover:bg-[var(--gd-primary-light)] transition-colors cursor-pointer"
                 onClick={() => setVisibleQueueCount((prev) => prev + 50)}
               >
                 {t('gdriveShowMore')}

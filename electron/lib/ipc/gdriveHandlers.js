@@ -524,10 +524,29 @@ function registerGDriveHandlers(ipcMain, ctx) {
     return { ok: true, removedCount: ids.length };
   });
 
+  async function awaitWithTimeout(promise, timeoutMs, label) {
+    if (!promise || typeof promise.then !== 'function') return undefined;
+    let timer;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((resolve) => {
+          timer = setTimeout(() => {
+            console.warn(`[gdrive:getSyncTargets] ${label} timed out after ${timeoutMs}ms`);
+            resolve(undefined);
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   ipcMain.handle('gdrive:getSyncTargets', async () => {
+    const syncTargetTimeoutMs = Number(ctx.syncTargetTimeoutMs) > 0 ? Number(ctx.syncTargetTimeoutMs) : 5000;
     const personalChatId = ctx.getPersonalVaultChatId?.() ?? null;
     const svc = ctx.getGDriveSyncService();
-    await svc?.waitForSyncTarget?.();
+    await awaitWithTimeout(svc?.waitForSyncTarget?.(), syncTargetTimeoutMs, 'waitForSyncTarget');
     const rootUserDataPath = ctx.getRootUserDataPath?.() || svc?.rootUserDataPath || null;
     const selectedChatId = svc ? svc.getSyncTargetChatId() : '';
 
@@ -578,7 +597,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
     if (mgr) {
       if (mgr.getDiscoveredVaults().length === 0 && typeof mgr.discover === 'function') {
         try {
-          await mgr.discover();
+          await awaitWithTimeout(mgr.discover(), syncTargetTimeoutMs, 'sharedVaults.discover');
         } catch (e) {
           console.warn('[gdrive:getSyncTargets] discover error:', e?.message || e);
         }

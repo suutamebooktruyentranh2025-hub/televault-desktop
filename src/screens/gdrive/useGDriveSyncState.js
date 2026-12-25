@@ -9,6 +9,7 @@ import {
   resolvePreScanRepairAction,
   resolveGDriveTargetLabel,
 } from '../../utils/gdriveWorkspaceState';
+import { loadInitialGDriveState } from '../../utils/gdriveStatusLoader';
 import { useGDriveFolderExplorer } from './useGDriveFolderExplorer';
 
 export function useGDriveSyncState() {
@@ -98,9 +99,11 @@ export function useGDriveSyncState() {
   const lastTargetsAuthKeyRef = useRef(null);
 
   const load = useCallback(async () => {
-    try {
-      const gdStatus = await window.televault?.gdrive?.getStatus();
-      if (gdStatus?.ok) {
+    await loadInitialGDriveState({
+      getStatus: () => window.televault?.gdrive?.getStatus(),
+      getSyncTargets: () => window.televault?.gdrive?.getSyncTargets?.(),
+      onStatus: (gdStatus) => {
+        if (!gdStatus?.ok) return;
         setGdriveConnected(gdStatus.connected);
         setGdriveEmail(gdStatus.email || '');
         setGdriveSubs(gdStatus.subscriptions || []);
@@ -136,17 +139,19 @@ export function useGDriveSyncState() {
         if (gdStatus.clientSecret !== undefined) setGdriveClientSecret(gdStatus.clientSecret || '');
         if (gdStatus.authUrl !== undefined) setGdriveAuthUrl(gdStatus.authUrl || null);
         lastTargetsAuthKeyRef.current = `${Boolean(gdStatus.connected)}|${gdStatus.email || ''}|${gdStatus.syncTargetChatId || ''}`;
-      }
-      const targetsRes = await window.televault?.gdrive?.getSyncTargets?.();
-      if (targetsRes?.ok) {
+      },
+      onTargets: (targetsRes) => {
+        if (!targetsRes?.ok) return;
         setSyncTargets(targetsRes.targets || []);
         if (targetsRes.selectedChatId != null) setSyncTargetChatId(targetsRes.selectedChatId || '');
-      }
-    } catch (err) {
-      console.error('[useGDriveSyncState] Failed to load status:', err);
-    } finally {
-      setInitialLoading(false);
-    }
+      },
+      onError: (err) => {
+        console.error('[useGDriveSyncState] Failed to load status:', err);
+      },
+      onDone: () => {
+        setInitialLoading(false);
+      },
+    });
   }, []);
 
   useEffect(() => {
@@ -156,6 +161,7 @@ export function useGDriveSyncState() {
   useEffect(() => {
     const unsub = window.televault?.gdrive?.onChanged((snapshot) => {
       if (snapshot) {
+        setInitialLoading(false);
         setGdriveConnected(snapshot.connected);
         setGdriveEmail(snapshot.email || '');
         setGdriveSubs(snapshot.subscriptions || []);
