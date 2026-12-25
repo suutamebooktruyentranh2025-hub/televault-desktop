@@ -22,6 +22,20 @@ function createWindow() {
     },
   });
 
+  win.on('app-command', (_event, command) => {
+    if (command === 'browser-backward' || command === 'browser-forward') {
+      win.webContents.send('window:navigate', command === 'browser-backward' ? 'back' : 'forward');
+    }
+  });
+
+  if (process.platform === 'darwin') {
+    win.on('swipe', (_event, direction) => {
+      if (direction === 'left' || direction === 'right') {
+        win.webContents.send('window:navigate', direction === 'left' ? 'back' : 'forward');
+      }
+    });
+  }
+
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^(https?:|mailto:)/i.test(url)) {
       shell.openExternal(url);

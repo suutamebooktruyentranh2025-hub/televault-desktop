@@ -1,4 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createFolderHistory, clampFolderPage } from '../../utils/folderNavigation';
+import { useVaultRequestGuard } from '../../hooks/useVaultRequestGuard';
 import { useToast } from '../../context/ToastContext';
 import { useI18n } from '../../context/I18nContext';
 
@@ -141,6 +143,7 @@ export function useGDriveFolderExplorer({ gdriveConnected, syncTargetChatId = ''
   }, [hideIgnored]);
 
   // Load root-level folders on init or when sync target vault changes
+  const folderHistory = useMemo(() => createFolderHistory(), [syncTargetChatId, gdriveConnected]);
   const prevTargetRef = useRef(syncTargetChatId);
   useEffect(() => {
     if (prevTargetRef.current !== syncTargetChatId) {
@@ -208,13 +211,23 @@ export function useGDriveFolderExplorer({ gdriveConnected, syncTargetChatId = ''
   }, [treeData, fetchFolderChildren]);
 
   // ── Select Folder ──
-  const selectFolder = useCallback((folderId, breadcrumb) => {
+  const selectFolder = useCallback((folderId, breadcrumb, saved) => {
+    clearTimeout(searchTimerRef.current);
+    if (folderId !== selectedFolderId) {
+      setLoading(true);
+      setItems([]);
+    }
     setSelectedFolderId(folderId);
     setSelectedFolderPath(breadcrumb || [{ id: 'root', name: t('gdriveMyDrive') }]);
-    setPage(1);
-    setSearch('');
-    setDebouncedSearch('');
-  }, [t]);
+    setPage(saved?.page ?? 1);
+    setSearch(saved?.search ?? '');
+    setDebouncedSearch(saved?.search ?? '');
+    if (saved) {
+      setLimit(saved.limit);
+      setSortBy(saved.sortBy);
+      setSortOrder(saved.sortOrder);
+    }
+  }, [t, selectedFolderId]);
 
   // ── Debounced Search For Folder Tree ──
   useEffect(() => {
@@ -291,7 +304,12 @@ export function useGDriveFolderExplorer({ gdriveConnected, syncTargetChatId = ''
   }, [t, selectFolder, fetchFolderChildren, treeData]);
 
   // ── Fetch Detail Panel Items ──
+  const detailKey = JSON.stringify([syncTargetChatId, selectedFolderId, debouncedSearch, status, hideIgnored,
+    includeSubfolders, limit, page, sortBy, sortOrder]);
+  const detailGuard = useVaultRequestGuard(detailKey);
   const fetchDetail = useCallback(async () => {
+    const isCurrent = detailGuard.begin(detailKey);
+    if (!isCurrent) return;
     if (!window.televault?.gdrive?.queryFolderChildren) return;
     setLoading(true);
     try {
@@ -307,7 +325,12 @@ export function useGDriveFolderExplorer({ gdriveConnected, syncTargetChatId = ''
         sortBy,
         sortOrder,
       });
-      if (res?.ok) {
+      if (isCurrent() && res?.ok) {
+        const validPage = clampFolderPage(page, res.total ?? 0, limit);
+        if (validPage !== page) {
+          setPage(validPage);
+          return;
+        }
         const seen = new Set();
         const uniqueItems = (res.items || []).filter((item) => {
           if (!item.id || seen.has(item.id)) return false;
@@ -320,9 +343,9 @@ export function useGDriveFolderExplorer({ gdriveConnected, syncTargetChatId = ''
     } catch (err) {
       console.error('[FolderExplorer] fetchDetail error:', err);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [selectedFolderId, debouncedSearch, status, hideIgnored, includeSubfolders, limit, page, sortBy, sortOrder]);
+  }, [detailKey, detailGuard, selectedFolderId, debouncedSearch, status, hideIgnored, includeSubfolders, limit, page, sortBy, sortOrder]);
 
   useEffect(() => {
     if (gdriveConnected) fetchDetail();
@@ -559,6 +582,8 @@ export function useGDriveFolderExplorer({ gdriveConnected, syncTargetChatId = ''
 
   return {
     // Tree
+    folderHistory,
+    targetReady: prevTargetRef.current === syncTargetChatId,
     treeData,
     expandedFolders,
     selectedFolderId,

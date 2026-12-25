@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sanitizeFolderPath } from '../utils/pathUtils';
+import { createFolderHistory } from '../utils/folderNavigation';
 import { vaultListingNamespace } from '../utils/vaultRequests';
 import { useVaultRequestGuard } from './useVaultRequestGuard';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../constants/vaultConstants';
@@ -35,6 +36,7 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
   const [sortDirection, setSortDirection] = useState('asc');
   const [personalViewMode, setViewMode] = useState('list');
   const viewMode = sharedViewMode ?? personalViewMode;
+  const folderHistory = useMemo(() => createFolderHistory(), [ownedChatId, sharedId]);
   const namespace = vaultListingNamespace(ownedChatId, sharedId, viewMode);
   const expectedChatId = !shared && Number.isFinite(Number(ownedChatId)) ? ownedChatId : undefined;
   const metadataGuard = useVaultRequestGuard(ownedChatId);
@@ -203,6 +205,18 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
     setCurrentFolder(nextFolder);
   }, [currentFolder, sortField, sortDirection, browseScope, namespace, folderListingCache, listingGuard, cacheKey]);
 
+  function navigateHistory(entry) {
+    const { folder, scope, field, direction, viewMode: mode, page } = entry;
+    const key = vaultListingNamespace(ownedChatId, sharedId, mode) + listingKey(scope, folder, field, direction);
+    listingGuard.begin(cacheKey);
+    setCurrentFolder(folder);
+    setBrowseScopeState(scope);
+    setSortField(field);
+    setSortDirection(direction);
+    setLoading(true);
+    setRequest({ key, page });
+  }
+
   const toggleSort = useCallback((field) => {
     setRequest(null);
     if (sortField === field) {
@@ -242,6 +256,8 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
     sortDirection,
     viewMode,
     goTo,
+    navigateHistory,
+    folderHistory,
     toggleSort,
     toggleViewMode,
     refresh: reloadAll,

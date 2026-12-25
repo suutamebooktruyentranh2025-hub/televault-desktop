@@ -303,6 +303,9 @@ export function VaultContentArea({
 
         <BrowserScreen
           pagination={isTagFiltered ? null : sharedVaults.pagination}
+          folderHistory={sharedVaults.folderHistory}
+          historyActive={section === 'shared-vault' && !isTagFiltered && Boolean(sharedVaults.activeVaultId)}
+          onHistoryNavigate={sharedVaults.navigateHistory}
           onChangePage={sharedVaults.changePage}
           folders={isTagFiltered ? sortedTagFolders : sharedVaults.folders}
           files={isTagFiltered ? [] : sharedVaults.files}
@@ -413,6 +416,7 @@ export function VaultContentArea({
     vaultView !== 'duplicates' &&
     !isSearching &&
     activeTagCount > 0;
+  const duplicatesActive = section === 'duplicates' || (section === 'vault' && vaultView === 'duplicates');
   const isVaultMainActive =
     section === 'vault' &&
     !isSearching &&
@@ -513,6 +517,17 @@ export function VaultContentArea({
         />
         <BrowserScreen
           pagination={isTagFiltered ? null : vault.pagination}
+          folderHistory={vault.folderHistory}
+          duplicatesActive={duplicatesActive}
+          historyActive={duplicatesActive || (isVaultMainActive && !isTagFiltered)}
+          onHistoryNavigate={entry => {
+            if (duplicatesActive) {
+              setSection('vault');
+              navigation.clearSearch();
+              tagFilter?.clearTags?.();
+            }
+            vault.navigateHistory(entry);
+          }}
           onChangePage={vault.changePage}
           revealFileRef={revealFileRef}
           folders={isTagFiltered ? sortedTagFolders : vault.folders}
@@ -642,14 +657,16 @@ export function VaultContentArea({
       )}
 
       {/* 4. Duplicates View */}
-      {(section === 'duplicates' || (section === 'vault' && vaultView === 'duplicates')) && (
+      {duplicatesActive && (
         <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
           <DuplicatesScreen
-            onBack={() => {
-              if (section === 'duplicates') setSection('vault');
-              setVaultView?.('files');
+            key={activeVaultChatId}
+            history={vault.folderHistory}
+            onOpenFolder={path => {
+              setSection('vault');
+              navigation.clearSearch();
+              openFolder(null, path);
             }}
-            currentFolder={vault.currentFolder}
           />
         </div>
       )}

@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useVaultRequestGuard } from '../hooks/useVaultRequestGuard';
+import { restoredDuplicateGroups } from '../utils/folderNavigation';
 import { IconDeleteForever, IconFolder, IconRename } from '../components/DriveIcons';
 import { SettingsSelect } from '../components/SettingsSelect';
 import {
@@ -19,10 +21,6 @@ function parent_folder_path(file_path) {
   const slash_index = path_text.lastIndexOf('/');
   if (slash_index <= 0) return '/';
   return path_text.slice(0, slash_index + 1);
-}
-
-function open_vault_folder(folder_path) {
-  window.dispatchEvent(new CustomEvent('gd-navigate', { detail: folder_path }));
 }
 
 function remove_members_from_groups(group_list, message_ids) {
@@ -79,7 +77,12 @@ function build_initial_selection_state(group_list) {
   return [...selected_id_set];
 }
 
-export function DuplicatesScreen({ onBack, currentFolder }) {
+export function DuplicatesScreen({ history, onOpenFolder }) {
+  const [saved] = useState(() => history.current()?.duplicateState);
+  const listRef = useRef(null);
+  const pendingRestore = useRef(saved);
+  const scanGuard = useVaultRequestGuard(history);
+
   const { t } = useI18n();
   const { prompt, confirm, alert } = useDialog();
   const { showToast } = useToast();
@@ -92,9 +95,9 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
   const [deleting_message_ids, set_deleting_message_ids] = useState([]);
   const [delete_progress, set_delete_progress] = useState(null);
   const [selected_message_ids, set_selected_message_ids] = useState([]);
-  const [search_query, set_search_query] = useState('');
-  const [sort_field, set_sort_field] = useState('wasted');
-  const [sort_direction, set_sort_direction] = useState('desc');
+  const [search_query, set_search_query] = useState(saved?.query ?? '');
+  const [sort_field, set_sort_field] = useState(saved?.field ?? 'wasted');
+  const [sort_direction, set_sort_direction] = useState(saved?.direction ?? 'desc');
 
   const selected_id_set = useMemo(() => new Set(selected_message_ids), [selected_message_ids]);
   const deleting_id_set = useMemo(() => new Set(deleting_message_ids), [deleting_message_ids]);
@@ -135,10 +138,13 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
   }
 
   const run_scan = useCallback(async () => {
+    const isCurrent = scanGuard.begin(history);
+    if (!isCurrent) return;
     set_loading_state(true);
     set_error_text('');
     try {
       const result_data = await vault_api?.scanDuplicates();
+      if (!isCurrent()) return;
       if (!result_data?.ok) {
         set_group_list([]);
         set_summary_state({ groupCount: 0, fileCount: 0 });
@@ -149,21 +155,28 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
       }
 
       const next_groups = result_data.groups || [];
-      const initial_selected_ids = build_initial_selection_state(next_groups);
+      const restore = pendingRestore.current;
       set_group_list(next_groups);
       set_summary_state(result_data.summary || build_summary(next_groups));
-      set_expanded_group_ids([]);
-      set_selected_message_ids(initial_selected_ids);
+      if (restore) {
+        const members = new Set(next_groups.flatMap(group => group.members.map(member => member.messageId)));
+        set_expanded_group_ids(restoredDuplicateGroups(next_groups, restore));
+        set_selected_message_ids(restore.selected.filter(id => members.has(id)));
+      } else {
+        set_expanded_group_ids([]);
+        set_selected_message_ids(build_initial_selection_state(next_groups));
+      }
     } catch (error_object) {
+      if (!isCurrent()) return;
       set_group_list([]);
       set_summary_state({ groupCount: 0, fileCount: 0 });
       set_expanded_group_ids([]);
       set_selected_message_ids([]);
       set_error_text(String(error_object?.message || error_object || t('duplicatesError')));
     } finally {
-      set_loading_state(false);
+      if (isCurrent()) set_loading_state(false);
     }
-  }, [t]);
+  }, [history, scanGuard, t]);
 
   useEffect(() => {
     void run_scan();
@@ -178,6 +191,30 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
   }, [group_list, search_query, sort_field, sort_direction]);
 
   const visible_summary = useMemo(() => build_summary(visible_groups), [visible_groups]);
+
+  useLayoutEffect(() => {
+    const restore = pendingRestore.current;
+    if (!restore || loading_state || !group_list.length || !listRef.current) return;
+    const list = listRef.current;
+    const anchor = Array.from(list.querySelectorAll('[data-duplicate-group]'))
+      .find(node => node.dataset.duplicateGroup === restore.anchor);
+    list.scrollTop = anchor
+      ? list.scrollTop + anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - restore.offset
+      : restore.top;
+    pendingRestore.current = null;
+  }, [group_list, loading_state]);
+
+  function openFolderFromGroup(path, groupId) {
+    const list = listRef.current;
+    const anchor = list.querySelector('[data-duplicate-group="' + CSS.escape(String(groupId)) + '"]');
+    history.remember({ duplicateState: {
+      query: search_query, field: sort_field, direction: sort_direction,
+      expanded: expanded_group_ids, selected: selected_message_ids,
+      top: list.scrollTop, anchor: String(groupId),
+      offset: anchor ? anchor.getBoundingClientRect().top - list.getBoundingClientRect().top : 0,
+    } });
+    onOpenFolder(parent_folder_path(path));
+  }
 
   const visible_duplicate_ids = useMemo(() => {
     const ids = [];
@@ -472,7 +509,10 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
               <button
                 type="button"
                 className="gd-settings-btn shrink-0 flex items-center gap-1.5 h-[38px] px-3 text-xs font-medium text-[var(--gd-primary)] hover:bg-[var(--gd-primary)]/10 transition-colors"
-                onClick={() => void run_scan()}
+                onClick={() => {
+                  pendingRestore.current = null;
+                  void run_scan();
+                }}
                 disabled={loading_state || actions_busy}
               >
                 {loading_state ? (
@@ -560,7 +600,7 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
         </div>
       </section>
 
-      <section className="gd-settings-group mt-3 mb-0 min-h-0 flex-1 overflow-auto">
+      <section ref={listRef} className="gd-settings-group mt-3 mb-0 min-h-0 flex-1 overflow-auto">
         {error_text ? <p className="mb-3 text-sm text-red-500">{error_text}</p> : null}
         {resolving_group_id ? (
           <p className="mb-3 text-sm text-[var(--gd-text-secondary)]">{t('duplicatesResolving')}</p>
@@ -625,6 +665,7 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
             return (
               <div
                 key={group_item.id}
+                data-duplicate-group={group_item.id}
                 className={`gd-settings-card overflow-hidden ${
                   original_undersized
                     ? 'border-[var(--gd-danger)]'
@@ -727,7 +768,7 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
                     className="gd-row-action shrink-0"
                     title={t('duplicatesOpenFolder')}
                     aria-label={t('duplicatesOpenFolder')}
-                    onClick={() => open_vault_folder(parent_folder_path(group_item.originalPath))}
+                    onClick={() => openFolderFromGroup(group_item.originalPath, group_item.id)}
                   >
                     <IconFolder className="h-5 w-5" />
                   </button>
@@ -855,7 +896,7 @@ export function DuplicatesScreen({ onBack, currentFolder }) {
                                   className="gd-row-action"
                                   title={t('duplicatesOpenFolder')}
                                   aria-label={t('duplicatesOpenFolder')}
-                                  onClick={() => open_vault_folder(parent_folder_path(member_item.path))}
+                                  onClick={() => openFolderFromGroup(member_item.path, group_item.id)}
                                   disabled={group_busy}
                                 >
                                   <IconFolder className="h-4 w-4" />

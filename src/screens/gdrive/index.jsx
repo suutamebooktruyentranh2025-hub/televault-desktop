@@ -594,6 +594,7 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden px-3 pb-2.5 pt-1.5">
             {workspaceTab === 'cache' && (
               <GDriveCacheExplorerTab
+                isActive={isActive}
                 t={t}
                 folderExplorer={folderExplorer}
                 onRescanVault={handleRescanSyncTargetVault}

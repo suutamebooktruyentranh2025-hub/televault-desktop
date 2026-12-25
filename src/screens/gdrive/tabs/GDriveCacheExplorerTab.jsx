@@ -3,7 +3,7 @@ import { GDriveCacheSummaryBar } from '../components/GDriveCacheSummaryBar';
 import { GDriveFolderTree } from '../components/GDriveFolderTree';
 import { GDriveFolderDetail } from '../components/GDriveFolderDetail';
 
-export function GDriveCacheExplorerTab({ t, folderExplorer, onRescanVault, onCancelRescanVault, rescanBusy, rescanProgress, scanPhase }) {
+export function GDriveCacheExplorerTab({ isActive, t, folderExplorer, onRescanVault, onCancelRescanVault, rescanBusy, rescanProgress, scanPhase }) {
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     try {
       const saved = Number(localStorage.getItem('televault_gdrive_sidebar_w'));
@@ -119,6 +119,9 @@ export function GDriveCacheExplorerTab({ t, folderExplorer, onRescanVault, onCan
         {/* Main — Folder Detail */}
         <div className="flex-1 min-w-0 h-full min-h-0 flex flex-col overflow-hidden">
           <GDriveFolderDetail
+            historyActive={isActive && folderExplorer.targetReady}
+            folderHistory={folderExplorer.folderHistory}
+            selectFolder={folderExplorer.selectFolder}
             t={t}
             items={folderExplorer.items}
             total={folderExplorer.total}

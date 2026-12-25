@@ -1,4 +1,5 @@
 import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useFolderHistory } from '../hooks/useFolderHistory';
 import { TooltipButton } from './TooltipButton';
 import { ViewModeToggle } from './ViewModeToggle';
 import { formatDate, formatSize } from '../utils/format';
@@ -134,6 +135,10 @@ export function BrowserScreen({
   revealFileRef,
   pagination,
   onChangePage,
+  folderHistory,
+  historyActive = false,
+  duplicatesActive = false,
+  onHistoryNavigate,
   selectedIds = EMPTY_SET,
   selectedFolders = EMPTY_SET,
   onOpenFolder,
@@ -202,6 +207,31 @@ export function BrowserScreen({
   const scrollContainer = useRef(null);
   const returnPositions = useRef(new Map());
   const listingKey = JSON.stringify([vaultId, currentFolder, browseScope, viewMode, sortField, sortDirection, pagination?.page]);
+  const rememberScroll = useFolderHistory({
+    history: folderHistory,
+    active: historyActive,
+    entry: duplicatesActive ? { id: 'duplicates' } : {
+      id: JSON.stringify([browseScope, currentFolder]),
+      folder: currentFolder, scope: browseScope, field: sortField, direction: sortDirection, viewMode,
+      ...(pagination ? { page: pagination.page } : {}),
+    },
+    restore(entry) {
+      onClearSelection?.();
+      if (entry.id === 'duplicates') {
+        onOpenDuplicates();
+        return;
+      }
+      const key = JSON.stringify([vaultId, entry.folder, entry.scope, entry.viewMode, entry.field, entry.direction,
+        entry.viewMode === 'list' ? entry.page : undefined]);
+      returnPositions.current.set(key, {
+        top: entry.top ?? 0, path: '', index: -1, offset: null,
+        folderCount: entry.folderCount ?? INITIAL_VISIBLE_COUNT,
+        fileCount: entry.fileCount ?? INITIAL_VISIBLE_COUNT,
+      });
+      if (viewMode !== entry.viewMode) onToggleViewMode();
+      onHistoryNavigate(entry);
+    },
+  });
   const [windowStart, setWindowStart] = useState({ key: listingKey, row: 0 });
   const [viewportRows, setViewportRows] = useState(20);
   const rowCount = folders.length + files.length;
@@ -303,6 +333,9 @@ export function BrowserScreen({
 
   const handleListScroll = (e) => {
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+    if (historyActive && !duplicatesActive && !loading && e.currentTarget === scrollContainer.current) {
+      rememberScroll?.({ top: scrollTop, folderCount: visibleFolderCount, fileCount: visibleFileCount });
+    }
     if (viewMode === 'list') {
       if (e.currentTarget === scrollContainer.current) updateWindow(scrollTop);
       return;

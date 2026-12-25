@@ -1,4 +1,5 @@
-import React, { memo, useCallback, useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useFolderHistory } from '../../../hooks/useFolderHistory';
 import {
   IconFolder,
   IconFolderGrid,
@@ -163,6 +164,9 @@ function renderStatusBadge(status, errorMessage, t, item = null) {
  * Detail panel: breadcrumb + toolbar + file table for the selected folder.
  */
 export function GDriveFolderDetail({
+  historyActive,
+  folderHistory,
+  selectFolder,
   t,
   items,
   total,
@@ -252,6 +256,28 @@ export function GDriveFolderDetail({
       localStorage.setItem('televault_gdrive_view_mode', nextMode);
     } catch {}
   };
+
+  const scrollRef = useRef(null);
+  const pendingScroll = useRef(null);
+  const rememberScroll = useFolderHistory({
+    history: folderHistory,
+    active: historyActive,
+    entry: { id: selectedFolderId, path: selectedFolderPath, page, limit, search, sortBy, sortOrder, viewMode },
+    restore(entry) {
+      pendingScroll.current = entry;
+      handleChangeViewMode(entry.viewMode);
+      selectFolder(entry.id, entry.path, entry);
+    },
+  });
+  useLayoutEffect(() => {
+    const saved = pendingScroll.current;
+    if (!saved) return;
+    if (saved.id !== selectedFolderId) pendingScroll.current = null;
+    else if (!loading && scrollRef.current) {
+      scrollRef.current.scrollTop = saved.top ?? 0;
+      pendingScroll.current = null;
+    }
+  }, [loading, selectedFolderId, items]);
 
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const startRow = total > 0 ? (page - 1) * limit + 1 : 0;
@@ -375,7 +401,14 @@ export function GDriveFolderDetail({
       />
 
       {/* Main Content: Cover Grid or Table */}
-      <div className="flex-1 overflow-auto min-h-0">
+      <div
+        key={selectedFolderId}
+        ref={scrollRef}
+        onScroll={event => {
+          if (historyActive && !loading) rememberScroll?.({ top: event.currentTarget.scrollTop });
+        }}
+        className="flex-1 overflow-auto min-h-0"
+      >
         {viewMode === 'grid' ? (
           items.length === 0 ? (
             <div className="py-16 text-center">

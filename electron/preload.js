@@ -280,6 +280,11 @@ contextBridge.exposeInMainWorld('televault', {
     },
   },
   window: {
+    onNavigate: (callback) => {
+      const listener = (_event, direction) => callback(direction);
+      ipcRenderer.on('window:navigate', listener);
+      return () => ipcRenderer.removeListener('window:navigate', listener);
+    },
     minimize: () => ipcRenderer.send('window:minimize'),
     maximize: () => ipcRenderer.send('window:maximize'),
     close: () => ipcRenderer.send('window:close'),
