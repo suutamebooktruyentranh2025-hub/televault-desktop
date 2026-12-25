@@ -11,6 +11,8 @@ import {
   filterLiveScanItems,
   resolvePreScanRepairAction,
   resolveGDriveSyncTargetSelector,
+  resolveReusableGDriveSessions,
+  formatGDriveTargetOptionLabel,
   computeSyncProgressPercent,
 } from '../gdriveWorkspaceState.js';
 
@@ -273,5 +275,52 @@ test('computeSyncProgressPercent never displays 100% while files remain pending 
   assert.equal(
     computeSyncProgressPercent({ syncedCount: 10, totalCount: 10, pendingCount: 0, activeCount: 0 }),
     100,
+  );
+});
+
+test('resolveReusableGDriveSessions returns other writable/personal connected targets', () => {
+  const targets = [
+    { chatId: '', personalChatId: 100, isPersonal: true, label: 'personal', gdriveConnected: true, gdriveEmail: 'alice@gmail.com' },
+    { chatId: '200', isPersonal: false, label: 'Shared Vault', canWrite: true, gdriveConnected: false, gdriveEmail: '' },
+    { chatId: '300', isPersonal: false, label: 'Archive Vault', canWrite: true, gdriveConnected: true, gdriveEmail: 'bob@gmail.com' },
+    { chatId: '400', isPersonal: false, label: 'Read-only Vault', canWrite: false, gdriveConnected: true, gdriveEmail: 'ro@gmail.com' },
+  ];
+
+  // Currently on '200' -> can reuse from personal ('') and '300', never read-only '400'
+  assert.deepEqual(resolveReusableGDriveSessions('200', targets, 'Personal Vault'), [
+    { sourceChatId: '', label: 'Personal Vault', email: 'alice@gmail.com', isPersonal: true },
+    { sourceChatId: '300', label: 'Archive Vault', email: 'bob@gmail.com', isPersonal: false },
+  ]);
+
+  // Currently on personal ('') or numeric personalChatId ('100') -> excludes personal, keeps '300'
+  assert.deepEqual(resolveReusableGDriveSessions('', targets, 'Personal Vault'), [
+    { sourceChatId: '300', label: 'Archive Vault', email: 'bob@gmail.com', isPersonal: false },
+  ]);
+  assert.deepEqual(resolveReusableGDriveSessions('100', targets, 'Personal Vault'), [
+    { sourceChatId: '300', label: 'Archive Vault', email: 'bob@gmail.com', isPersonal: false },
+  ]);
+});
+
+test('formatGDriveTargetOptionLabel formats vault label and read-only badge without email suffix', () => {
+  assert.equal(
+    formatGDriveTargetOptionLabel(
+      { chatId: '', isPersonal: true, gdriveConnected: true, gdriveEmail: 'a@gmail.com' },
+      { personalLabel: 'Personal Vault', readOnlyLabel: 'Read-only' },
+    ),
+    'Personal Vault',
+  );
+  assert.equal(
+    formatGDriveTargetOptionLabel(
+      { chatId: '200', isPersonal: false, label: 'Comics', canWrite: true, gdriveConnected: true, gdriveEmail: 'b@gmail.com' },
+      { personalLabel: 'Personal Vault', readOnlyLabel: 'Read-only' },
+    ),
+    'Comics',
+  );
+  assert.equal(
+    formatGDriveTargetOptionLabel(
+      { chatId: '300', isPersonal: false, label: 'Viewer', canWrite: false, gdriveConnected: false, gdriveEmail: '' },
+      { personalLabel: 'Personal Vault', readOnlyLabel: 'Read-only' },
+    ),
+    'Viewer (Read-only)',
   );
 });

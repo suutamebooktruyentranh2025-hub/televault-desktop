@@ -1,5 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { SettingsField } from '../components/GDriveSharedSettings';
+import { SettingsSelect } from '../../../components/SettingsSelect';
+import {
+  resolveGDriveSyncTargetSelector,
+  resolveReusableGDriveSessions,
+  formatGDriveTargetOptionLabel,
+} from '../../../utils/gdriveWorkspaceState';
 
 const STORAGE_KEY_CID = 'televault_gdrive_client_id';
 const STORAGE_KEY_CSEC = 'televault_gdrive_client_secret';
@@ -15,6 +21,12 @@ export function GDriveAuthForm({
   connecting = false,
   authUrl = null,
   cancelConnect,
+  syncTargetChatId = '',
+  syncTargets = [],
+  onSyncTargetChange,
+  switchingSyncTarget = false,
+  onReuseSession,
+  reusingSession = false,
 }) {
   const [clientId, setClientId] = useState(() => {
     const val = initialClientId || gdriveClientId;
@@ -37,6 +49,14 @@ export function GDriveAuthForm({
   });
 
   const [copied, setCopied] = useState(false);
+  const [activeReuseSourceId, setActiveReuseSourceId] = useState(null);
+  const formBusy = connecting || switchingSyncTarget || reusingSession;
+
+  useEffect(() => {
+    if (!reusingSession) {
+      setActiveReuseSourceId(null);
+    }
+  }, [reusingSession]);
 
   useEffect(() => {
     const val = initialClientId || gdriveClientId;
@@ -118,17 +138,153 @@ export function GDriveAuthForm({
     e?.preventDefault();
     const cid = clientId.trim();
     const csec = clientSecret.trim();
-    if (!cid || !csec || connecting) return;
+    if (!cid || !csec || formBusy) return;
     try {
       localStorage.setItem(STORAGE_KEY_CID, cid);
       localStorage.setItem(STORAGE_KEY_CSEC, csec);
     } catch {}
     void window.televault?.gdrive?.saveCredentials?.(cid, csec);
     connectGDrive(cid, csec);
-  }, [clientId, clientSecret, connecting, connectGDrive]);
+  }, [clientId, clientSecret, formBusy, connectGDrive]);
+
+  const { showSelector, selectableSharedTargets } = useMemo(
+    () => resolveGDriveSyncTargetSelector(syncTargetChatId, syncTargets),
+    [syncTargetChatId, syncTargets],
+  );
+
+  const personalTarget = useMemo(
+    () => (Array.isArray(syncTargets) ? syncTargets.find((item) => item?.isPersonal) : null) || {
+      chatId: '',
+      isPersonal: true,
+      gdriveConnected: false,
+      gdriveEmail: '',
+    },
+    [syncTargets],
+  );
+
+  const targetOptions = useMemo(() => {
+    const labels = {
+      personalLabel: t('gdriveSyncTargetPersonal'),
+      readOnlyLabel: t('gdriveSyncTargetReadOnly'),
+    };
+    return [
+      { value: '', label: formatGDriveTargetOptionLabel(personalTarget, labels) },
+      ...selectableSharedTargets.map((target) => ({
+        value: target.chatId,
+        label: formatGDriveTargetOptionLabel(target, labels),
+      })),
+    ];
+  }, [personalTarget, selectableSharedTargets, t]);
+
+  const reusableSessions = useMemo(
+    () => resolveReusableGDriveSessions(syncTargetChatId, syncTargets, t('gdriveSyncTargetPersonal')),
+    [syncTargetChatId, syncTargets, t],
+  );
+
+  const isCurrentTargetReadOnly = useMemo(() => {
+    const idStr = String(syncTargetChatId || '').trim();
+    if (!idStr || !Array.isArray(syncTargets)) return false;
+    const match = syncTargets.find((item) => !item?.isPersonal && String(item?.chatId ?? '').trim() === idStr);
+    return Boolean(match && match.canWrite === false);
+  }, [syncTargetChatId, syncTargets]);
+
+  const handleReuseClick = useCallback((sourceChatId) => {
+    if (formBusy || typeof onReuseSession !== 'function') return;
+    setActiveReuseSourceId(sourceChatId);
+    void onReuseSession(sourceChatId);
+  }, [formBusy, onReuseSession]);
 
   return (
     <>
+      {showSelector && typeof onSyncTargetChange === 'function' && (
+        <div className="mx-4 mt-4 mb-2 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] p-3.5 space-y-2.5">
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-[var(--gd-text)] flex items-center gap-1.5">
+              <svg className="h-4 w-4 shrink-0 text-[var(--gd-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+              </svg>
+              <span>{t('gdriveSyncTarget')}</span>
+            </label>
+            <SettingsSelect
+              value={syncTargetChatId}
+              onChange={onSyncTargetChange}
+              disabled={formBusy}
+              options={targetOptions}
+            />
+            <p className="text-[11px] leading-relaxed text-[var(--gd-text-secondary)]">
+              {t('gdriveAuthTargetHint')}
+            </p>
+          </div>
+
+          {reusableSessions.length > 0 && (
+            <div className="rounded-xl border border-[var(--gd-primary)]/25 bg-[var(--gd-primary-light)]/50 p-3 space-y-2.5">
+              <div className="flex items-start gap-2">
+                <svg className="h-4 w-4 shrink-0 mt-0.5 text-[var(--gd-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[var(--gd-text)]">
+                    {t('gdriveReuseSessionTitle')}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--gd-text-secondary)] mt-0.5">
+                    {t('gdriveReuseSessionDesc')}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                {reusableSessions.map((session) => {
+                  const isReusingThis = reusingSession && activeReuseSourceId === session.sourceChatId;
+                  return (
+                    <div
+                      key={session.sourceChatId || '__personal__'}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface)] px-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+                          <span className="text-xs font-semibold text-[var(--gd-text)] truncate">
+                            {session.label}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0">
+                            {t('gdriveReuseSessionConnectedBadge')}
+                          </span>
+                        </div>
+                        {session.email && (
+                          <div className="text-[11px] text-[var(--gd-text-secondary)] truncate pl-3.5">
+                            {session.email}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {typeof onReuseSession === 'function' && !isCurrentTargetReadOnly && (
+                          <button
+                            type="button"
+                            disabled={formBusy}
+                            onClick={() => handleReuseClick(session.sourceChatId)}
+                            className="h-8 px-3 rounded-lg bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border border-[var(--gd-primary)]/30 hover:bg-[var(--gd-primary)]/20 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                          >
+                            {isReusingThis ? t('gdriveReusingSessionBtn') : t('gdriveReuseSessionBtn')}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={formBusy}
+                          onClick={() => onSyncTargetChange(session.sourceChatId)}
+                          className="h-8 px-2.5 rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text)] text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                        >
+                          {t('gdriveSwitchBackVaultBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       <details className="m-4 p-4 bg-gray-50 dark:bg-zinc-800 rounded-lg border border-gray-100 dark:border-zinc-700/50 text-xs">
         <summary className="cursor-pointer font-semibold text-[var(--gd-text)] select-none hover:underline">
           {t('gdriveSetupInstructionTitle')}
@@ -210,7 +366,7 @@ export function GDriveAuthForm({
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}
-          disabled={connecting}
+          disabled={formBusy}
         />
       </SettingsField>
 
@@ -227,7 +383,7 @@ export function GDriveAuthForm({
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}
-          disabled={connecting}
+          disabled={formBusy}
         />
       </SettingsField>
 
@@ -238,8 +394,9 @@ export function GDriveAuthForm({
         {(clientId || clientSecret) && (
           <button
             type="button"
+            disabled={formBusy}
             onClick={handleClearSaved}
-            className="text-gray-400 hover:text-red-500 hover:underline transition cursor-pointer text-xs ml-2 flex-shrink-0"
+            className="text-gray-400 hover:text-red-500 hover:underline transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed text-xs ml-2 flex-shrink-0"
           >
             {t('gdriveClearSavedCredentials')}
           </button>
@@ -313,7 +470,7 @@ export function GDriveAuthForm({
             type="button"
             className="gd-dialog-btn gd-dialog-btn--primary px-4 py-2 disabled:opacity-50 disabled:cursor-not-allowed transition"
             onClick={handleSubmit}
-            disabled={!clientId.trim() || !clientSecret.trim()}
+            disabled={formBusy || !clientId.trim() || !clientSecret.trim()}
           >
             {t('gdriveConnect')}
           </button>

@@ -59,6 +59,9 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
     handleTogglePause,
     syncTargetChatId,
     handleSyncTargetChange,
+    switchingSyncTarget,
+    reuseGDriveSession,
+    reusingSession,
     syncTargets,
     vaultRescanBusy,
     handleRescanSyncTargetVault,
@@ -137,6 +140,12 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
   const [showLiveScanFeed, setShowLiveScanFeed] = useState(false);
   const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
   const [lastActivitySubTab, setLastActivitySubTab] = useState('queue');
+
+  useEffect(() => {
+    if (!gdriveConnected) {
+      setShowSettingsDrawer(false);
+    }
+  }, [gdriveConnected]);
   const [headerSlotEl, setHeaderSlotEl] = useState(() =>
     typeof document !== 'undefined' ? resolveLiveGDriveHeaderSlot(null, document) : null,
   );
@@ -307,8 +316,8 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)]">
       {!gdriveConnected ? (
-        <div className="flex-1 overflow-auto p-6 flex items-center justify-center">
-          <div className="w-full max-w-xl gd-settings-card bg-[var(--gd-surface)] border border-[var(--gd-border)] rounded-2xl shadow-sm p-6">
+        <div className="flex-1 overflow-auto p-6 flex flex-col items-center">
+          <div className="w-full max-w-xl my-auto gd-settings-card bg-[var(--gd-surface)] border border-[var(--gd-border)] rounded-2xl shadow-sm p-6">
             <GDriveAuthForm
               t={t}
               initialClientId={gdriveClientId}
@@ -317,6 +326,12 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
               connecting={gdriveConnecting}
               authUrl={gdriveAuthUrl}
               cancelConnect={cancelGDriveConnect}
+              syncTargetChatId={syncTargetChatId}
+              syncTargets={syncTargets}
+              onSyncTargetChange={handleSyncTargetChange}
+              switchingSyncTarget={switchingSyncTarget}
+              onReuseSession={reuseGDriveSession}
+              reusingSession={reusingSession}
             />
           </div>
         </div>
@@ -828,6 +843,7 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
             gdriveEmail={gdriveEmail}
             syncTargetChatId={syncTargetChatId}
             handleSyncTargetChange={handleSyncTargetChange}
+            switchingSyncTarget={switchingSyncTarget}
             syncTargets={syncTargets}
             gdrivePollInterval={gdrivePollInterval}
             handlePollIntervalChange={handlePollIntervalChange}

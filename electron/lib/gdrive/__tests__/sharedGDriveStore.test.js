@@ -8,6 +8,10 @@ const { GDriveSyncService } = require('../gdriveSyncService');
 const {
   getSharedGDriveDbPath,
   hasSharedGDriveData,
+  hasGDriveAuthTokens,
+  readVaultGDriveTokens,
+  readVaultGDriveAuthSummary,
+  writeTokensToDb,
   migrateAccountGDriveToSharedDb,
   findActiveSharedGDriveVaultId,
 } = require('../sharedGDriveStore');
@@ -298,5 +302,274 @@ describe('SharedGDriveStore & GDriveSyncService handoff', () => {
 
     creatorSvc.dispose();
     creatorDb.close();
+  });
+
+  test('readVaultGDriveTokens & readVaultGDriveAuthSummary read per-vault tokens safely without creating DBs', () => {
+    assert.deepEqual(readVaultGDriveAuthSummary(tmpDir, -100777), { connected: false, email: '' });
+    assert.equal(readVaultGDriveTokens(tmpDir, -100777), null);
+    assert.equal(fs.existsSync(getSharedGDriveDbPath(tmpDir, -100777)), false);
+
+    const dbPath = getSharedGDriveDbPath(tmpDir, -100777);
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    const db = openIndexDb(dbPath);
+    assert.equal(hasGDriveAuthTokens(db), false);
+    writeTokensToDb({
+      client_id: 'cid-1',
+      client_secret: 'csec-1',
+      refresh_token: 'rt-777',
+      access_token: 'at-777',
+      expiry: '999999',
+      email: 'alice@gmail.com',
+    }, db);
+    assert.equal(hasGDriveAuthTokens(db), true);
+    db.close();
+
+    assert.deepEqual(readVaultGDriveAuthSummary(tmpDir, -100777), {
+      connected: true,
+      email: 'alice@gmail.com',
+    });
+    const tokens = readVaultGDriveTokens(tmpDir, -100777);
+    assert.equal(tokens.refresh_token, 'rt-777');
+    assert.equal(tokens.client_id, 'cid-1');
+    assert.equal(tokens.email, 'alice@gmail.com');
+
+    // Reject invalid / path-traversal vaultChatId values
+    assert.equal(readVaultGDriveTokens(tmpDir, '../evil'), null);
+    assert.equal(readVaultGDriveTokens(tmpDir, '0'), null);
+    assert.equal(readVaultGDriveTokens(tmpDir, 'NaN'), null);
+    assert.deepEqual(readVaultGDriveAuthSummary(tmpDir, '../evil'), { connected: false, email: '' });
+  });
+
+  test('switching target vault from a connected vault inherits OAuth tokens into a brand-new vault without copying subscriptions or queue', async () => {
+    const accDb = openIndexDb(path.join(tmpDir, 'acc.db'));
+    const personal = { chatId: 111, db: accDb };
+    const shared = { chatId: -100222, db: { getAll: () => [] } };
+    const svc = new GDriveSyncService({
+      db: accDb,
+      vault: personal,
+      rootUserDataPath: tmpDir,
+      getPersonalVault: () => personal,
+      resolveVault: async (cid) => (String(cid) === '-100222' ? shared : personal),
+      canWriteVault: () => true,
+    });
+    svc.startPolling = async () => {};
+
+    try {
+      await svc.waitForSyncTarget();
+      svc.db.gdriveTokenSet('client_id', 'cid-A');
+      svc.db.gdriveTokenSet('client_secret', 'csec-A');
+      svc.db.gdriveTokenSet('refresh_token', 'rt-A');
+      svc.db.gdriveTokenSet('access_token', 'at-A');
+      svc.db.gdriveTokenSet('email', 'userA@gmail.com');
+      svc.db.gdriveSubscriptionAdd({ driveId: 'sub1', drivePath: '/Books', vaultPath: '/Books', isFolder: true });
+      svc.db.gdriveSyncQueueAdd({
+        driveFileId: 'q1',
+        fileName: 'a.pdf',
+        drivePath: '/Books/a.pdf',
+        vaultPath: '/Books/a.pdf',
+        size: 10,
+        modifiedTime: '2026-01-01T00:00:00Z',
+      });
+
+      const res = await svc.setSyncTargetChatId('-100222');
+      assert.equal(res.connected, true);
+      assert.equal(res.reusedAuthEmail, 'userA@gmail.com');
+      assert.equal(svc.auth.isConnected(), true);
+      assert.equal(svc.auth.email, 'userA@gmail.com');
+      assert.equal(svc.auth.refreshToken, 'rt-A');
+      assert.equal(svc.auth.clientId, 'cid-A');
+      // Per-vault sync data stays isolated
+      assert.equal(svc.db.gdriveSubscriptionsAll().length, 0);
+      assert.equal(svc.db.gdriveSyncQueueCount(), 0);
+    } finally {
+      svc.dispose();
+      accDb.close();
+    }
+  });
+
+  test('explicitly disconnected vault does NOT silently re-inherit tokens on switch, but supports 1-click reuseAuthSessionFromVault', async () => {
+    const accDb = openIndexDb(path.join(tmpDir, 'acc2.db'));
+    const personal = { chatId: 111, db: accDb };
+    const shared = { chatId: -100333, db: { getAll: () => [] } };
+    const svc = new GDriveSyncService({
+      db: accDb,
+      vault: personal,
+      rootUserDataPath: tmpDir,
+      getPersonalVault: () => personal,
+      resolveVault: async (cid) => (String(cid) === '-100333' ? shared : personal),
+      canWriteVault: (cid) => String(cid) === '-100333',
+    });
+    svc.startPolling = async () => {};
+
+    try {
+      await svc.waitForSyncTarget();
+      // Connect personal vault
+      svc.db.gdriveTokenSet('client_id', 'cid-P');
+      svc.db.gdriveTokenSet('client_secret', 'csec-P');
+      svc.db.gdriveTokenSet('refresh_token', 'rt-P');
+      svc.db.gdriveTokenSet('email', 'personal@gmail.com');
+
+      // Switch to shared -> inherits personal session
+      await svc.setSyncTargetChatId('-100333');
+      assert.equal(svc.auth.isConnected(), true);
+
+      // Explicitly disconnect shared vault only
+      svc.disconnect();
+      assert.equal(svc.auth.isConnected(), false);
+
+      // Switch back to personal -> still connected
+      await svc.setSyncTargetChatId('');
+      assert.equal(svc.auth.isConnected(), true);
+      assert.equal(svc.auth.email, 'personal@gmail.com');
+
+      // Switch back to shared -> must stay disconnected because user explicitly disconnected it
+      const switchRes = await svc.setSyncTargetChatId('-100333');
+      assert.equal(switchRes.connected, false);
+      assert.equal(switchRes.reusedAuthEmail, null);
+      assert.equal(svc.auth.isConnected(), false);
+
+      // Explicit 1-click reuse from personal vault ('') succeeds
+      const reuseRes = await svc.reuseAuthSessionFromVault('');
+      assert.equal(reuseRes.ok, true);
+      assert.equal(reuseRes.email, 'personal@gmail.com');
+      assert.equal(svc.auth.isConnected(), true);
+      assert.equal(svc.auth.refreshToken, 'rt-P');
+
+      // Rejects reusing from an unauthorized/read-only vault
+      const denied = await svc.reuseAuthSessionFromVault('-100999');
+      assert.equal(denied.ok, false);
+      assert.match(String(denied.error), /read-only/i);
+    } finally {
+      svc.dispose();
+      accDb.close();
+    }
+  });
+
+  test('reuseAuthSessionFromVault clears stale subscriptions/manifest/cache when reusing a different Google account email', async () => {
+    const accDb = openIndexDb(path.join(tmpDir, 'acc3.db'));
+    const personal = { chatId: 111, db: accDb };
+    const shared = { chatId: -100444, db: { getAll: () => [] } };
+    const svc = new GDriveSyncService({
+      db: accDb,
+      vault: personal,
+      rootUserDataPath: tmpDir,
+      getPersonalVault: () => personal,
+      resolveVault: async (cid) => (String(cid) === '-100444' ? shared : personal),
+      canWriteVault: () => true,
+    });
+    svc.startPolling = async () => {};
+
+    try {
+      await svc.waitForSyncTarget();
+      // Personal vault connected as accountB
+      svc.db.gdriveTokenSet('client_id', 'cid-B');
+      svc.db.gdriveTokenSet('client_secret', 'csec-B');
+      svc.db.gdriveTokenSet('refresh_token', 'rt-B');
+      svc.db.gdriveTokenSet('email', 'accountB@gmail.com');
+
+      // Prepare shared vault previously synced with accountA and disconnected
+      await svc.setSyncTargetChatId('-100444');
+      svc.db.gdriveStateSet('last_connected_email', 'accountA@gmail.com');
+      svc.db.gdriveSubscriptionAdd({ driveId: 'old-sub', drivePath: '/Old', vaultPath: '/Old', isFolder: true });
+      svc.db.gdriveManifestUpsert({
+        driveFileId: 'old-file',
+        drivePath: '/Old/a.txt',
+        vaultPath: '/Old/a.txt',
+        sha256: 's1',
+        size: 10,
+        driveModifiedTime: '2026-01-01T00:00:00Z',
+      });
+      svc.db.gdriveSyncQueueAdd({
+        driveFileId: 'old-q1',
+        fileName: 'old.txt',
+        drivePath: '/Old/old.txt',
+        vaultPath: '/Old/old.txt',
+        size: 20,
+        modifiedTime: '2026-01-01T00:00:00Z',
+      });
+      svc.db.gdriveSyncErrorAdd({
+        driveFileId: 'old-e1',
+        fileName: 'err.txt',
+        drivePath: '/Old/err.txt',
+        vaultPath: '/Old/err.txt',
+        size: 30,
+        modifiedTime: '2026-01-01T00:00:00Z',
+        errorMessage: '404',
+      });
+      svc.db.gdriveStateSet('changes_page_token', 'cursor-accountA');
+      svc.syncedCount = 5;
+      svc.pendingCount = 2;
+      svc.disconnect();
+      // Re-seed queue/errors/cursor to verify cross-account cleanup clears them even if present
+      svc.db.gdriveSyncQueueAdd({
+        driveFileId: 'stale-q',
+        fileName: 'stale.txt',
+        drivePath: '/Old/stale.txt',
+        vaultPath: '/Old/stale.txt',
+        size: 20,
+        modifiedTime: '2026-01-01T00:00:00Z',
+      });
+      svc.db.gdriveSyncErrorAdd({
+        driveFileId: 'stale-e',
+        fileName: 'stale-err.txt',
+        drivePath: '/Old/stale-err.txt',
+        vaultPath: '/Old/stale-err.txt',
+        size: 20,
+        modifiedTime: '2026-01-01T00:00:00Z',
+        errorMessage: 'stale',
+      });
+      svc.db.gdriveStateSet('changes_page_token', 'stale-cursor-A');
+
+      // Simulate an in-flight OAuth flow that must be cancelled on reuse
+      let oauthCancelled = false;
+      svc.auth._active_authorization = true;
+      svc.auth.cancelAuthorization = () => {
+        oauthCancelled = true;
+        svc.auth._active_authorization = false;
+      };
+      const prevGen = svc._lifecycleGeneration;
+
+      const res = await svc.reuseAuthSessionFromVault('');
+      assert.equal(res.ok, true);
+      assert.equal(res.email, 'accountB@gmail.com');
+      assert.equal(oauthCancelled, true);
+      assert.equal(svc._lifecycleGeneration, prevGen + 1);
+      assert.equal(svc.db.gdriveSubscriptionsAll().length, 0);
+      assert.equal(svc.db.gdriveManifestAll().length, 0);
+      assert.equal(svc.db.gdriveSyncQueueCount(), 0);
+      assert.equal(svc.db.gdriveSyncErrorsAll().length, 0);
+      assert.equal(svc.db.gdriveStateGet('changes_page_token'), '');
+      assert.equal(svc.syncedCount, 0);
+      assert.equal(svc.pendingCount, 0);
+      assert.equal(svc.db.gdriveStateGet('last_connected_email'), 'accountb@gmail.com');
+    } finally {
+      svc.dispose();
+      accDb.close();
+    }
+  });
+
+  test('reuseAuthSessionFromVault rejects writing when active target fell back or is read-only', async () => {
+    const accDb = openIndexDb(path.join(tmpDir, 'acc4.db'));
+    accDb.gdriveStateSet('sync_target_chat_id', '-100888');
+    const personal = { chatId: 111, db: accDb };
+    const svc = new GDriveSyncService({
+      db: accDb,
+      vault: personal,
+      rootUserDataPath: tmpDir,
+      getPersonalVault: () => personal,
+      resolveVault: async () => { throw new Error('offline'); },
+      canWriteVault: () => false,
+    });
+
+    try {
+      await svc.waitForSyncTarget();
+      // Fell back to personal DB, while saved target is read-only -100888
+      const res = await svc.reuseAuthSessionFromVault('');
+      assert.equal(res.ok, false);
+      assert.match(String(res.error), /read-only|unavailable/i);
+    } finally {
+      svc.dispose();
+      accDb.close();
+    }
   });
 });

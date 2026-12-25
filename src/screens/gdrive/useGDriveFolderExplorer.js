@@ -2,6 +2,20 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useToast } from '../../context/ToastContext';
 import { useI18n } from '../../context/I18nContext';
 
+const INITIAL_SUMMARY = {
+  totalFiles: 0,
+  totalFolders: 0,
+  syncedCount: 0,
+  pendingCount: 0,
+  queuedCount: 0,
+  errorCount: 0,
+  skippedCount: 0,
+  trashedCount: 0,
+  totalSizeBytes: 0,
+  syncedSizeBytes: 0,
+  lastFullScanAt: null,
+};
+
 /**
  * Hook that manages state for the Folder Tree + Detail Panel UI.
  *
@@ -9,7 +23,7 @@ import { useI18n } from '../../context/I18nContext';
  * - Detail panel: files/subfolders of selected folder with pagination, search, filter
  * - Actions: sync folder, sync folder + subfolders, export CSV
  */
-export function useGDriveFolderExplorer({ gdriveConnected } = {}) {
+export function useGDriveFolderExplorer({ gdriveConnected, syncTargetChatId = '' } = {}) {
   const { showToast } = useToast();
   const { t } = useI18n();
 
@@ -86,19 +100,7 @@ export function useGDriveFolderExplorer({ gdriveConnected } = {}) {
   }, []);
 
   // ── Summary (reuse existing summary hook logic) ──
-  const [summary, setSummary] = useState({
-    totalFiles: 0,
-    totalFolders: 0,
-    syncedCount: 0,
-    pendingCount: 0,
-    queuedCount: 0,
-    errorCount: 0,
-    skippedCount: 0,
-    trashedCount: 0,
-    totalSizeBytes: 0,
-    syncedSizeBytes: 0,
-    lastFullScanAt: null,
-  });
+  const [summary, setSummary] = useState(INITIAL_SUMMARY);
 
   // ── Action State ──
   const [actionBusyId, setActionBusyId] = useState(null);
@@ -138,16 +140,54 @@ export function useGDriveFolderExplorer({ gdriveConnected } = {}) {
     return [];
   }, [hideIgnored]);
 
-  // Load root-level folders on init
+  // Load root-level folders on init or when sync target vault changes
+  const prevTargetRef = useRef(syncTargetChatId);
   useEffect(() => {
-    if (!gdriveConnected) return;
+    if (prevTargetRef.current !== syncTargetChatId) {
+      prevTargetRef.current = syncTargetChatId;
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+      if (treeSearchTimerRef.current) {
+        clearTimeout(treeSearchTimerRef.current);
+        treeSearchTimerRef.current = null;
+      }
+      setTreeData({});
+      setExpandedFolders(new Set(['root']));
+      setSelectedFolderId('root');
+      setSelectedFolderPath([{ id: 'root', name: t('gdriveMyDrive') }]);
+      setPage(1);
+      setSearch('');
+      setDebouncedSearch('');
+      setTreeSearch('');
+      setTreeSearchResults([]);
+      setItems([]);
+      setTotal(0);
+      setSummary(INITIAL_SUMMARY);
+    }
+  }, [syncTargetChatId, t]);
+
+  useEffect(() => () => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    if (treeSearchTimerRef.current) clearTimeout(treeSearchTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!gdriveConnected) return undefined;
+    let cancelled = false;
     (async () => {
       setTreeLoading(true);
       const folders = await fetchFolderChildren('root');
-      setTreeData((prev) => ({ ...prev, root: folders }));
-      setTreeLoading(false);
+      if (!cancelled) {
+        setTreeData((prev) => ({ ...prev, root: folders }));
+        setTreeLoading(false);
+      }
     })();
-  }, [gdriveConnected, fetchFolderChildren]);
+    return () => {
+      cancelled = true;
+    };
+  }, [gdriveConnected, syncTargetChatId, fetchFolderChildren]);
 
   // ── Toggle Folder Expand ──
   const toggleFolder = useCallback(async (folderId) => {
@@ -286,7 +326,7 @@ export function useGDriveFolderExplorer({ gdriveConnected } = {}) {
 
   useEffect(() => {
     if (gdriveConnected) fetchDetail();
-  }, [gdriveConnected, fetchDetail]);
+  }, [gdriveConnected, syncTargetChatId, fetchDetail]);
 
   // ── Fetch Summary ──
   const fetchSummary = useCallback(async () => {
@@ -301,7 +341,7 @@ export function useGDriveFolderExplorer({ gdriveConnected } = {}) {
 
   useEffect(() => {
     if (gdriveConnected) fetchSummary();
-  }, [gdriveConnected, fetchSummary]);
+  }, [gdriveConnected, syncTargetChatId, fetchSummary]);
 
   // Ref to always have latest expanded folders without recreating refreshTreeStats
   const expandedFoldersRef = useRef(expandedFolders);

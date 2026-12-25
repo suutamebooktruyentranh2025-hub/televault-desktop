@@ -223,6 +223,7 @@ contextBridge.exposeInMainWorld('televault', {
     removeHistoryBatch: (driveFileIds) => ipcRenderer.invoke('gdrive:removeHistoryBatch', { driveFileIds }),
     getSyncTargets: () => ipcRenderer.invoke('gdrive:getSyncTargets'),
     setSyncTarget: (chatId) => ipcRenderer.invoke('gdrive:setSyncTarget', { chatId }),
+    reuseSession: (sourceChatId) => ipcRenderer.invoke('gdrive:reuseSession', { sourceChatId }),
     clearLastError: () => ipcRenderer.invoke('gdrive:clearLastError'),
     rescanSyncTargetVault: () => ipcRenderer.invoke('gdrive:rescanSyncTargetVault'),
     cancelRescanVault: () => ipcRenderer.invoke('gdrive:cancelRescanVault'),

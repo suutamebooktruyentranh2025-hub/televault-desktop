@@ -52,6 +52,12 @@ export function SettingsSelect({
   const alignClass = menuAlign === 'right' ? 'gd-settings-select-menu--right' : '';
   const placementClass = menuPlacement === 'top' ? 'gd-settings-select-menu--top' : '';
 
+  function handleTruncationTooltip(event, text) {
+    const el = event.currentTarget;
+    const isOverflowing = el.scrollWidth > el.clientWidth;
+    el.title = isOverflowing ? String(text ?? '') : '';
+  }
+
   return (
     <div
       ref={wrapRef}
@@ -67,7 +73,10 @@ export function SettingsSelect({
         aria-haspopup="listbox"
         onClick={() => !disabled && setOpen((v) => !v)}
       >
-        <span className="gd-settings-select-trigger-label">
+        <span
+          className="gd-settings-select-trigger-label"
+          onMouseEnter={(e) => handleTruncationTooltip(e, selected ? selected.label : String(value ?? ''))}
+        >
           {selected ? selected.label : String(value ?? '')}
         </span>
         {open ? (
@@ -92,7 +101,12 @@ export function SettingsSelect({
                 <span className="gd-settings-select-check-slot">
                   {isSelected ? <IconCheck className="gd-settings-select-check" /> : null}
                 </span>
-                <span className="whitespace-nowrap">{opt.label}</span>
+                <span
+                  className="gd-settings-select-option-label"
+                  onMouseEnter={(e) => handleTruncationTooltip(e, opt.label)}
+                >
+                  {opt.label}
+                </span>
               </button>
             );
           })}

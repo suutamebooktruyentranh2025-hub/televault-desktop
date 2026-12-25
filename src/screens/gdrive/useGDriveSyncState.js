@@ -5,7 +5,10 @@ import { useToast } from '../../context/ToastContext';
 import { formatVaultEditError } from '../../utils/vaultEditError';
 import { retryGDriveErrorsSequentially } from '../../utils/retryGDriveErrors';
 import { reconcileSelection } from '../../utils/gdriveSelection';
-import { resolvePreScanRepairAction } from '../../utils/gdriveWorkspaceState';
+import {
+  resolvePreScanRepairAction,
+  resolveGDriveTargetLabel,
+} from '../../utils/gdriveWorkspaceState';
 import { useGDriveFolderExplorer } from './useGDriveFolderExplorer';
 
 export function useGDriveSyncState() {
@@ -15,7 +18,8 @@ export function useGDriveSyncState() {
 
   const [initialLoading, setInitialLoading] = useState(true);
   const [gdriveConnected, setGdriveConnected] = useState(false);
-  const folderExplorer = useGDriveFolderExplorer({ gdriveConnected });
+  const [syncTargetChatId, setSyncTargetChatId] = useState('');
+  const folderExplorer = useGDriveFolderExplorer({ gdriveConnected, syncTargetChatId });
   const [gdriveEmail, setGdriveEmail] = useState('');
   const [gdriveClientId, setGdriveClientId] = useState('');
   const [gdriveClientSecret, setGdriveClientSecret] = useState('');
@@ -45,9 +49,10 @@ export function useGDriveSyncState() {
   const [gdriveTempDir, setGdriveTempDir] = useState('');
   const [gdriveConflictPolicy, setGdriveConflictPolicy] = useState('skip');
   const [autoSyncAfterScan, setAutoSyncAfterScan] = useState(true);
-  const [syncTargetChatId, setSyncTargetChatId] = useState('');
   const [isSharedSyncStore, setIsSharedSyncStore] = useState(false);
   const [syncTargets, setSyncTargets] = useState([]);
+  const [reusingSession, setReusingSession] = useState(false);
+  const [switchingSyncTarget, setSwitchingSyncTarget] = useState(false);
   const [vaultRescanBusy, setVaultRescanBusy] = useState(false);
   const [rescanProgress, setRescanProgress] = useState(0);
 
@@ -90,6 +95,7 @@ export function useGDriveSyncState() {
   const lastSelectedHistoryRef = useRef(null);
   const prevScanPhaseRef = useRef(null);
   const scanActiveRef = useRef(false);
+  const lastTargetsAuthKeyRef = useRef(null);
 
   const load = useCallback(async () => {
     try {
@@ -129,6 +135,7 @@ export function useGDriveSyncState() {
         if (gdStatus.clientId !== undefined) setGdriveClientId(gdStatus.clientId || '');
         if (gdStatus.clientSecret !== undefined) setGdriveClientSecret(gdStatus.clientSecret || '');
         if (gdStatus.authUrl !== undefined) setGdriveAuthUrl(gdStatus.authUrl || null);
+        lastTargetsAuthKeyRef.current = `${Boolean(gdStatus.connected)}|${gdStatus.email || ''}|${gdStatus.syncTargetChatId || ''}`;
       }
       const targetsRes = await window.televault?.gdrive?.getSyncTargets?.();
       if (targetsRes?.ok) {
@@ -211,7 +218,11 @@ export function useGDriveSyncState() {
           }
         }
       }
-      if (!snapshot?.scanPhase) {
+      const nextTargetsAuthKey = snapshot
+        ? `${Boolean(snapshot.connected)}|${snapshot.email || ''}|${snapshot.syncTargetChatId || ''}`
+        : null;
+      if (!snapshot?.scanPhase && nextTargetsAuthKey && nextTargetsAuthKey !== lastTargetsAuthKeyRef.current) {
+        lastTargetsAuthKeyRef.current = nextTargetsAuthKey;
         void window.televault?.gdrive?.getSyncTargets?.().then((targetsRes) => {
           if (targetsRes?.ok) {
             setSyncTargets(targetsRes.targets || []);
@@ -348,11 +359,56 @@ export function useGDriveSyncState() {
   }
 
   async function handleSyncTargetChange(chatId) {
-    setSyncTargetChatId(chatId);
-    const save_result = await window.televault?.gdrive?.setSyncTarget?.(chatId);
-    if (!save_result?.ok) {
-      showToast(save_result?.error || t('gdriveSyncTargetSaveError'), { variant: 'error' });
+    if (switchingSyncTarget || reusingSession) return;
+    setSwitchingSyncTarget(true);
+    try {
+      const save_result = await window.televault?.gdrive?.setSyncTarget?.(chatId);
+      if (!save_result?.ok) {
+        showToast(save_result?.error || t('gdriveSyncTargetSaveError'), { variant: 'error' });
+        await load();
+        return;
+      }
+      setSyncTargetChatId(save_result.syncTargetChatId ?? chatId);
+      const targetLabel = resolveGDriveTargetLabel(chatId, syncTargets, t('gdriveSyncTargetPersonal'));
+      if (save_result.reusedAuthEmail != null) {
+        const msg = save_result.reusedAuthEmail
+          ? t('gdriveSyncTargetSwitchedReusedAuth', { target: targetLabel, email: save_result.reusedAuthEmail })
+          : t('gdriveSyncTargetSwitchedReusedAuthNoEmail', { target: targetLabel });
+        showToast(msg, { variant: 'success' });
+      } else if (save_result.connected) {
+        showToast(t('gdriveSyncTargetSwitched', { target: targetLabel }), { variant: 'success' });
+      }
       await load();
+    } catch (err) {
+      showToast(String(err?.message || err) || t('gdriveSyncTargetSaveError'), { variant: 'error' });
+      await load();
+    } finally {
+      setSwitchingSyncTarget(false);
+    }
+  }
+
+  async function reuseGDriveSession(sourceChatId) {
+    if (reusingSession || switchingSyncTarget) return { ok: false };
+    setReusingSession(true);
+    try {
+      const res = await window.televault?.gdrive?.reuseSession?.(sourceChatId);
+      if (!res?.ok) {
+        showToast(res?.error || t('gdriveReuseSessionError'), { variant: 'error' });
+        await load();
+        return res || { ok: false };
+      }
+      const msg = res.email
+        ? t('gdriveReuseSessionSuccess', { email: res.email })
+        : t('gdriveReuseSessionSuccessNoEmail');
+      showToast(msg, { variant: 'success' });
+      await load();
+      return res;
+    } catch (err) {
+      showToast(String(err?.message || err) || t('gdriveReuseSessionError'), { variant: 'error' });
+      await load();
+      return { ok: false, error: String(err?.message || err) };
+    } finally {
+      setReusingSession(false);
     }
   }
 
@@ -860,6 +916,9 @@ export function useGDriveSyncState() {
     handlePollIntervalChange,
     handleConflictPolicyChange,
     handleSyncTargetChange,
+    switchingSyncTarget,
+    reuseGDriveSession,
+    reusingSession,
     handleRescanSyncTargetVault,
     handleCancelRescanVault,
     rescanProgress,

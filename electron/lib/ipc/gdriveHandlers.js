@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { isInTrash } = require('@televault/core');
 const { planRepairs, applyRepairs } = require('../gdrive/pathRepair');
+const { readVaultGDriveAuthSummary } = require('../gdrive/sharedGDriveStore');
 const { broadcastVaultChanged } = require('./vault/vaultShared');
 const { createHash } = require('node:crypto');
 const { safeBroadcast } = require('./vaultHandlers');
@@ -512,12 +513,53 @@ function registerGDriveHandlers(ipcMain, ctx) {
 
   ipcMain.handle('gdrive:getSyncTargets', async () => {
     const personalChatId = ctx.getPersonalVaultChatId?.() ?? null;
+    const svc = ctx.getGDriveSyncService();
+    await svc?.waitForSyncTarget?.();
+    const rootUserDataPath = ctx.getRootUserDataPath?.() || svc?.rootUserDataPath || null;
+    const selectedChatId = svc ? svc.getSyncTargetChatId() : '';
+
+    const resolveTargetAuth = ({ chatId, effectiveChatId, canWrite }) => {
+      if (canWrite === false) {
+        return { gdriveConnected: false, gdriveEmail: '' };
+      }
+      if (svc) {
+        if (effectiveChatId && svc._sharedDbChatId && String(svc._sharedDbChatId) === String(effectiveChatId)) {
+          return {
+            gdriveConnected: Boolean(svc.auth?.isConnected?.()),
+            gdriveEmail: svc.auth?.email || '',
+          };
+        }
+        if (!svc._sharedDbChatId && String(chatId || '') === String(selectedChatId || '')) {
+          return {
+            gdriveConnected: Boolean(svc.auth?.isConnected?.()),
+            gdriveEmail: svc.auth?.email || '',
+          };
+        }
+      }
+      if (rootUserDataPath && effectiveChatId) {
+        const summary = readVaultGDriveAuthSummary(rootUserDataPath, effectiveChatId);
+        return {
+          gdriveConnected: Boolean(summary.connected),
+          gdriveEmail: summary.email || '',
+        };
+      }
+      return { gdriveConnected: false, gdriveEmail: '' };
+    };
+
+    const personalEffectiveChatId = personalChatId != null && personalChatId !== '' ? String(personalChatId) : '';
+    const personalAuth = resolveTargetAuth({
+      chatId: '',
+      effectiveChatId: personalEffectiveChatId,
+      canWrite: true,
+    });
     const targets = [{
       chatId: '',
       label: 'personal',
       titleKey: 'gdriveSyncTargetPersonal',
       isPersonal: true,
       personalChatId,
+      canWrite: true,
+      ...personalAuth,
     }];
     const mgr = ctx.getSharedVaults?.();
     if (mgr) {
@@ -531,21 +573,28 @@ function registerGDriveHandlers(ipcMain, ctx) {
       for (const vault_item of mgr.getDiscoveredVaults()) {
         // Never offer the personal vault as a "shared" duplicate.
         if (personalChatId != null && Number(vault_item.chatId) === Number(personalChatId)) continue;
+        const canWrite = vault_item.canWrite !== false;
+        const sharedChatIdStr = String(vault_item.chatId);
+        const sharedAuth = resolveTargetAuth({
+          chatId: sharedChatIdStr,
+          effectiveChatId: sharedChatIdStr,
+          canWrite,
+        });
         targets.push({
-          chatId: String(vault_item.chatId),
-          label: vault_item.title || String(vault_item.chatId),
+          chatId: sharedChatIdStr,
+          label: vault_item.title || sharedChatIdStr,
           titleKey: null,
           isPersonal: false,
           personalChatId: null,
-          canWrite: vault_item.canWrite !== false,
+          canWrite,
+          ...sharedAuth,
         });
       }
     }
-    const svc = ctx.getGDriveSyncService();
     return {
       ok: true,
       targets,
-      selectedChatId: svc ? svc.getSyncTargetChatId() : '',
+      selectedChatId,
     };
   });
 
@@ -553,11 +602,32 @@ function registerGDriveHandlers(ipcMain, ctx) {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'Service not available' };
     try {
-      await svc.setSyncTargetChatId(chatId == null || chatId === '' ? null : chatId);
-      broadcastGDriveChanged();
-      return { ok: true, syncTargetChatId: svc.getSyncTargetChatId() };
+      const switchRes = await svc.setSyncTargetChatId(chatId == null || chatId === '' ? null : chatId);
+      broadcastGDriveChanged(true);
+      return {
+        ok: true,
+        syncTargetChatId: svc.getSyncTargetChatId(),
+        connected: switchRes?.connected ?? Boolean(svc.auth?.isConnected?.()),
+        reusedAuthEmail: switchRes?.reusedAuthEmail ?? null,
+      };
     } catch (e) {
-      broadcastGDriveChanged();
+      broadcastGDriveChanged(true);
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+
+  ipcMain.handle('gdrive:reuseSession', async (_evt, { sourceChatId } = {}) => {
+    const svc = ctx.getGDriveSyncService();
+    if (!svc) return { ok: false, error: 'Service not available' };
+    try {
+      const res = await svc.reuseAuthSessionFromVault(sourceChatId);
+      if (res?.ok) {
+        svc.startPolling?.().catch((err) => console.error('[gdrive startPolling failed]', err));
+      }
+      broadcastGDriveChanged(true);
+      return res;
+    } catch (e) {
+      broadcastGDriveChanged(true);
       return { ok: false, error: String(e.message || e) };
     }
   });

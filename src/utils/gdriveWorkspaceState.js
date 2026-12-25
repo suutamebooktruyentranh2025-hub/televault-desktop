@@ -171,6 +171,56 @@ export function resolveGDriveSyncTargetSelector(syncTargetChatId, syncTargets) {
 }
 
 /**
+ * Return other accessible (personal or writable shared) sync targets that
+ * already have a connected Google Drive session and can be reused on the
+ * disconnected auth screen without repeating OAuth.
+ *
+ * @param {string | number | null | undefined} syncTargetChatId
+ * @param {Array<{ chatId?: string | number, isPersonal?: boolean, label?: string, canWrite?: boolean, gdriveConnected?: boolean, gdriveEmail?: string }>} syncTargets
+ * @param {string} personalLabel
+ * @returns {Array<{ sourceChatId: string, label: string, email: string, isPersonal: boolean }>}
+ */
+export function resolveReusableGDriveSessions(syncTargetChatId, syncTargets, personalLabel) {
+  const currentId = syncTargetChatId == null ? '' : String(syncTargetChatId).trim();
+  const list = Array.isArray(syncTargets) ? syncTargets : [];
+  const sessions = [];
+  for (const target of list) {
+    if (!target || !target.gdriveConnected) continue;
+    if (!target.isPersonal && target.canWrite === false) continue;
+    const sourceChatId = target.isPersonal ? '' : String(target.chatId ?? '').trim();
+    if (sourceChatId === currentId) continue;
+    if (target.isPersonal && target.personalChatId != null && String(target.personalChatId).trim() === currentId) {
+      continue;
+    }
+    sessions.push({
+      sourceChatId,
+      label: target.isPersonal ? personalLabel : (target.label || sourceChatId),
+      email: String(target.gdriveEmail || '').trim(),
+      isPersonal: Boolean(target.isPersonal),
+    });
+  }
+  return sessions;
+}
+
+/**
+ * Format a sync destination vault dropdown option label, appending read-only
+ * state when applicable without redundant email suffixes.
+ *
+ * @param {{ chatId?: string | number, isPersonal?: boolean, label?: string, canWrite?: boolean }} target
+ * @param {{ personalLabel: string, readOnlyLabel: string }} labels
+ * @returns {string}
+ */
+export function formatGDriveTargetOptionLabel(target, { personalLabel, readOnlyLabel }) {
+  const baseLabel = target?.isPersonal
+    ? personalLabel
+    : (target?.label || String(target?.chatId ?? ''));
+  if (!target?.isPersonal && target?.canWrite === false) {
+    return `${baseLabel} (${readOnlyLabel})`;
+  }
+  return baseLabel;
+}
+
+/**
  * Compute sync progress percentage without falsely rounding up to 100% while
  * files are still pending, active, or less than totalCount.
  *

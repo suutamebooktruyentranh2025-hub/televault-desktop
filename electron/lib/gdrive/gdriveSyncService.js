@@ -4,6 +4,10 @@ const { openIndexDb } = require('../db/indexDb');
 const {
   getSharedGDriveDbPath,
   hasSharedGDriveData,
+  hasGDriveAuthTokens,
+  copyTokens,
+  writeTokensToDb,
+  readVaultGDriveTokens,
   migrateAccountGDriveToSharedDb,
   findActiveSharedGDriveVaultId,
 } = require('./sharedGDriveStore');
@@ -221,16 +225,36 @@ class GDriveSyncService {
     return personalChatId != null && String(personalChatId) === normalized;
   }
 
-  _switchActiveDb(targetChatId, nextVault) {
+  _clearDbAccountSyncData(targetDb) {
+    if (!targetDb) return;
+    if (typeof targetDb.gdriveSubscriptionsAll === 'function') {
+      for (const sub of targetDb.gdriveSubscriptionsAll()) {
+        targetDb.gdriveSubscriptionRemove?.(sub.driveId);
+      }
+    }
+    targetDb.gdriveManifestClear?.();
+    if (typeof targetDb.gdriveCacheNodesClear === 'function') {
+      targetDb.gdriveCacheNodesClear();
+    }
+    targetDb.gdriveSyncQueueClear?.();
+    targetDb.gdriveSyncErrorsClear?.();
+    targetDb.gdriveStateSet?.('changes_page_token', '');
+  }
+
+  _switchActiveDb(targetChatId, nextVault, { inheritAuthFromCurrent = false } = {}) {
     if (!this._isPersonalTarget(targetChatId) && !this._canWriteTarget(targetChatId)) {
       throw new Error('Shared vault is read-only for this account');
     }
 
     const effectiveChatId = this.rootUserDataPath ? this._resolveEffectiveVaultChatId(targetChatId) : null;
-    if (nextVault === this.vault && (this._sharedDbChatId || null) === (effectiveChatId || null)) return;
+    if (nextVault === this.vault && (this._sharedDbChatId || null) === (effectiveChatId || null)) {
+      return { reusedAuthEmail: null };
+    }
 
     const accountDb = this._getAccountDb();
+    const prevDb = this.db;
     let nextSharedDb = this._sharedDb;
+    let reusedAuthEmail = null;
     if (effectiveChatId !== this._sharedDbChatId) {
       nextSharedDb = null;
       if (effectiveChatId) {
@@ -249,6 +273,27 @@ class GDriveSyncService {
                 nextSharedDb.gdriveStateSet(key, previous);
               }
             }
+          }
+          if (
+            inheritAuthFromCurrent &&
+            prevDb &&
+            prevDb !== nextSharedDb &&
+            hasGDriveAuthTokens(prevDb) &&
+            !hasGDriveAuthTokens(nextSharedDb) &&
+            nextSharedDb.gdriveStateGet?.('auth_disconnected') !== '1'
+          ) {
+            copyTokens(prevDb, nextSharedDb);
+            const rawEmail = (prevDb.gdriveTokenGet?.('email') || '').trim();
+            const normalizedEmail = rawEmail.toLowerCase();
+            if (normalizedEmail) {
+              const destLastEmail = (nextSharedDb.gdriveStateGet?.('last_connected_email', '') || '').trim().toLowerCase();
+              if (destLastEmail && destLastEmail !== normalizedEmail) {
+                this._clearDbAccountSyncData(nextSharedDb);
+              }
+              nextSharedDb.gdriveStateSet?.('last_connected_email', normalizedEmail);
+            }
+            nextSharedDb.gdriveStateSet?.('auth_disconnected', '0');
+            reusedAuthEmail = rawEmail;
           }
         } catch (err) {
           nextSharedDb.close();
@@ -288,6 +333,7 @@ class GDriveSyncService {
     this.vault = nextVault;
     this.auth?.setDb?.(this.db);
     this._refreshStateFromActiveDb();
+    return { reusedAuthEmail };
   }
 
   _resumeTargetQueue() {
@@ -312,12 +358,13 @@ class GDriveSyncService {
   async _setSyncTargetChatId(chatId) {
     const accountDb = this._getAccountDb();
     const normalized = chatId == null || chatId === '' ? '' : String(chatId);
+    let switchInfo = { reusedAuthEmail: null };
     try {
       if (this._disposed) throw new Error('Google Drive session closed');
       const next_vault = await this.resolveVault(normalized || null);
       if (this._disposed) throw new Error('Google Drive session closed');
       if (!next_vault) throw new Error('Vault target unavailable');
-      this._switchActiveDb(normalized, next_vault);
+      switchInfo = this._switchActiveDb(normalized, next_vault, { inheritAuthFromCurrent: true }) || { reusedAuthEmail: null };
       accountDb?.gdriveStateSet?.('sync_target_chat_id', normalized);
       accountDb?.gdriveStateSet?.('sync_target_explicit', '1');
       this.lastError = null;
@@ -331,6 +378,99 @@ class GDriveSyncService {
       throw e;
     }
     if (typeof this.onChange === 'function') this.onChange();
+    return {
+      syncTargetChatId: this.getSyncTargetChatId(),
+      connected: Boolean(this.auth?.isConnected?.()),
+      reusedAuthEmail: switchInfo.reusedAuthEmail,
+    };
+  }
+
+  /**
+   * Copy an active Google Drive OAuth session from another accessible (personal or
+   * writable shared) vault into the currently active target vault DB.
+   * Serialized on `_targetSwitch` to prevent races with target switching or OAuth.
+   *
+   * @param {string | number | null | undefined} sourceChatId empty/null = personal vault
+   * @returns {Promise<{ ok: boolean, email?: string, error?: string }>}
+   */
+  reuseAuthSessionFromVault(sourceChatId) {
+    const previous = this._targetSwitch || this._syncTargetReady;
+    const operation = Promise.resolve(previous).then(() => this._reuseAuthSessionFromVault(sourceChatId));
+    this._targetSwitch = operation.catch(() => {});
+    return operation;
+  }
+
+  async _reuseAuthSessionFromVault(sourceChatId) {
+    if (this._disposed) return { ok: false, error: 'Google Drive session closed' };
+
+    const currentTarget = this.getSyncTargetChatId();
+    if (!this._isPersonalTarget(currentTarget) && !this._canWriteTarget(currentTarget)) {
+      return { ok: false, error: 'Shared vault is read-only for this account' };
+    }
+    if (this.rootUserDataPath) {
+      const expectedEffectiveChatId = this._resolveEffectiveVaultChatId(currentTarget) || null;
+      if ((this._sharedDbChatId || null) !== expectedEffectiveChatId) {
+        return { ok: false, error: 'Vault target unavailable' };
+      }
+    }
+
+    const normalizedSource = sourceChatId == null || sourceChatId === '' ? '' : String(sourceChatId);
+    if (!this._isPersonalTarget(normalizedSource) && !this._canWriteTarget(normalizedSource)) {
+      return { ok: false, error: 'Shared vault is read-only for this account' };
+    }
+
+    const sourceEffectiveChatId = this.rootUserDataPath
+      ? this._resolveEffectiveVaultChatId(normalizedSource)
+      : null;
+
+    if (!this.rootUserDataPath || !sourceEffectiveChatId) {
+      if (this.auth?.isConnected?.()) {
+        return { ok: true, email: this.auth.email || '' };
+      }
+      return { ok: false, error: 'No active Google Drive session found in source vault' };
+    }
+
+    if (sourceEffectiveChatId === this._sharedDbChatId) {
+      if (this.auth?.isConnected?.()) {
+        return { ok: true, email: this.auth.email || '' };
+      }
+      return { ok: false, error: 'No active Google Drive session found in source vault' };
+    }
+
+    const tokens = readVaultGDriveTokens(this.rootUserDataPath, sourceEffectiveChatId);
+    if (!tokens || (!tokens.refresh_token && !tokens.access_token)) {
+      return { ok: false, error: 'No active Google Drive session found in source vault' };
+    }
+
+    // Invalidate any in-flight OAuth flow or poll before writing reused tokens
+    this._lifecycleGeneration = (this._lifecycleGeneration || 0) + 1;
+    if (this.auth?._active_authorization && typeof this.auth.cancelAuthorization === 'function') {
+      this.auth.cancelAuthorization('Áp dụng phiên Google Drive có sẵn');
+    }
+
+    const rawEmail = (tokens.email || '').trim();
+    const newEmail = rawEmail.toLowerCase();
+    const lastEmail = (this.db?.gdriveStateGet?.('last_connected_email', '') || '').trim().toLowerCase();
+
+    writeTokensToDb(tokens, this.db);
+
+    if (lastEmail && newEmail && lastEmail !== newEmail) {
+      console.log(`[GDriveSyncService] Reused Google account switched from ${lastEmail} to ${newEmail}. Clearing subscriptions & manifest.`);
+      this._clearDbAccountSyncData(this.db);
+      this.totalCount = 0;
+      this.lastSyncAt = null;
+    }
+    if (newEmail && typeof this.db?.gdriveStateSet === 'function') {
+      this.db.gdriveStateSet('last_connected_email', newEmail);
+    }
+    this.db?.gdriveStateSet?.('auth_disconnected', '0');
+
+    this.lastError = null;
+    this._refreshStateFromActiveDb();
+    this._resumeTargetQueue();
+    if (typeof this.onChange === 'function') this.onChange();
+
+    return { ok: true, email: rawEmail };
   }
 
   async _applySavedSyncTarget() {
@@ -508,6 +648,7 @@ class GDriveSyncService {
     if (generation !== this._lifecycleGeneration) return { ok: false, error: 'cancelled' };
     if (result.ok) {
       this.status = 'idle';
+      this.db?.gdriveStateSet?.('auth_disconnected', '0');
       const lastEmail = (this.db?.gdriveStateGet?.('last_connected_email', '') || '').trim().toLowerCase();
       const newEmail = (result.email || this.auth?.email || '').trim().toLowerCase();
 
@@ -714,6 +855,7 @@ class GDriveSyncService {
     }
     this._retryController?.abort();
     this.auth?.disconnect?.({ keepCredentials });
+    this.db?.gdriveStateSet?.('auth_disconnected', '1');
     if (clearSubscriptions) {
       if (typeof this.db?.gdriveSubscriptionsAll === 'function') {
         for (const sub of this.db.gdriveSubscriptionsAll()) {

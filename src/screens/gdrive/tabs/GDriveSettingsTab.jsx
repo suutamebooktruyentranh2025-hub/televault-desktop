@@ -2,12 +2,16 @@ import React from 'react';
 import { SettingsSelect } from '../../../components/SettingsSelect';
 import { SettingsToggle } from '../components/GDriveSharedSettings';
 import { IconFolder } from '../../../components/DriveIcons';
-import { resolveGDriveSyncTargetSelector } from '../../../utils/gdriveWorkspaceState';
+import {
+  resolveGDriveSyncTargetSelector,
+  formatGDriveTargetOptionLabel,
+} from '../../../utils/gdriveWorkspaceState';
 
 export function GDriveSettingsTab({
   t,
   syncTargetChatId,
   handleSyncTargetChange,
+  switchingSyncTarget = false,
   syncTargets,
   gdrivePollInterval,
   handlePollIntervalChange,
@@ -34,6 +38,16 @@ export function GDriveSettingsTab({
     syncTargetChatId,
     syncTargets,
   );
+  const personalTarget = (Array.isArray(syncTargets) ? syncTargets.find((item) => item?.isPersonal) : null) || {
+    chatId: '',
+    isPersonal: true,
+    gdriveConnected: false,
+    gdriveEmail: '',
+  };
+  const targetOptionLabels = {
+    personalLabel: t('gdriveSyncTargetPersonal'),
+    readOnlyLabel: t('gdriveSyncTargetReadOnly'),
+  };
 
   return (
     <div className="h-full overflow-y-auto p-5 space-y-5 text-[var(--gd-text)]">
@@ -72,13 +86,12 @@ export function GDriveSettingsTab({
                     <SettingsSelect
                       value={syncTargetChatId}
                       onChange={handleSyncTargetChange}
+                      disabled={switchingSyncTarget}
                       options={[
-                        { value: '', label: t('gdriveSyncTargetPersonal') },
+                        { value: '', label: formatGDriveTargetOptionLabel(personalTarget, targetOptionLabels) },
                         ...selectableSharedTargets.map((target) => ({
                           value: target.chatId,
-                          label: target.canWrite === false
-                            ? `${target.label || target.chatId} (${t('gdriveSyncTargetReadOnly')})`
-                            : (target.label || target.chatId),
+                          label: formatGDriveTargetOptionLabel(target, targetOptionLabels),
                         })),
                       ]}
                     />

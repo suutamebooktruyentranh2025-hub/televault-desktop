@@ -393,6 +393,7 @@ function registerSessionHandlers(ctx) {
     },
     getSharedVaults: () => telegram.sharedVaults,
     getPersonalVaultChatId: () => telegram.chatId ?? telegram.vault?.chatId ?? null,
+    getRootUserDataPath: () => ctx.userDataPath,
     isReady: () => phase === 'ready' && Boolean(telegram.db),
     getActiveAccountId: () => accountManager.getActiveAccountId(),
     listAccounts: () => accountManager.getAccounts(),

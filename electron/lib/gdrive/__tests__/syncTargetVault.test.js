@@ -4,6 +4,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { GDriveSyncService } = require('../gdriveSyncService');
+const { openIndexDb } = require('../../db/indexDb');
+const { getSharedGDriveDbPath } = require('../sharedGDriveStore');
+const { registerGDriveHandlers } = require('../../ipc/gdriveHandlers');
 
 test('_syncFile md5-skip uses vault.db entries, not account db', async () => {
   let download_called = false;
@@ -188,4 +191,85 @@ test('_requeueOrphanManifests checks target vault.db', () => {
   assert.equal(count, 1);
   assert.deepEqual(deleted, ['orphan1']);
   assert.equal(queued[0].driveFileId, 'orphan1');
+});
+
+test('gdrive:getSyncTargets returns per-vault auth status for writable vaults only and gdrive:reuseSession forwards to service', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdrive-targets-ipc-'));
+  try {
+    const personalDbPath = getSharedGDriveDbPath(tmpDir, 100);
+    fs.mkdirSync(path.dirname(personalDbPath), { recursive: true });
+    const pDb = openIndexDb(personalDbPath);
+    pDb.gdriveTokenSet('refresh_token', 'rt-personal');
+    pDb.gdriveTokenSet('email', 'personal@gmail.com');
+    pDb.close();
+
+    const roDbPath = getSharedGDriveDbPath(tmpDir, 300);
+    fs.mkdirSync(path.dirname(roDbPath), { recursive: true });
+    const roDb = openIndexDb(roDbPath);
+    roDb.gdriveTokenSet('refresh_token', 'rt-secret');
+    roDb.gdriveTokenSet('email', 'secret@gmail.com');
+    roDb.close();
+
+    const handlers = new Map();
+    let reuseCalledWith = null;
+    let pollingStarted = false;
+    const mockSvc = {
+      rootUserDataPath: tmpDir,
+      _sharedDbChatId: '200',
+      auth: { isConnected: () => false, email: '' },
+      getSyncTargetChatId: () => '200',
+      getSnapshot: () => ({ connected: false }),
+      setSyncTargetChatId: async () => ({ syncTargetChatId: '200', connected: true, reusedAuthEmail: 'personal@gmail.com' }),
+      reuseAuthSessionFromVault: async (sourceChatId) => {
+        reuseCalledWith = sourceChatId;
+        return { ok: true, email: 'personal@gmail.com' };
+      },
+      startPolling: async () => { pollingStarted = true; },
+    };
+
+    registerGDriveHandlers(
+      { handle: (ch, fn) => handlers.set(ch, fn) },
+      {
+        getDb: () => null,
+        getGDriveSyncService: () => mockSvc,
+        getPersonalVaultChatId: () => 100,
+        getRootUserDataPath: () => tmpDir,
+        getSharedVaults: () => ({
+          getDiscoveredVaults: () => [
+            { chatId: 200, title: 'Writable Shared', canWrite: true },
+            { chatId: 300, title: 'ReadOnly Shared', canWrite: false },
+          ],
+        }),
+        isReady: () => true,
+      },
+    );
+
+    const targetsRes = await handlers.get('gdrive:getSyncTargets')();
+    assert.equal(targetsRes.ok, true);
+    const personalTarget = targetsRes.targets.find((x) => x.isPersonal);
+    const writableTarget = targetsRes.targets.find((x) => x.chatId === '200');
+    const readOnlyTarget = targetsRes.targets.find((x) => x.chatId === '300');
+
+    assert.equal(personalTarget.gdriveConnected, true);
+    assert.equal(personalTarget.gdriveEmail, 'personal@gmail.com');
+    assert.equal(writableTarget.gdriveConnected, false);
+    assert.equal(writableTarget.gdriveEmail, '');
+    // Read-only vault must NOT leak another account's Google Drive status/email
+    assert.equal(readOnlyTarget.gdriveConnected, false);
+    assert.equal(readOnlyTarget.gdriveEmail, '');
+
+    const setRes = await handlers.get('gdrive:setSyncTarget')(null, { chatId: '200' });
+    assert.equal(setRes.ok, true);
+    assert.equal(setRes.connected, true);
+    assert.equal(setRes.reusedAuthEmail, 'personal@gmail.com');
+
+    const reuseHandler = handlers.get('gdrive:reuseSession');
+    assert.ok(reuseHandler, 'gdrive:reuseSession handler must be registered');
+    const reuseRes = await reuseHandler(null, { sourceChatId: '' });
+    assert.deepEqual(reuseRes, { ok: true, email: 'personal@gmail.com' });
+    assert.equal(reuseCalledWith, '');
+    assert.equal(pollingStarted, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

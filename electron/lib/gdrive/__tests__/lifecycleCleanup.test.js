@@ -53,6 +53,7 @@ test('disconnect stops workers and clears all persisted sync state', () => {
   assert.deepEqual(called_actions, [
     'stopPolling',
     'disconnectAuth',
+    'state:auth_disconnected:1',
     'clearQueue',
     'clearErrors',
     'state:changes_page_token:',
@@ -81,6 +82,7 @@ test('disconnect({ clearSubscriptions: true }) removes subscriptions and clears 
   assert.deepEqual(called_actions, [
     'stopPolling',
     'disconnectAuth',
+    'state:auth_disconnected:1',
     'removeSub:folder-1',
     'clearManifest',
     'clearCacheNodes',
@@ -118,6 +120,7 @@ test('connect clears subscriptions when logging in with a different Google accou
 
   assert.equal(res.ok, true);
   assert.deepEqual(called_actions, [
+    'state:auth_disconnected:0',
     'removeSub:folder-1',
     'clearManifest',
     'clearCacheNodes',
@@ -153,6 +156,7 @@ test('connect preserves subscriptions when logging in with the same Google accou
   assert.equal(res.ok, true);
   // subscriptions NOT removed!
   assert.deepEqual(called_actions, [
+    'state:auth_disconnected:0',
     'state:last_connected_email:sameuser@example.com',
     'state:changes_page_token:token-xyz',
     'change',
@@ -552,7 +556,7 @@ test('disconnect prevents an in-flight poll from restoring queue and token state
   await poll_promise;
 
   assert.deepEqual(queued_items, []);
-  assert.deepEqual(state_writes, [['changes_page_token', '']]);
+  assert.deepEqual(state_writes, [['auth_disconnected', '1'], ['changes_page_token', '']]);
   assert.equal(sync_service.status, 'disconnected');
   assert.equal(sync_service._syncInProgress, false);
 });

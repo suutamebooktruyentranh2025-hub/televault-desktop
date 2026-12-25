@@ -73,13 +73,89 @@ function hasSharedGDriveData(db) {
   return false;
 }
 
-function copyTokens(accountDb, sharedDb) {
+function hasGDriveAuthTokens(db) {
+  if (!db || typeof db.gdriveTokenGet !== 'function') return false;
+  return Boolean(db.gdriveTokenGet('refresh_token') || db.gdriveTokenGet('access_token'));
+}
+
+function readTokensFromDb(sourceDb) {
+  if (!sourceDb || typeof sourceDb.gdriveTokenGet !== 'function') return null;
+  const tokens = {};
+  let hasAny = false;
   for (const key of TOKEN_KEYS) {
-    const val = accountDb.gdriveTokenGet?.(key);
+    const val = sourceDb.gdriveTokenGet(key);
     if (val != null && val !== '') {
-      sharedDb.gdriveTokenSet?.(key, val);
+      tokens[key] = String(val);
+      hasAny = true;
     }
   }
+  return hasAny ? tokens : null;
+}
+
+function writeTokensToDb(tokens, targetDb) {
+  if (!tokens || !targetDb) return;
+  const apply = () => {
+    for (const key of TOKEN_KEYS) {
+      const val = tokens[key];
+      if (val != null && val !== '') {
+        targetDb.gdriveTokenSet?.(key, String(val));
+      } else if (typeof targetDb.gdriveTokenDelete === 'function') {
+        targetDb.gdriveTokenDelete(key);
+      }
+    }
+  };
+  if (typeof targetDb.gdriveTransaction === 'function') {
+    targetDb.gdriveTransaction(apply);
+  } else {
+    apply();
+  }
+}
+
+function copyTokens(accountDb, sharedDb) {
+  const tokens = readTokensFromDb(accountDb);
+  if (tokens) {
+    writeTokensToDb(tokens, sharedDb);
+  }
+}
+
+function readVaultGDriveTokens(rootUserDataPath, vaultChatId) {
+  if (!rootUserDataPath || vaultChatId == null || vaultChatId === '') return null;
+  const id = Number(vaultChatId);
+  if (!Number.isSafeInteger(id) || id === 0) return null;
+  const dbPath = getSharedGDriveDbPath(rootUserDataPath, id);
+  if (!fs.existsSync(dbPath)) return null;
+  let db = null;
+  try {
+    db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const rows = db.prepare('SELECT key, value FROM gdrive_tokens').all();
+    const allowed = new Set(TOKEN_KEYS);
+    const tokens = {};
+    let hasAny = false;
+    for (const row of rows) {
+      if (row && allowed.has(row.key) && row.value != null && row.value !== '') {
+        tokens[row.key] = String(row.value);
+        hasAny = true;
+      }
+    }
+    return hasAny ? tokens : null;
+  } catch (error) {
+    console.warn('[GDrive] Could not read vault GDrive tokens:', error.message);
+    return null;
+  } finally {
+    try {
+      db?.close?.();
+    } catch {}
+  }
+}
+
+function readVaultGDriveAuthSummary(rootUserDataPath, vaultChatId) {
+  const tokens = readVaultGDriveTokens(rootUserDataPath, vaultChatId);
+  if (!tokens) return { connected: false, email: '' };
+  const connected = Boolean(tokens.refresh_token || tokens.access_token);
+  return {
+    connected,
+    email: connected ? (tokens.email || '') : '',
+  };
 }
 
 /**
@@ -211,6 +287,12 @@ module.exports = {
   getSharedGDriveDbPath,
   readVaultIgnoredFormats,
   hasSharedGDriveData,
+  hasGDriveAuthTokens,
+  readTokensFromDb,
+  writeTokensToDb,
+  copyTokens,
+  readVaultGDriveTokens,
+  readVaultGDriveAuthSummary,
   migrateAccountGDriveToSharedDb,
   findActiveSharedGDriveVaultId,
 };
