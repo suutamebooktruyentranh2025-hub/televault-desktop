@@ -227,6 +227,8 @@ class TelegramCoordinator {
   }
 
   async _shutdownInternal() {
+    this._loginEpoch += 1;
+    this.authError = null;
     this._syncGen += 1;
     this.clearFloodWait();
     this.vault?.cancelJournalResume({ prune: false });
@@ -299,7 +301,9 @@ class TelegramCoordinator {
       this._initUploadGate(boot.db);
       this.client = wrapClientWithFloodRetry(boot.client, { uploadGate: this.uploadGate });
 
+      const loginClient = this.client;
       this.auth = createInteractiveAuth(boot.client, (state, detail) => {
+        if (this.client !== loginClient) return;
         this.authState = state;
         this.authDetail = detail || this.auth?.authDetail || {};
         if (state === 'ready') {
@@ -308,7 +312,7 @@ class TelegramCoordinator {
             type: { _: 'networkTypeWiFi' },
           }).catch((err) => console.warn('[TelegramCoordinator] setNetworkType error:', err?.message || err));
           void this.client.invoke({ _: 'getMe' }).then((me) => {
-            this.onAccountInfo?.(extractTelegramAccountInfo(me));
+            if (this.client === loginClient) this.onAccountInfo?.(extractTelegramAccountInfo(me));
           }).catch((err) => console.error('[TelegramCoordinator] getMe error', err));
           this._enqueue(() => this._runSync());
         } else if (state === 'waitPassword' || state.startsWith('wait')) {
@@ -609,7 +613,6 @@ class TelegramCoordinator {
 
   submitPhone(phone) {
     try {
-      console.log('[TeleVault] submitPhone called with:', phone);
       this.authError = null;
       if (!this.auth) throw new Error('Telegram chưa khởi động xong — vui lòng đợi vài giây.');
       this.auth.submitPhone(phone);

@@ -318,7 +318,7 @@ export const vi = {
     'Bạn có chắc chắn muốn đăng xuất Telegram khỏi thiết bị này? Thao tác này sẽ xóa phiên đăng nhập TDLib hiện tại.',
   signOutGoogleHint: 'Chỉ đăng xuất Google. Session Telegram được giữ để lần sau không cần nhập OTP lại.',
   authRestartAfterLogoutHint:
-    'Bạn vừa đăng xuất Telegram. Hãy thoát hoàn toàn app (Cmd+Q trên macOS, Alt+F4 trên Windows) rồi mở lại trước khi đăng nhập — nếu không, mã OTP có thể không gửi về.',
+    'Telegram không khởi động được. Kiểm tra cấu hình API rồi thử lại.',
   settingsSaveAs: 'Thư mục tải xuống',
   settingsSaveAsHint: 'Nơi lưu cố định các file/thư mục khi bạn tải từ TeleVault về máy (không tự xóa).',
   settingsSaveAsEmpty: 'Chưa chọn — sẽ hỏi lần đầu tải file',
@@ -1519,7 +1519,7 @@ export const en = {
     'Are you sure you want to sign out of Telegram on this device? This will clear the current TDLib session.',
   signOutGoogleHint: 'Signs out of Google only. Your Telegram session is kept so you will not need OTP again next time.',
   authRestartAfterLogoutHint:
-    'You signed out of Telegram. Fully quit the app (Cmd+Q on macOS, Alt+F4 on Windows) and reopen it before signing in — otherwise the OTP may not arrive.',
+    'Telegram could not start. Check your API settings and try again.',
   settingsSaveAs: 'Download folder',
   settingsSaveAsHint: 'Where files and folders downloaded from TeleVault are saved permanently on your device.',
   settingsSaveAsEmpty: 'Not set — you will be asked on first download',

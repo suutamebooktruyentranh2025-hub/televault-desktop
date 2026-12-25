@@ -16,7 +16,6 @@ export default function App() {
   const previous = accounts.find(account => account.id === active?.previousAccountId);
   const authenticating = ['telegramApiSetup', 'auth', 'telegramBooting'].includes(state.phase);
   const canCancel = previous && state.authState !== 'ready';
-  const otherAccounts = accounts.filter(account => account.id !== active?.id && !account.previousAccountId);
 
   async function startAddition(apiId, apiHash) {
     await addAccount();
@@ -54,8 +53,6 @@ export default function App() {
         <TelegramAuthScreen
           overlay={adding}
           onReturn={adding ? () => setAdding(false) : canCancel ? () => switchAccount(previous.id, previous.name, active.id) : undefined}
-          recoveryAccounts={!adding && !previous && state.authState !== 'ready' ? otherAccounts : []}
-          onSwitchAccount={switchAccount}
           phase={adding ? 'telegramApiSetup' : state.phase}
           authState={adding ? 'waitPhone' : state.authState || 'waitPhone'}
           authDetail={adding ? {} : state.authDetail || {}}

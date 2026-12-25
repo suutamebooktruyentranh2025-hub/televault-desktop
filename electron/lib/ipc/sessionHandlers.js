@@ -32,7 +32,6 @@ function registerSessionHandlers(ctx) {
   let phase = 'booting';
   let telegramApi = null;
   let authError = null;
-  let telegramRestartRecommended = false;
   
   const accountManager = new AccountManager(ctx.userDataPath);
   const coverCacheService = new CoverCacheService({
@@ -326,7 +325,6 @@ function registerSessionHandlers(ctx) {
     },
     onChange: () => {
       if (telegram.getSnapshot().authState === 'ready') {
-        telegramRestartRecommended = false;
         accountManager.finishAccountAddition();
       }
       void runLifecycle(async () => {
@@ -445,7 +443,6 @@ function registerSessionHandlers(ctx) {
   }
 
   async function recomputePhase() {
-    const tgSnap = telegramSnapshot();
     const activeId = accountManager.getActiveAccountId() || 'default';
     
     telegramApi = tgApiStore.load({
@@ -463,7 +460,9 @@ function registerSessionHandlers(ctx) {
       phase = 'telegramBooting';
       return;
     }
-    if (tg.bootError) {
+    // Sidebar sign-out preserves API settings but closes the login handler.
+    // A delayed onChange must not turn the setup screen back into phone login.
+    if (tg.bootError || !telegram.auth) {
       phase = 'telegramApiSetup';
       return;
     }
@@ -522,7 +521,7 @@ function registerSessionHandlers(ctx) {
       entryCount: tgSnap.entryCount,
       bootError: tgSnap.bootError,
       floodWaitSec: tgSnap.floodWaitSec || 0,
-      telegramRestartRecommended,
+      telegramRestartRecommended: Boolean(tgSnap.bootError),
       accounts: accountManager.getAccounts(),
       activeAccountId: accountManager.getActiveAccountId(),
     };
@@ -596,47 +595,30 @@ function registerSessionHandlers(ctx) {
     }
   });
 
-  ipcMain.handle('session:submitPhone', async (_evt, { phone }) => {
-    telegram.submitPhone(phone);
-    await recomputePhase();
-    return buildState();
-  });
+  function registerAuthInput(method, expectedState, submit) {
+    ipcMain.handle('session:' + method, async (_evt, input) => {
+      // An IPC request can outlive the form that submitted it.
+      await recomputePhase();
+      if (phase === 'auth' && telegram.auth && telegramSnapshot().authState === expectedState) {
+        submit(input);
+        await recomputePhase();
+      }
+      return buildState();
+    });
+  }
 
-  ipcMain.handle('session:submitEmail', async (_evt, { email }) => {
-    telegram.submitEmail(email);
-    await recomputePhase();
-    return buildState();
-  });
-
-  ipcMain.handle('session:submitEmailCode', async (_evt, { code }) => {
-    telegram.submitEmailCode(code);
-    await recomputePhase();
-    return buildState();
-  });
-
-  ipcMain.handle('session:submitRegistration', async (_evt, { firstName, lastName }) => {
-    telegram.submitRegistration(firstName, lastName);
-    await recomputePhase();
-    return buildState();
-  });
-
-  ipcMain.handle('session:submitCode', async (_evt, { code }) => {
-    telegram.submitCode(code);
-    await recomputePhase();
-    return buildState();
-  });
-
-  ipcMain.handle('session:submitPassword', async (_evt, { password }) => {
-    telegram.submitPassword(password);
-    await recomputePhase();
-    return buildState();
-  });
+  registerAuthInput('submitPhone', 'waitPhone', ({ phone }) => telegram.submitPhone(phone));
+  registerAuthInput('submitEmail', 'waitEmail', ({ email }) => telegram.submitEmail(email));
+  registerAuthInput('submitEmailCode', 'waitEmailCode', ({ code }) => telegram.submitEmailCode(code));
+  registerAuthInput('submitRegistration', 'waitRegistration', ({ firstName, lastName }) =>
+    telegram.submitRegistration(firstName, lastName));
+  registerAuthInput('submitCode', 'waitCode', ({ code }) => telegram.submitCode(code));
+  registerAuthInput('submitPassword', 'waitPassword', ({ password }) => telegram.submitPassword(password));
 
   ipcMain.handle('session:signOutTelegram', async () => {
     try {
       authError = null;
       await telegram.logOutTelegram(telegramApi);
-      telegramRestartRecommended = true;
     } catch (e) {
       authError = String(e.message || e);
     }

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../context/I18nContext';
 import { TooltipButton } from '../components/TooltipButton';
 import { IconClose, IconDriveLogo } from '../components/DriveIcons';
-import { SettingsSelect } from '../components/SettingsSelect';
 import { PhoneCountryInput } from '../components/PhoneCountryInput';
 import { DEFAULT_PHONE_COUNTRY_ISO, formatInternationalPhone, getPhoneCountry } from '../utils/phoneCountries';
 import { isPhoneAuthStep, shouldResetPhoneFields, shouldResetTextInput } from '../utils/telegramAuthSteps';
@@ -34,8 +33,6 @@ export function TelegramAuthScreen({
   restartRecommended = false,
   overlay = false,
   onReturn,
-  recoveryAccounts = [],
-  onSwitchAccount,
   onSubmitApiAndPhone,
   onSubmitPhone,
   onSubmitEmail,
@@ -56,6 +53,8 @@ export function TelegramAuthScreen({
   const [apiHash, setApiHash] = useState('');
   const [pendingPhone, setPendingPhone] = useState(null);
   const [busy, setBusy] = useState(false);
+  const waitingForTelegram = phase === 'telegramBooting' ||
+    (phase === 'auth' && (authState === 'starting' || authState === 'loggedOut'));
   const [localError, setLocalError] = useState('');
   const prevAuthStateRef = useRef(authState);
 
@@ -109,7 +108,7 @@ export function TelegramAuthScreen({
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (authState === 'waitOtherDevice') return;
+    if (busy || waitingForTelegram || authState === 'waitOtherDevice') return;
     setLocalError('');
 
     if (phase === 'telegramApiSetup' || isPhoneAuthStep(authState)) {
@@ -321,10 +320,10 @@ export function TelegramAuthScreen({
         {authState !== 'waitOtherDevice' ? (
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || waitingForTelegram}
             className="gd-btn-primary mt-4 w-full rounded-md px-4 py-3 text-sm font-medium disabled:opacity-60"
           >
-            {busy ? t('signingIn') : t('continue')}
+            {waitingForTelegram ? t('telegramBooting') : busy ? t('signingIn') : t('continue')}
           </button>
         ) : null}
         {onReturn && (
@@ -336,17 +335,6 @@ export function TelegramAuthScreen({
           >
             {t('cancelAddAccount')}
           </button>
-        )}
-        {!onReturn && recoveryAccounts.length > 0 && (
-          <SettingsSelect
-            className="mt-2 w-full"
-            menuPlacement="top"
-            disabled={busy}
-            value={t('switchAccount')}
-            ariaLabel={t('switchAccount')}
-            options={recoveryAccounts.map(account => ({ value: account.id, label: account.name || t('defaultUserName') }))}
-            onChange={id => onSwitchAccount(id, recoveryAccounts.find(account => account.id === id)?.name)}
-          />
         )}
       </form>
 
