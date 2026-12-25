@@ -146,13 +146,13 @@ export function TelegramAuthScreen({
   }
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto items-center justify-center bg-[var(--gd-bg)] px-6 py-8">
+    <div className="flex flex-col h-full overflow-y-auto items-center justify-center-safe bg-[var(--gd-bg)] p-4">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-lg bg-[var(--gd-surface)] p-8 shadow-[var(--gd-shadow-md)]"
+        className="w-full max-w-md shrink-0 rounded-lg bg-[var(--gd-surface)] px-6 py-5 shadow-[var(--gd-shadow-md)]"
       >
-        <div className="mb-6 flex items-center justify-center gap-3">
-          <IconDriveLogo className="h-10 w-10" />
+        <div className="mb-3 flex items-center justify-center gap-3">
+          <IconDriveLogo className="h-8 w-8" />
           <span className="text-2xl text-[var(--gd-text)]">{t('appName')}</span>
         </div>
         <h1 className="text-xl font-normal text-[var(--gd-text)]">{t('authTitle')}</h1>
@@ -182,7 +182,7 @@ export function TelegramAuthScreen({
             ) : null}
           </div>
         ) : phase === 'telegramApiSetup' || authState === 'waitPhone' || authState === 'starting' || authState === 'loggedOut' ? (
-          <div className="mt-6 space-y-6">
+          <div className="mt-4 space-y-4">
             <PhoneCountryInput
               countryIso={countryIso}
               onCountryIsoChange={setCountryIso}
@@ -196,10 +196,10 @@ export function TelegramAuthScreen({
             />
             
             <div className="rounded-xl border border-[var(--gd-border)] bg-gray-50/50 shadow-sm dark:bg-zinc-800/20">
-              <div className="px-4 py-3 text-sm font-medium text-[var(--gd-text)] border-b border-[var(--gd-border)]">
+              <div className="px-4 py-2 text-sm font-medium text-[var(--gd-text)] border-b border-[var(--gd-border)]">
                 <span>{t('authApiConfigTitle')}</span>
               </div>
-              <div className="p-4 space-y-4">
+              <div className="px-4 py-3 space-y-3">
                 <p className="text-xs text-[var(--gd-text-secondary)]">
                   {t('authApiConfigDesc')}
                 </p>
@@ -283,7 +283,7 @@ export function TelegramAuthScreen({
           <button
             type="submit"
             disabled={busy}
-            className="gd-btn-primary mt-6 w-full rounded-md px-4 py-3 text-sm font-medium disabled:opacity-60"
+            className="gd-btn-primary mt-4 w-full rounded-md px-4 py-3 text-sm font-medium disabled:opacity-60"
           >
             {busy ? t('signingIn') : t('continue')}
           </button>
@@ -291,7 +291,7 @@ export function TelegramAuthScreen({
       </form>
 
       {/* Add Reset API Button */}
-      <div className="mt-8 flex flex-col items-center gap-4 text-center">
+      <div className="mt-4 flex shrink-0 flex-col items-center gap-2 text-center">
         {phase === 'auth' && authState === 'waitPhone' && onResetApi && (
           <button
             type="button"

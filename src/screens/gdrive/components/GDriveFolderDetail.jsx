@@ -7,9 +7,8 @@ import {
   IconPdf,
   IconImage,
   IconVideo,
-  IconListView,
-  IconGridView,
 } from '../../../components/DriveIcons';
+import { ViewModeToggle } from '../../../components/ViewModeToggle';
 import { TooltipButton } from '../../../components/TooltipButton';
 import { SettingsSelect } from '../../../components/SettingsSelect';
 import { CoverPrefetchProgressBar } from '../../../components/CoverPrefetchProgressBar';
@@ -365,32 +364,10 @@ export function GDriveFolderDetail({
             </TooltipButton>
           )}
           <div className="h-4 w-[1px] bg-[var(--gd-border)] mx-0.5" />
-          <TooltipButton
-            type="button"
-            tooltip={t('gdriveViewList')}
-            aria-label={t('gdriveViewList')}
-            onClick={() => handleChangeViewMode('list')}
-            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
-              viewMode === 'list'
-                ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30'
-                : 'border-transparent text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)]'
-            }`}
-          >
-            <IconListView className="h-4 w-4" />
-          </TooltipButton>
-          <TooltipButton
-            type="button"
-            tooltip={t('gdriveViewGrid')}
-            aria-label={t('gdriveViewGrid')}
-            onClick={() => handleChangeViewMode('grid')}
-            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
-              viewMode === 'grid'
-                ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30'
-                : 'border-transparent text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)]'
-            }`}
-          >
-            <IconGridView className="h-4 w-4" />
-          </TooltipButton>
+          <ViewModeToggle
+            viewMode={viewMode}
+            onToggle={() => handleChangeViewMode(viewMode === 'list' ? 'grid' : 'list')}
+          />
         </div>
       </div>
 
