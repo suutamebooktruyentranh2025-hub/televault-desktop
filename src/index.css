@@ -798,6 +798,7 @@ body,
 .gd-nav-item {
   color: var(--gd-text-secondary);
   border-radius: 0 24px 24px 0;
+  cursor: pointer;
 }
 .gd-nav-item:hover {
   background: var(--gd-hover);
@@ -2741,7 +2742,6 @@ body,
 .gd-dashboard-tooltip {
   position: absolute;
   transform: translate(-50%, -100%);
-  margin-top: -12px;
   background: rgba(15, 23, 42, 0.94);
   backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.15);

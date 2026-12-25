@@ -151,6 +151,10 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
     expectedChatId: isSharedSection ? undefined : vault.expectedChatId,
     chatId: isSharedSection ? sharedVaults.activeVaultId : null,
   });
+
+  useEffect(() => {
+    navigation.syncSearchTagFilter?.(tagFilter.activeTags, tagFilter.filteredFolders);
+  }, [navigation.syncSearchTagFilter, tagFilter.activeTags, tagFilter.filteredFolders]);
   const actions = useVaultActions({
     t,
     confirm,
@@ -377,34 +381,35 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
       );
     } else {
       topBarLeftContent = (
-        <div className="flex items-center gap-2.5 min-w-0">
-          {ownedVaults.length > 1 || activeOwnedVault?.photoPath ? (
-            <VaultAvatar
-              title={activeVaultDisplayLabel}
-              chatId={activeOwnedVault?.chatId}
-              photoPath={activeOwnedVault?.photoPath}
-              size="md"
-            />
-          ) : (
-            <IconHome className="h-5 w-5 shrink-0 text-[var(--gd-primary)]" />
-          )}
-          <h1 className="text-sm font-semibold text-[var(--gd-text)] truncate">{activeVaultDisplayLabel}</h1>
+        <div
+          className="flex items-center min-w-0"
+          title={activeVaultDisplayLabel}
+          aria-label={activeVaultDisplayLabel}
+        >
+          <VaultAvatar
+            title={activeVaultDisplayLabel}
+            chatId={activeOwnedVault?.chatId}
+            photoPath={activeOwnedVault?.photoPath}
+            size="md"
+          />
         </div>
       );
     }
   } else if (isSharedSection) {
     const canWriteShared = Boolean(sharedVaults.activeVault?.canWrite);
+    const sharedVaultTitle = sharedVaults.activeVault?.title || t('navSharedWithMe');
     topBarLeftContent = (
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div
+        className="flex items-center gap-2.5 min-w-0"
+        title={sharedVaultTitle}
+        aria-label={sharedVaultTitle}
+      >
         <VaultAvatar
-          title={sharedVaults.activeVault?.title || t('navSharedWithMe')}
+          title={sharedVaultTitle}
           chatId={sharedVaults.activeVault?.chatId}
           photoPath={sharedVaults.activeVault?.photoPath}
           size="md"
         />
-        <h1 className="text-sm font-semibold text-[var(--gd-text)] truncate">
-          {sharedVaults.activeVault?.title || t('navSharedWithMe')}
-        </h1>
         {sharedVaults.activeVault && (
           <span
             className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -813,6 +818,10 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             searchActive={navigation.isSearching}
             searchQuery={navigation.searchQuery}
             searchFoldersOnly={navigation.searchFoldersOnly}
+            searchHistory={navigation.searchHistory}
+            onRemoveSearchHistory={navigation.removeHistoryItem}
+            onClearSearchHistory={navigation.clearSearchHistory}
+            tagFilter={!navigation.isTrash ? tagFilter : null}
             onSearchSubmit={navigation.submitSearch}
             onSearchEdit={navigation.editSearch}
             showSearch={navigation.showSearch}

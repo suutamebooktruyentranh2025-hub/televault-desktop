@@ -239,15 +239,18 @@ export function DashboardUploadChart({
           {/* Floating Tooltip */}
           {activeCoord && activeCoord.data && (() => {
             const xPct = (activeCoord.x / width) * 100;
-            const yPct = (Math.max(padTop, activeCoord.y - 14) / height) * 100;
-            const translateX = xPct < 15 ? '0%' : xPct > 85 ? '-100%' : '-50%';
+            const showBelow = activeCoord.y < height * 0.6;
+            const yPx = showBelow ? activeCoord.y + 12 : activeCoord.y - 12;
+            const yPct = (yPx / height) * 100;
+            const translateX = xPct < 18 ? '0%' : xPct > 82 ? '-100%' : '-50%';
+            const translateY = showBelow ? '0%' : '-100%';
             return (
               <div
                 className="gd-dashboard-tooltip"
                 style={{
                   left: `${xPct}%`,
                   top: `${yPct}%`,
-                  transform: `translate(${translateX}, -100%)`,
+                  transform: `translate(${translateX}, ${translateY})`,
                 }}
               >
                 <div className="gd-dashboard-tooltip-header">

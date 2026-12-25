@@ -70,6 +70,22 @@ export function DriveSidebar({
   const [newOpen, setNewOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [hiddenOpen, setHiddenOpen] = useState(false);
+  const [myVaultExpanded, setMyVaultExpanded] = useState(() => {
+    try {
+      return localStorage.getItem('televault_sidebar_my_vault_expanded') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const toggleMyVaultExpanded = () => {
+    setMyVaultExpanded((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('televault_sidebar_my_vault_expanded', next ? 'true' : 'false');
+      } catch {}
+      return next;
+    });
+  };
   const newRef = useRef(null);
   const accountRef = useRef(null);
 
@@ -133,6 +149,7 @@ export function DriveSidebar({
           <button
             type="button"
             disabled={newButtonDisabled}
+            aria-expanded={newOpen}
             onClick={() => {
               if (!newButtonDisabled) setNewOpen((v) => !v);
             }}
@@ -142,7 +159,7 @@ export function DriveSidebar({
           >
             <IconAdd className="h-6 w-6 text-[var(--gd-primary)]" />
             <span>{t('newButton')}</span>
-            <IconChevronDown className="ml-auto h-4 w-4 text-[var(--gd-text-secondary)]" />
+            <IconChevronDown className={`ml-auto h-4 w-4 text-[var(--gd-text-secondary)] transition-transform duration-150 ${newOpen ? 'rotate-180' : ''}`} />
           </button>
           {newButtonDisabled && newButtonTooltip && (
             <div
@@ -187,11 +204,20 @@ export function DriveSidebar({
       <nav className="flex flex-1 min-h-0 flex-col gap-0.5 overflow-y-auto">
             <div className="group/myvault flex flex-col">
               <div className="relative flex items-center">
+                {ownedVaults.length > 1 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0.5 z-10 flex h-5 w-3.5 items-center justify-center text-[var(--gd-text-secondary)]"
+                  >
+                    <IconChevronDown className={`h-3 w-3 transition-transform duration-150 ${myVaultExpanded ? '' : '-rotate-90'}`} />
+                  </span>
+                )}
                 <NavItem
-                  active={section === 'vault' && !isTrash && ownedVaults.length <= 1}
+                  active={section === 'vault' && !isTrash && (ownedVaults.length <= 1 || !myVaultExpanded)}
                   icon={<IconHome className="h-5 w-5" />}
                   label={t('navVault')}
-                  onClick={() => onNavigate('/')}
+                  onClick={() => (ownedVaults.length > 1 ? toggleMyVaultExpanded() : onNavigate('/'))}
+                  ariaExpanded={ownedVaults.length > 1 ? myVaultExpanded : undefined}
                   className="w-full pr-20"
                 />
                 {(onCreateOwnedVault || onOpenVaultGuide || onRefreshVaults) && (
@@ -239,7 +265,7 @@ export function DriveSidebar({
                   </div>
                 )}
               </div>
-              {ownedVaults.length > 1 && (
+              {ownedVaults.length > 1 && myVaultExpanded && (
                 <div className="mt-0.5 flex flex-col gap-0.5">
                   {ownedVaults.map((v) => {
                     const isActiveOwned = section === 'vault' && !isTrash && Number(activeOwnedVaultId) === Number(v.chatId);
@@ -327,7 +353,7 @@ export function DriveSidebar({
                   <button
                     type="button"
                     onClick={() => onSharedVaultSelect?.(vault.chatId)}
-                    className={`gd-nav-item flex h-10 w-full min-w-0 items-center gap-3 px-4 text-sm ${onHideSharedVault ? 'pr-9' : ''} ${isActive ? 'active' : ''}`}
+                    className={`gd-nav-item flex h-10 w-full min-w-0 items-center gap-3 px-4 text-sm cursor-pointer ${onHideSharedVault ? 'pr-9' : ''} ${isActive ? 'active' : ''}`}
                   >
                     <span className="flex h-5 w-5 shrink-0 items-center justify-center">
                       <VaultAvatar title={vault.title} chatId={vault.chatId} photoPath={vault.photoPath} size="sm" />
@@ -424,6 +450,7 @@ export function DriveSidebar({
         <div ref={accountRef} className="relative">
           <button
             type="button"
+            aria-expanded={accountOpen}
             onClick={() => setAccountOpen(!accountOpen)}
             className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-[var(--gd-hover)] transition-colors cursor-pointer"
           >
@@ -466,7 +493,7 @@ export function DriveSidebar({
                 {subtitle.text}
               </span>
             </div>
-            <IconChevronDown className="h-4 w-4 text-[var(--gd-text-secondary)]" />
+            <IconChevronDown className={`h-4 w-4 shrink-0 text-[var(--gd-text-secondary)] transition-transform duration-150 ${accountOpen ? 'rotate-180' : ''}`} />
           </button>
           
           {accountOpen && (
@@ -564,12 +591,13 @@ export function DriveSidebar({
   );
 }
 
-function NavItem({ active, icon, label, onClick, className = '' }) {
+function NavItem({ active, icon, label, onClick, className = '', ariaExpanded }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`gd-nav-item flex h-10 items-center gap-4 px-4 text-sm ${active ? 'active' : ''} ${className}`}
+      aria-expanded={ariaExpanded}
+      className={`gd-nav-item flex h-10 items-center gap-4 px-4 text-sm cursor-pointer ${active ? 'active' : ''} ${className}`}
     >
       <span className="flex h-5 w-5 shrink-0 items-center justify-center">{icon}</span>
       <span className="truncate">{label}</span>
@@ -582,7 +610,7 @@ function MenuItem({ icon, label, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-[var(--gd-text)] hover:bg-[var(--gd-hover)]"
+      className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-[var(--gd-text)] hover:bg-[var(--gd-hover)] cursor-pointer"
     >
       <span className="flex h-5 w-5 shrink-0 items-center justify-center">{icon}</span>
       <span>{label}</span>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sanitizeFolderPath } from '../utils/pathUtils';
 import { createFolderHistory } from '../utils/folderNavigation';
 import { vaultListingNamespace } from '../utils/vaultRequests';
+import { shouldPaginateListing } from '../utils/listingPagination';
 import { useVaultRequestGuard } from './useVaultRequestGuard';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../constants/vaultConstants';
 
@@ -108,7 +109,7 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
     }
 
     const cached = folderListingCache.get(cacheKey);
-    const page = viewMode === 'list'
+    const page = shouldPaginateListing(viewMode, browseScope)
       ? navigation?.page ?? pageHistory.current.get(cacheKey) ?? 1
       : undefined;
     const targetPath = navigation?.targetPath;

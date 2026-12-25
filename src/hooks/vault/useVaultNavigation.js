@@ -2,6 +2,12 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../../constants/vaultConstants';
 import { folderSearchDraft } from '../../utils/folderNavigation';
 import { searchFolderPage } from '../../utils/vaultFolderSearch';
+import {
+  addSearchHistory,
+  loadSearchHistory,
+  removeSearchHistoryItem,
+  saveSearchHistory,
+} from '../../utils/searchHistory';
 import { normalizeSettingsTab } from '../../utils/settingsTabs';
 
 export function sectionTitle(section, t, isTrash, vaultView = 'files') {
@@ -59,6 +65,57 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
   const [submittedSearch, setSubmittedSearch] = useState(null);
   const [completedSearch, setCompletedSearch] = useState(null);
   const [draft, setDraft] = useState(null);
+  const [searchHistory, setSearchHistory] = useState(() => {
+    try {
+      return loadSearchHistory(window.localStorage);
+    } catch {
+      return [];
+    }
+  });
+  const [activeSearchTags, setActiveSearchTags] = useState({ tags: [], folders: null });
+  const activeTagsKey = activeSearchTags.tags.join('\0');
+
+  const recordSearchHistory = useCallback((query) => {
+    setSearchHistory((prev) => {
+      const next = addSearchHistory(prev, query);
+      try {
+        saveSearchHistory(window.localStorage, next);
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const removeHistoryItem = useCallback((query) => {
+    setSearchHistory((prev) => {
+      const next = removeSearchHistoryItem(prev, query);
+      try {
+        saveSearchHistory(window.localStorage, next);
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const clearSearchHistory = useCallback(() => {
+    setSearchHistory([]);
+    try {
+      saveSearchHistory(window.localStorage, []);
+    } catch {}
+  }, []);
+
+  const syncSearchTagFilter = useCallback((tags, folders) => {
+    const normalizedTags = Array.isArray(tags) ? tags : [];
+    const normalizedFolders = Array.isArray(folders) ? folders : null;
+    setActiveSearchTags((prev) => {
+      const sameTags = prev.tags.length === normalizedTags.length
+        && prev.tags.every((tag, idx) => tag === normalizedTags[idx]);
+      const sameFolders = prev.folders === normalizedFolders
+        || (Array.isArray(prev.folders) && Array.isArray(normalizedFolders)
+          && prev.folders.length === normalizedFolders.length
+          && prev.folders.every((p, idx) => p === normalizedFolders[idx]));
+      if (sameTags && sameFolders) return prev;
+      return { tags: normalizedTags, folders: normalizedFolders };
+    });
+  }, []);
   const [localSyncStatus, setLocalSyncStatus] = useState(null);
   const [gdriveSyncStatus, setGDriveSyncStatus] = useState(null);
 
@@ -205,8 +262,9 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
   const input = showSearch && draft?.scope === searchScope ? draft : null;
   const folderPage = useMemo(() => {
     if (!search?.foldersOnly) return null;
-    return searchFolderPage(vault.folderIndex, search.query, search.cursors.at(-1) ?? '');
-  }, [search, vault.folderIndex]);
+    const allowedFolders = activeSearchTags.tags.length > 0 ? activeSearchTags.folders : null;
+    return searchFolderPage(vault.folderIndex, search.query, search.cursors.at(-1) ?? '', allowedFolders);
+  }, [search, vault.folderIndex, activeSearchTags]);
   const result = folderPage ?? (search && completedSearch?.request === search ? completedSearch : null);
   const isSearching = Boolean(search);
 
@@ -218,6 +276,7 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
   function submitSearch(value, foldersOnly = section === 'vault') {
     const query = value.trim();
     if (!query || !showSearch || (section === 'shared-vault' && !sharedChatId)) return;
+    recordSearchHistory(query);
     clearSelection();
     const request = { query, foldersOnly, scope: searchScope, cursors: [null] };
     setDraft(folderSearchDraft(request));
@@ -256,7 +315,7 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
         const cursor = search.cursors.at(-1);
         const page = sharedChatId
           ? await api?.search(sharedChatId, search.query, cursor)
-          : await api?.search(search.query, [], cursor);
+          : await api?.search(search.query, activeSearchTags.tags, cursor);
         if (cancelled || id !== requestId) return;
         if (page?.ok && page.files.length === 0 && search.cursors.length > 1) {
           setSubmittedSearch((current) => current === search
@@ -282,7 +341,7 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
       clearTimeout(refreshTimer);
       unsubscribe?.();
     };
-  }, [search, sharedChatId, folderPage]);
+  }, [search, sharedChatId, folderPage, activeTagsKey]);
 
   return {
     section,
@@ -306,6 +365,10 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
     },
     searchQuery: input?.query || '',
     searchFoldersOnly: section === 'vault' ? (input?.foldersOnly ?? true) : null,
+    searchHistory,
+    removeHistoryItem,
+    clearSearchHistory,
+    syncSearchTagFilter,
     submitSearch,
     clearSearch,
     searchResults: result?.files || [],

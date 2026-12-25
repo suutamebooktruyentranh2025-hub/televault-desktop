@@ -1,5 +1,6 @@
 import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { vaultSearchEntry } from '../utils/folderNavigation';
+import { shouldPaginateListing } from '../utils/listingPagination';
 import { useFolderHistory } from '../hooks/useFolderHistory';
 import { TooltipButton } from './TooltipButton';
 import { ViewModeToggle } from './ViewModeToggle';
@@ -232,7 +233,7 @@ export function BrowserScreen({
         return;
       }
       const key = JSON.stringify([vaultId, entry.folder, entry.scope, entry.viewMode, entry.field, entry.direction,
-        entry.viewMode === 'list' ? entry.page : undefined]);
+        shouldPaginateListing(entry.viewMode, entry.scope) ? entry.page : undefined]);
       returnPositions.current.set(key, {
         top: entry.top ?? 0, path: '', index: -1, offset: null,
         folderCount: entry.folderCount ?? INITIAL_VISIBLE_COUNT,

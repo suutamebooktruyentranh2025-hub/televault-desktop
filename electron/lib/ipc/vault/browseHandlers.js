@@ -503,22 +503,26 @@ function getDayBoundsUtc(dateStr, timeZone) {
   function buildFiles(db, { trash = false, sortField = 'size', sortDirection = 'desc' }) {
     const { files, counts } = flatListing(db, trash);
 
-    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-    files.sort((a, b) => {
-      let cmp = 0;
-      if (sortField === 'size') {
-        cmp = (a.size || 0) - (b.size || 0);
-      } else if (sortField === 'mtime') {
-        const at = a.mtime instanceof Date ? a.mtime.getTime() : new Date(a.mtime || 0).getTime();
-        const bt = b.mtime instanceof Date ? b.mtime.getTime() : new Date(b.mtime || 0).getTime();
-        cmp = at - bt;
+    const direction = sortDirection === 'desc' ? -1 : 1;
+    if (sortField === 'size') {
+      files.sort((a, b) => ((a.size || 0) - (b.size || 0)) * direction);
+    } else {
+      const keyed = files.map((file) => ({
+        file,
+        key: sortField === 'mtime'
+          ? (file.mtime instanceof Date ? file.mtime.getTime() : new Date(file.mtime || 0).getTime())
+          : entryName(file),
+      }));
+      if (sortField === 'mtime') {
+        keyed.sort((a, b) => (a.key - b.key) * direction);
       } else {
-        const an = entryName(a);
-        const bn = entryName(b);
-        cmp = collator.compare(an, bn);
+        const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+        keyed.sort((a, b) => collator.compare(a.key, b.key) * direction);
       }
-      return sortDirection === 'desc' ? -cmp : cmp;
-    });
+      for (let i = 0; i < keyed.length; i += 1) {
+        files[i] = keyed[i].file;
+      }
+    }
 
     return { folders: [], files, counts: { ...counts, folderCount: 0, fileCount: files.length } };
   }

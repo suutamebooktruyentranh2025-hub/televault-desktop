@@ -29,3 +29,15 @@ test('a pending or failed folder index is distinct from an empty vault', () => {
   assert.equal(searchFolderPage(null, 'books').ok, false);
   assert.deepEqual(searchFolderPage([], 'books'), { ok: true, folders: [], nextCursor: null });
 });
+
+test('allowedFolders restricts folder search to matching or nested folders normalized as NFC', () => {
+  const paths = ['/', '/Manga/One Piece/', '/Manga/One Piece/Chap 1/', '/Books/One Piece/', '/Other/Naruto/'];
+  const allowed = ['/Manga/One Piece'.normalize('NFD')];
+  assert.deepEqual(searchFolderPage(paths, 'one', '', allowed).folders, [
+    { name: 'One Piece', path: '/Manga/One Piece/' },
+  ]);
+  assert.deepEqual(searchFolderPage(paths, 'chap', '', ['/Manga/One Piece/']).folders, [
+    { name: 'Chap 1', path: '/Manga/One Piece/Chap 1/' },
+  ]);
+  assert.deepEqual(searchFolderPage(paths, 'one', '', []).folders.length, 2);
+});
