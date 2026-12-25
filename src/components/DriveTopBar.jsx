@@ -10,7 +10,7 @@ function VaultSearchForm({ initialQuery, onSubmit, onClear, t }) {
   return (
     <form
       role="search"
-      className="gd-search flex h-9 w-full max-w-[420px] items-center gap-2.5 rounded-full bg-[var(--gd-surface-container)] px-3.5 focus-within:ring-2 focus-within:ring-[var(--gd-primary)]/30"
+      className="gd-search flex h-9 min-w-[200px] w-full max-w-[460px] items-center gap-2.5 rounded-full bg-[var(--gd-surface-container)] px-3.5 focus-within:ring-2 focus-within:ring-[var(--gd-primary)]/30"
       onSubmit={(event) => {
         event.preventDefault();
         onSubmit(query);
@@ -74,7 +74,7 @@ export function DriveTopBar({
           {/* Left Slot: Breadcrumb / Title / Custom */}
           <div
             className={`flex min-w-0 items-center gap-2 ${
-              centerContent === undefined && !showSearch ? 'flex-1' : 'shrink-0 max-w-[55%]'
+              centerContent === undefined && !showSearch ? 'flex-1' : 'shrink-0 max-w-[220px]'
             }`}
           >
             {leftContent ? (
@@ -117,7 +117,7 @@ export function DriveTopBar({
                 type="button"
                 onClick={helpAction}
                 tooltip={t('helpButtonTooltip')}
-                className="rounded-full p-1.5 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] transition-colors cursor-pointer"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] transition-colors cursor-pointer"
                 aria-label={t('helpButtonTooltip')}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">

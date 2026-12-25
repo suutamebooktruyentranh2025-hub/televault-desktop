@@ -145,6 +145,7 @@ export function GDriveCacheExplorerTab({ t, folderExplorer, onRescanVault, onCan
             navigateToBreadcrumb={folderExplorer.navigateToBreadcrumb}
             includeSubfolders={folderExplorer.includeSubfolders}
             handleToggleIncludeSubfolders={folderExplorer.handleToggleIncludeSubfolders}
+            onRefresh={folderExplorer.refresh}
           />
         </div>
       </div>

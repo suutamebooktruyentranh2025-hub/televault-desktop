@@ -15,6 +15,12 @@ import {
 } from '../utils/dragDropMove';
 import { ContextMenu } from './ContextMenu';
 import { DriveSelectionBar } from './DriveSelectionBar';
+import { useCoverThumbnail } from '../hooks/useCoverThumbnail';
+import {
+  applyConditionalTruncationTitle,
+  formatCoverFormatsBadge,
+  isPreviewableImageName,
+} from '../utils/coverUrl';
 import {
   fileTypeIcon,
   IconChevronRight,
@@ -319,6 +325,26 @@ export function BrowserScreen({
     ...files.map((file) => `file:${file.messageId}`),
   ], [folders, files, currentFolder]);
 
+  // Keep fresh state in a ref so memoized grid/table rows never act on stale loading or selection closures
+  const latestInteractionRef = useRef({
+    loading,
+    readonly,
+    isTrash,
+    currentFolder,
+    selectedIds,
+    selectedFolders,
+    orderedKeys,
+  });
+  latestInteractionRef.current = {
+    loading,
+    readonly,
+    isTrash,
+    currentFolder,
+    selectedIds,
+    selectedFolders,
+    orderedKeys,
+  };
+
   function createDragGhost(count, label) {
     const badge = document.createElement('div');
     badge.style.position = 'fixed';
@@ -342,16 +368,23 @@ export function BrowserScreen({
   }
 
   function handleItemDragStart(e, itemType, item) {
-    if (readonly || isTrash) return;
+    const {
+      readonly: curReadonly,
+      isTrash: curIsTrash,
+      currentFolder: curFolder,
+      selectedIds: curSelectedIds,
+      selectedFolders: curSelectedFolders,
+    } = latestInteractionRef.current;
+    if (curReadonly || curIsTrash) return;
 
-    const folderPath = item.path || `${currentFolder}${item.name}/`;
+    const folderPath = item.path || `${curFolder}${item.name}/`;
     const payload = buildDragPayload({
       itemType,
       file: itemType === 'file' ? item : undefined,
       folderName: itemType === 'folder' ? item.name : undefined,
-      currentFolder: itemType === 'folder' && item.path ? item.path.slice(0, item.path.lastIndexOf('/', item.path.length - 2) + 1) || '/' : currentFolder,
-      selectedIds,
-      selectedFolders,
+      currentFolder: itemType === 'folder' && item.path ? item.path.slice(0, item.path.lastIndexOf('/', item.path.length - 2) + 1) || '/' : curFolder,
+      selectedIds: curSelectedIds,
+      selectedFolders: curSelectedFolders,
     });
 
     activeDragRef.current = payload;
@@ -437,6 +470,7 @@ export function BrowserScreen({
   }
 
   function handleItemClick(e, key) {
+    const curOrderedKeys = latestInteractionRef.current.orderedKeys;
     const additive = e.ctrlKey || e.metaKey;
     const range = e.shiftKey;
     const modifiers = { additive, range };
@@ -444,15 +478,15 @@ export function BrowserScreen({
     if (additive || range) {
       e.preventDefault();
       window.getSelection()?.removeAllRanges();
-      onApplyItemSelection(key, modifiers, orderedKeys);
+      onApplyItemSelection(key, modifiers, curOrderedKeys);
       return;
     }
 
-    onApplyItemSelection(key, { additive: false, range: false }, orderedKeys);
+    onApplyItemSelection(key, { additive: false, range: false }, curOrderedKeys);
   }
 
   function handleOpen(openFn) {
-    if (loading) return;
+    if (latestInteractionRef.current.loading) return;
     openFn();
   }
 
@@ -705,15 +739,22 @@ export function BrowserScreen({
             </div>
           )}
           {viewMode === 'grid' ? (
-            <div key={listingKey} ref={scrollContainer} onScroll={handleListScroll} className="gd-grid flex-1 overflow-auto px-6 pt-4 pb-6">
+            <div key={listingKey} ref={scrollContainer} onScroll={handleListScroll} className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-5">
+              <div className="gd-grid">
           {visibleFolders.map((folder) => {
             const folderPath = folder.path || sanitizeFolderPath(`${currentFolder}${folder.name}/`);
             return (
               <FolderGridCard
                 key={folder.path || folder.name}
+                folder={folder}
                 name={folder.name}
                 path={folderPath}
+                vaultId={vaultId}
+                browseScope={browseScope}
                 selected={selectedFolders?.has(folderPath)}
+                hasSelection={selectionCount > 0}
+                readonly={readonly}
+                isTrash={isTrash}
                 draggable={!readonly && !isTrash}
                 onDragStart={(e) => handleItemDragStart(e, 'folder', folder)}
                 onDragEnd={handleItemDragEnd}
@@ -725,11 +766,23 @@ export function BrowserScreen({
                 onMouseDown={handleItemMouseDown}
                 onClick={(e) => handleItemClick(e, `folder:${folderPath}`)}
                 onDoubleClick={() => handleOpen(() => openFolder(folder.name, folderPath))}
+                onOpenDirect={() => handleOpen(() => openFolder(folder.name, folderPath))}
+                onToggleFolderSelect={() => onToggleFolderSelect(folder.name, folderPath)}
                 onContextMenu={(e) => showFolderMenu(e, folder.name, null, folderPath)}
                 onMenu={
                   readonly || isTrash
                     ? undefined
                     : (e) => showFolderMenu(e, folder.name, e.currentTarget, folderPath)
+                }
+                onManageTags={
+                  readonly || isTrash || !onFolderTags
+                    ? undefined
+                    : () => onFolderTags(folder.name, folderPath)
+                }
+                onDownloadFolder={
+                  isTrash || !onDownloadFolder
+                    ? undefined
+                    : () => onDownloadFolder(folder.name, folderPath)
                 }
                 onRestore={readonly || !isTrash ? undefined : () => onRestoreFolder(folder.name, folderPath)}
                 onDeleteForever={
@@ -758,6 +811,7 @@ export function BrowserScreen({
             <FileGridCard
               key={file.messageId}
               file={file}
+              vaultId={vaultId}
               currentFolder={currentFolder}
               selected={selectedIds?.has(file.messageId)}
               draggable={!readonly && !isTrash}
@@ -793,6 +847,7 @@ export function BrowserScreen({
               </button>
             </div>
           )}
+              </div>
         </div>
       ) : (
         <div key={listingKey} ref={scrollContainer} onScroll={handleListScroll} className={`min-h-0 flex-1 overflow-auto [overflow-anchor:none] px-2 pb-4 ${selectionCount > 0 ? 'gd-list-has-selection' : ''}`}>
@@ -1299,14 +1354,24 @@ const FileTableRow = memo(function FileTableRow({
 });
 
 const FolderGridCard = memo(function FolderGridCard({
+  folder,
   name,
   path,
+  vaultId = 'personal',
+  browseScope = 'folders',
   selected,
+  hasSelection = false,
+  readonly = false,
+  isTrash = false,
   onMouseDown,
   onClick,
   onDoubleClick,
+  onOpenDirect,
+  onToggleFolderSelect,
   onContextMenu,
   onMenu,
+  onManageTags,
+  onDownloadFolder,
   onRestore,
   onDeleteForever,
   actionsDisabled = false,
@@ -1321,12 +1386,29 @@ const FolderGridCard = memo(function FolderGridCard({
   isDropTarget = false,
   isDragging = false,
 }) {
+  const { t } = useI18n();
+  const hasCoverCandidate = Boolean(folder?.coverMessageId || folder?.coverLocalPath);
+  const { coverUrl, loading: coverLoading, onImgError, targetRef } = useCoverThumbnail({
+    source: 'vault',
+    chatId: vaultId,
+    id: folder?.coverMessageId ?? null,
+    initialLocalPath: folder?.coverLocalPath ?? null,
+    enabled: hasCoverCandidate,
+  });
+
+  const formatBadge = formatCoverFormatsBadge(folder?.formats);
+  const showSubtext =
+    browseScope !== 'folders' && (folder?.subtext || path)
+      ? folder?.subtext || path
+      : '';
+
   return (
     <div
+      ref={targetRef}
       role="button"
       tabIndex={0}
       data-folder-path={path}
-      className={`gd-grid-folder ${selected ? 'selected' : ''} ${isDropTarget ? 'drop-target' : ''} ${isDragging ? 'gd-drag-source' : ''}`}
+      className={`gd-cover-card group/card ${selected ? 'selected' : ''} ${isDropTarget ? 'drop-target' : ''} ${isDragging ? 'gd-drag-source' : ''}`}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -1339,39 +1421,192 @@ const FolderGridCard = memo(function FolderGridCard({
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          onOpenDirect?.();
+        } else if (e.key === ' ') {
           e.preventDefault();
           onClick(e);
         }
       }}
     >
-      <IconFolderGrid className="h-6 w-6 shrink-0 pointer-events-none" />
-      <div className="min-w-0 flex-1 pointer-events-none">
-        <div
-          className={`truncate text-sm ${selected ? 'font-medium text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
-        >
-          {name}
+      {/* 2:3 Portrait Cover Frame */}
+      <div className="gd-cover-card-media">
+        {coverUrl ? (
+          <img
+            src={coverUrl}
+            alt=""
+            loading="lazy"
+            onError={onImgError}
+            className="h-full w-full object-cover transition-transform duration-300 group-hover/card:scale-[1.03] pointer-events-none"
+          />
+        ) : (
+          <div
+            className={`flex h-full w-full flex-col items-center justify-center gap-2.5 p-4 text-center pointer-events-none ${coverLoading ? 'animate-pulse' : ''}`}
+            style={{
+              background:
+                'linear-gradient(145deg, var(--gd-grid-card) 0%, color-mix(in srgb, var(--gd-primary-light) 55%, var(--gd-grid-card)) 100%)',
+            }}
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--gd-surface)]/80 text-[var(--gd-primary)] shadow-2xs border border-[var(--gd-border)]/50">
+              <IconFolderGrid className="h-5 w-5" />
+            </div>
+            <span className="line-clamp-3 text-xs font-medium leading-snug text-[var(--gd-text-secondary)] px-1">
+              {name}
+            </span>
+          </div>
+        )}
+
+        {/* Top-left: Selection checkbox + Format badge (CBZ · MOBI) */}
+        <div className="absolute left-2 top-2 z-10 flex items-center gap-1.5 max-w-[76%]">
+          {onToggleFolderSelect && (
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={Boolean(selected)}
+              aria-label={t(selected ? 'coverDeselectFolder' : 'coverSelectFolder')}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFolderSelect();
+              }}
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border shadow-sm transition-colors cursor-pointer ${
+                selected
+                  ? 'bg-[var(--gd-primary)] border-[var(--gd-primary)] text-white opacity-100'
+                  : `bg-black/55 border-white/45 text-white backdrop-blur-xs hover:bg-black/75 ${
+                      hasSelection ? 'opacity-100' : 'opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100'
+                    }`
+              }`}
+            >
+              {selected ? (
+                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              ) : null}
+            </button>
+          )}
+          {formatBadge ? (
+            <span className="pointer-events-none rounded-md bg-black/68 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/95 shadow-2xs truncate">
+              {formatBadge}
+            </span>
+          ) : null}
         </div>
-        {path && (
-          <div className="truncate text-[11px] font-normal text-[var(--gd-text-secondary)]">
-            {path}
+
+        {/* Top-right: Trash actions or More menu */}
+        <div
+          className="absolute right-1.5 top-1.5 z-10 flex items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {isTrash ? (
+            <div className="rounded-lg bg-[var(--gd-surface)]/92 backdrop-blur-xs px-1 py-0.5 shadow-sm border border-[var(--gd-border)]/60">
+              <GridTrashActions
+                onRestore={onRestore}
+                onDeleteForever={onDeleteForever}
+                disabled={actionsDisabled}
+                busy={actionsBusy}
+              />
+            </div>
+          ) : onMenu ? (
+            <TooltipButton
+              type="button"
+              tooltip={t('moreActions')}
+              aria-label={t('moreActions')}
+              onClick={(e) => {
+                e.stopPropagation();
+                onMenu(e);
+              }}
+              className="flex h-7 w-7 items-center justify-center rounded-lg bg-black/55 text-white backdrop-blur-xs opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100 hover:bg-black/75 transition-opacity cursor-pointer shadow-sm"
+            >
+              <IconMoreVert className="h-4 w-4" />
+            </TooltipButton>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Metadata & Quick Actions Footer */}
+      <div className="flex flex-auto flex-col justify-between gap-1 p-2">
+        <div className="min-w-0 space-y-0.5">
+          <div
+            onMouseEnter={(e) => applyConditionalTruncationTitle(e, name)}
+            className={`line-clamp-2 text-xs font-semibold leading-snug ${
+              selected ? 'text-[var(--gd-primary)]' : 'text-[var(--gd-text)] group-hover/card:text-[var(--gd-primary)]'
+            }`}
+          >
+            {name}
+          </div>
+          {showSubtext ? (
+            <div
+              onMouseEnter={(e) => applyConditionalTruncationTitle(e, showSubtext)}
+              className="truncate text-[10.5px] font-medium text-[var(--gd-text-secondary)]/90"
+            >
+              {showSubtext}
+            </div>
+          ) : null}
+        </div>
+
+        {!isTrash && (
+          <div
+            className={`grid w-full auto-cols-fr grid-flow-col gap-1 border-t border-[var(--gd-border)]/60 pt-1 ${
+              hasSelection ? 'opacity-60' : ''
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {!readonly && onManageTags && (
+              <TooltipButton
+                type="button"
+                tooltip={t('coverManageTags')}
+                aria-label={t('coverManageTags')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onManageTags();
+                }}
+                className="flex h-6 w-full items-center justify-center rounded-md text-[var(--gd-text-secondary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] transition-colors cursor-pointer"
+              >
+                <IconLabel className="h-3.5 w-3.5" />
+              </TooltipButton>
+            )}
+            <TooltipButton
+              type="button"
+              tooltip={t('coverOpenFolder')}
+              aria-label={t('coverOpenFolder')}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenDirect?.();
+              }}
+              className="flex h-6 w-full items-center justify-center rounded-md text-[var(--gd-text-secondary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] transition-colors cursor-pointer"
+            >
+              <IconOpen className="h-3.5 w-3.5" />
+            </TooltipButton>
+            {onDownloadFolder && (
+              <TooltipButton
+                type="button"
+                tooltip={t('coverDownloadFolder')}
+                aria-label={t('coverDownloadFolder')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDownloadFolder();
+                }}
+                className="flex h-6 w-full items-center justify-center rounded-md text-[var(--gd-text-secondary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] transition-colors cursor-pointer"
+              >
+                <IconDownload className="h-3.5 w-3.5" />
+              </TooltipButton>
+            )}
           </div>
         )}
       </div>
-      <GridTrashActions
-        onRestore={onRestore}
-        onDeleteForever={onDeleteForever}
-        disabled={actionsDisabled}
-        busy={actionsBusy}
-      />
-      {onMenu && <GridMenuButton onClick={onMenu} />}
     </div>
   );
 }, (prev, next) => {
   return (
+    prev.folder === next.folder &&
     prev.name === next.name &&
     prev.path === next.path &&
+    prev.vaultId === next.vaultId &&
+    prev.browseScope === next.browseScope &&
     prev.selected === next.selected &&
+    prev.hasSelection === next.hasSelection &&
+    prev.readonly === next.readonly &&
+    prev.isTrash === next.isTrash &&
     prev.isDropTarget === next.isDropTarget &&
     prev.isDragging === next.isDragging &&
     prev.actionsDisabled === next.actionsDisabled &&
@@ -1382,6 +1617,7 @@ const FolderGridCard = memo(function FolderGridCard({
 
 const FileGridCard = memo(function FileGridCard({
   file,
+  vaultId = 'personal',
   currentFolder,
   selected,
   onMouseDown,
@@ -1400,14 +1636,20 @@ const FileGridCard = memo(function FileGridCard({
   isTrash = false,
 }) {
   const { t } = useI18n();
-  const ext = fileExt(file.name);
-  const isImage = IMAGE_EXT.has(ext || '');
-  const thumbSrc = isImage && file.localPath ? `file://${file.localPath}` : null;
+  const isImage = isPreviewableImageName(file.name);
+  const { coverUrl: thumbSrc, onImgError, targetRef } = useCoverThumbnail({
+    source: 'vault',
+    chatId: vaultId,
+    id: file.messageId,
+    initialLocalPath: file.thumbnailPath || file.localPath || null,
+    enabled: isImage,
+  });
   const fileDir = file.path ? file.path.substring(0, file.path.lastIndexOf('/') + 1) : '';
   const showPath = Boolean(fileDir && currentFolder && fileDir !== currentFolder);
 
   return (
     <div
+      ref={targetRef}
       id={`vault-file-${file.messageId}`}
       role="button"
       tabIndex={0}
@@ -1420,6 +1662,7 @@ const FileGridCard = memo(function FileGridCard({
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onClick(e);
@@ -1430,8 +1673,8 @@ const FileGridCard = memo(function FileGridCard({
         {fileTypeIcon(file.name, 'h-5 w-5 shrink-0')}
         <div className="min-w-0 flex-1">
           <span
+            onMouseEnter={(e) => applyConditionalTruncationTitle(e, file.name)}
             className={`truncate block text-sm ${selected ? 'font-medium text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
-            title={file.name}
           >
             {file.name}
           </span>
@@ -1458,7 +1701,7 @@ const FileGridCard = memo(function FileGridCard({
       </div>
       {thumbSrc ? (
         <div className="gd-grid-file-preview">
-          <img src={thumbSrc} alt="" loading="lazy" />
+          <img src={thumbSrc} alt="" loading="lazy" onError={onImgError} />
         </div>
       ) : (
         <div className="gd-grid-file-preview gd-grid-file-preview--placeholder">
@@ -1470,6 +1713,7 @@ const FileGridCard = memo(function FileGridCard({
 }, (prev, next) => {
   return (
     prev.file === next.file &&
+    prev.vaultId === next.vaultId &&
     prev.currentFolder === next.currentFolder &&
     prev.selected === next.selected &&
     prev.isDragging === next.isDragging &&

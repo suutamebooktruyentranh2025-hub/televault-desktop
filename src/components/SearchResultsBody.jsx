@@ -3,6 +3,9 @@ import { formatDate, formatSize } from '../utils/format';
 import { useI18n } from '../context/I18nContext';
 import { RowQuickActions } from './BrowserScreen';
 import { ContextMenu } from './ContextMenu';
+import { TooltipButton } from './TooltipButton';
+import { useCoverThumbnail } from '../hooks/useCoverThumbnail';
+import { applyConditionalTruncationTitle, isPreviewableImageName } from '../utils/coverUrl';
 import {
   fileTypeIcon,
   IconDownload,
@@ -44,6 +47,7 @@ export function SearchResultsBody({
   onSaveAs,
   onPreview,
   viewMode = 'list',
+  vaultId = 'personal',
 }) {
   const { t } = useI18n();
   const [menu, setMenu] = useState(null);
@@ -124,65 +128,21 @@ export function SearchResultsBody({
   const list = (
     <div className={`min-h-0 flex-1 overflow-auto ${viewMode === 'grid' ? '' : 'px-2 pb-4'} ${selectedIds.size > 0 ? 'gd-list-has-selection' : ''}`}>
       {viewMode === 'grid' ? (
-        <div className="gd-grid flex-1 overflow-auto px-6 pt-4 pb-6">
-          {files.map((file) => {
-            const selected = selectedIds.has(file.messageId);
-            const ext = file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() : '';
-            const isImage = IMAGE_EXT.has(ext || '');
-            const thumbSrc = isImage && file.localPath ? `file://${file.localPath}` : null;
-            return (
-              <div
-                id={`vault-file-${file.messageId}`}
-                key={file.messageId}
-                role="button"
-                tabIndex={0}
-                className={`gd-grid-file ${selected ? 'selected' : ''}`}
-                onMouseDown={handleItemMouseDown}
-                onClick={(e) => handleItemClick(e, `file:${file.messageId}`)}
-                onDoubleClick={() => onOpenFile?.(file)}
-                onContextMenu={(e) => showFileMenu(e, file)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    handleItemClick(e, `file:${file.messageId}`);
-                  }
-                }}
-              >
-                <div className="gd-grid-file-header">
-                  {fileTypeIcon(file.name, 'h-5 w-5 shrink-0')}
-                  <span
-                    className={`min-w-0 flex-1 truncate text-sm ${selected ? 'font-medium text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
-                  >
-                    {file.name}
-                  </span>
-                  <button
-                    type="button"
-                    className="gd-grid-menu"
-                    aria-label={t('moreActions')}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      showFileMenu(e, file, e.currentTarget);
-                    }}
-                  >
-                    <IconMoreVert className="h-5 w-5" />
-                  </button>
-                </div>
-                {thumbSrc ? (
-                  <div className="gd-grid-file-preview">
-                    <img src={thumbSrc} alt="" loading="lazy" />
-                  </div>
-                ) : (
-                  <div className="gd-grid-file-preview gd-grid-file-preview--placeholder">
-                    {fileTypeIcon(file.name, 'h-12 w-12 opacity-80')}
-                  </div>
-                )}
-                <div className="flex items-center justify-between px-3 py-1.5 text-[11px] text-[var(--gd-text-secondary)] border-t border-[var(--gd-border)] bg-[var(--gd-surface)]">
-                  <span className="truncate">{file.path}</span>
-                  <span className="shrink-0 ml-2">{formatSize(file.size)}</span>
-                </div>
-              </div>
-            );
-          })}
+        <div className="gd-grid px-6 pt-4 pb-6">
+          {files.map((file) => (
+            <SearchFileGridCard
+              key={file.messageId}
+              file={file}
+              vaultId={vaultId}
+              selected={selectedIds.has(file.messageId)}
+              t={t}
+              onMouseDown={handleItemMouseDown}
+              onClick={(e) => handleItemClick(e, `file:${file.messageId}`)}
+              onDoubleClick={() => onOpenFile?.(file)}
+              onContextMenu={(e) => showFileMenu(e, file)}
+              onShowMenu={(e) => showFileMenu(e, file, e.currentTarget)}
+            />
+          ))}
         </div>
       ) : (
         <table className="w-full table-fixed border-collapse text-sm">
@@ -284,6 +244,83 @@ export function SearchResultsBody({
         </div>
       )}
       {list}
+    </div>
+  );
+}
+
+function SearchFileGridCard({
+  file,
+  vaultId,
+  selected,
+  t,
+  onMouseDown,
+  onClick,
+  onDoubleClick,
+  onContextMenu,
+  onShowMenu,
+}) {
+  const isImage = isPreviewableImageName(file.name);
+  const { coverUrl: thumbSrc, onImgError, targetRef } = useCoverThumbnail({
+    source: 'vault',
+    chatId: vaultId,
+    id: file.messageId,
+    initialLocalPath: file.thumbnailPath || file.localPath || null,
+    enabled: isImage,
+  });
+
+  return (
+    <div
+      ref={targetRef}
+      id={`vault-file-${file.messageId}`}
+      role="button"
+      tabIndex={0}
+      className={`gd-grid-file ${selected ? 'selected' : ''}`}
+      onMouseDown={onMouseDown}
+      onClick={onClick}
+      onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onClick(e);
+        }
+      }}
+    >
+      <div className="gd-grid-file-header">
+        {fileTypeIcon(file.name, 'h-5 w-5 shrink-0')}
+        <span
+          onMouseEnter={(e) => applyConditionalTruncationTitle(e, file.name)}
+          className={`min-w-0 flex-1 truncate text-sm ${selected ? 'font-medium text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
+        >
+          {file.name}
+        </span>
+        <TooltipButton
+          type="button"
+          tooltip={t('moreActions')}
+          className="gd-grid-menu"
+          aria-label={t('moreActions')}
+          onClick={(e) => {
+            e.stopPropagation();
+            onShowMenu(e);
+          }}
+        >
+          <IconMoreVert className="h-5 w-5" />
+        </TooltipButton>
+      </div>
+      {thumbSrc ? (
+        <div className="gd-grid-file-preview">
+          <img src={thumbSrc} alt="" loading="lazy" onError={onImgError} />
+        </div>
+      ) : (
+        <div className="gd-grid-file-preview gd-grid-file-preview--placeholder">
+          {fileTypeIcon(file.name, 'h-12 w-12 opacity-80')}
+        </div>
+      )}
+      <div className="flex items-center justify-between px-3 py-1.5 text-[11px] text-[var(--gd-text-secondary)] border-t border-[var(--gd-border)] bg-[var(--gd-surface)]">
+        <span className="truncate">{file.path}</span>
+        <span className="shrink-0 ml-2">{formatSize(file.size)}</span>
+      </div>
     </div>
   );
 }

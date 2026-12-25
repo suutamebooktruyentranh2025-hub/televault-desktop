@@ -1,3 +1,4 @@
+const fs = require('fs');
 const { readListing, buildListing } = require('../../vault/listing');
 const {
   listAllFolders,
@@ -14,6 +15,13 @@ const {
   visibleFiles,
   extractStoryFolder,
   entryName,
+  isEligibleCoverEntry,
+  scoreCoverCandidate,
+  compareCoverScores,
+  pickBestFolderCover,
+  extractVolumeFormat,
+  sortVolumeFormats,
+  collectVaultCoverTargets,
 } = require('@televault/core');
 const {
   serializeEntry,
@@ -24,10 +32,54 @@ const {
 } = require('./vaultShared');
 
 function registerBrowseHandlers(ipcMain, ctx) {
-  ipcMain.handle('vault:getListing', (_evt, options) => {
+  let vaultCoverPrefetch = {
+    controller: null,
+    status: {
+      running: false,
+      chatId: null,
+      total: 0,
+      processed: 0,
+      downloaded: 0,
+      cached: 0,
+      failed: 0,
+      currentTitle: '',
+      cancelled: false,
+    },
+  };
+  function isPersonalChatScope(targetChatId) {
+    return (
+      targetChatId == null ||
+      targetChatId === '' ||
+      targetChatId === 'personal' ||
+      (typeof targetChatId === 'string' && targetChatId.startsWith('personal:'))
+    );
+  }
+
+  function resolveEffectiveChatId(targetChatId) {
+    if (!isPersonalChatScope(targetChatId)) {
+      const parsed = Number(targetChatId);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    const active = ctx.getActiveVaultChatId?.() ?? ctx.getChatId?.();
+    const parsedActive = Number(active);
+    return Number.isFinite(parsedActive) ? parsedActive : null;
+  }
+
+  function makeCachedCoverResolver(targetChatId) {
+    const coverSvc = ctx.getCoverCacheService?.();
+    const effectiveChatId = resolveEffectiveChatId(targetChatId);
+    if (!coverSvc || effectiveChatId == null) return undefined;
+    return (messageId) => coverSvc.getCachedVaultCoverPath(effectiveChatId, messageId);
+  }
+
+  ipcMain.handle('vault:getListing', (_evt, options = {}) => {
     if (!ctx.isReady()) return { ok: false, error: 'not_ready', folders: [], files: [] };
     const db = ctx.getDb();
-    return readListing(db, 'folders', options, () => buildListing(db, options));
+    const enrichedOpts = {
+      ...options,
+      resolveCachedCover: makeCachedCoverResolver(options?.chatId),
+    };
+    return readListing(db, 'folders', enrichedOpts, () => buildListing(db, enrichedOpts));
   });
 
   ipcMain.handle('vault:getTree', (_evt, { expanded = [] }) => {
@@ -140,7 +192,18 @@ function getDayBoundsUtc(dateStr, timeZone) {
     const ignoredFormats = ctx.getIgnoredFormats?.();
     const result = await db.searchPage({ query, tags, cursor, ignoredFormats, folderTags, isCancelled });
     if (result.cancelled || isCancelled()) return { ok: false, cancelled: true, files: [] };
-    return { ok: true, files: result.files.map((e) => serializeEntry(db, e, folderTags)), nextCursor: result.nextCursor };
+    const resolveCachedCover = makeCachedCoverResolver(null);
+    return {
+      ok: true,
+      files: result.files.map((e) => {
+        const file = serializeEntry(db, e, folderTags);
+        const cachedThumb = resolveCachedCover?.(file.messageId);
+        if (cachedThumb) file.thumbnailPath = cachedThumb;
+        if (file.localPath && !fs.existsSync(file.localPath)) file.localPath = null;
+        return file;
+      }),
+      nextCursor: result.nextCursor,
+    };
   });
 
   ipcMain.handle('vault:getFolderTags', (_evt, { folderPath }) => {
@@ -151,9 +214,14 @@ function getDayBoundsUtc(dateStr, timeZone) {
   });
 
   function resolveDb(targetChatId) {
-    if (targetChatId != null && targetChatId !== '') {
+    if (!isPersonalChatScope(targetChatId)) {
+      const numericTarget = Number(targetChatId);
+      const activeId = Number(ctx.getActiveVaultChatId?.() ?? ctx.getChatId?.());
+      if (Number.isFinite(activeId) && numericTarget === activeId && ctx.isReady()) {
+        return ctx.getDb?.() || null;
+      }
       const sharedMgr = ctx.getSharedVaults?.();
-      return sharedMgr?.getInstance?.(Number(targetChatId))?.db || null;
+      return sharedMgr?.getInstance?.(numericTarget)?.db || null;
     }
     if (!ctx.isReady()) return null;
     return ctx.getDb?.() || null;
@@ -178,11 +246,33 @@ function getDayBoundsUtc(dateStr, timeZone) {
     const db = resolveDb(chatId);
     if (!db) return { ok: false, folders: [] };
     const all = db.getAll();
+    const resolveCachedCover = makeCachedCoverResolver(chatId);
+    const isShared =
+      !isPersonalChatScope(chatId) &&
+      Number(chatId) !== Number(ctx.getActiveVaultChatId?.() ?? ctx.getChatId?.());
     const folders = (paths || []).map((folderPath) => {
-      const parts = folderPath.split('/').filter(Boolean);
+      const rawNorm = String(folderPath || '').normalize('NFC');
+      const normFolder = rawNorm.endsWith('/') ? rawNorm : `${rawNorm}/`;
+      const parts = normFolder.split('/').filter(Boolean);
       const name = parts.at(-1) || folderPath;
-      const mtime = folderMtime(all, folderPath);
-      const counts = folderCounts(all, folderPath);
+      const mtime = folderMtime(all, normFolder);
+      const counts = folderCounts(all, normFolder);
+      const bestCover = pickBestFolderCover(all, normFolder, name);
+      const formatSet = new Set();
+      for (const e of all) {
+        if (isDir(e)) continue;
+        const ep = e.path.normalize('NFC');
+        if (ep.startsWith(normFolder) && ep !== normFolder) {
+          const fmt = extractVolumeFormat(ep.slice(normFolder.length));
+          if (fmt) formatSet.add(fmt);
+        }
+      }
+      const cachedCover = bestCover ? resolveCachedCover?.(bestCover.messageId) : null;
+      const coverLocalPath =
+        cachedCover ||
+        (!isShared && bestCover?.localPath && fs.existsSync(bestCover.localPath)
+          ? bestCover.localPath
+          : null);
       return {
         path: folderPath,
         name,
@@ -192,6 +282,9 @@ function getDayBoundsUtc(dateStr, timeZone) {
         folderCount: counts.folderCount,
         totalFiles: counts.totalFiles,
         totalFolders: counts.totalFolders,
+        coverMessageId: bestCover?.messageId ?? null,
+        coverLocalPath,
+        formats: sortVolumeFormats(formatSet),
       };
     });
     return { ok: true, folders };
@@ -210,7 +303,11 @@ function getDayBoundsUtc(dateStr, timeZone) {
   ipcMain.handle('vault:getFlatStories', (_evt, options = {}) => {
     const db = resolveDb(options.chatId);
     if (!db) return { ok: false, folders: [], files: [] };
-    return readListing(db, 'stories', options, () => buildStories(db, options));
+    const enrichedOpts = {
+      ...options,
+      resolveCachedCover: makeCachedCoverResolver(options?.chatId),
+    };
+    return readListing(db, 'stories', enrichedOpts, () => buildStories(db, enrichedOpts));
   });
 
   function buildStories(db, { trash = false, sortField = 'size', sortDirection = 'desc' }) {
@@ -218,8 +315,10 @@ function getDayBoundsUtc(dateStr, timeZone) {
     const folderMap = new Map();
 
     for (const file of files) {
-      const story = extractStoryFolder(trash ? pathFromTrash(file.path) : file.path);
+      const logicalPath = trash ? pathFromTrash(file.path) : file.path;
+      const story = extractStoryFolder(logicalPath);
       if (!story) continue;
+      const storyOriginalPrefix = story.path.normalize('NFC');
       // Group by original location, but keep actions inside Trash.
       if (trash) story.path = pathInTrash(story.path);
       let row = folderMap.get(story.path);
@@ -234,6 +333,9 @@ function getDayBoundsUtc(dateStr, timeZone) {
           totalFiles: 0,
           totalFolders: 0,
           mtime: new Date(0),
+          bestCover: null,
+          bestCoverScore: null,
+          formats: new Set(),
         };
         folderMap.set(story.path, row);
       }
@@ -243,6 +345,20 @@ function getDayBoundsUtc(dateStr, timeZone) {
       const fileMtime = file.mtime instanceof Date ? file.mtime : new Date(file.mtime || 0);
       if (fileMtime > row.mtime) {
         row.mtime = fileMtime;
+      }
+
+      const normLogical = logicalPath.normalize('NFC');
+      if (normLogical.startsWith(storyOriginalPrefix)) {
+        const rel = normLogical.slice(storyOriginalPrefix.length);
+        const fmt = extractVolumeFormat(rel);
+        if (fmt) row.formats.add(fmt);
+        if (isEligibleCoverEntry(file)) {
+          const score = scoreCoverCandidate(rel, row.name);
+          if (score && (!row.bestCoverScore || compareCoverScores(score, row.bestCoverScore) < 0)) {
+            row.bestCoverScore = score;
+            row.bestCover = file;
+          }
+        }
       }
     }
 
@@ -262,7 +378,20 @@ function getDayBoundsUtc(dateStr, timeZone) {
 
     return {
       counts: { ...counts, folderCount: folders.length, fileCount: 0, totalFiles: folders.reduce((sum, f) => sum + f.totalFiles, 0) },
-      folders: folders.map((f) => ({ ...f, mtime: f.mtime.toISOString() })),
+      folders: folders.map((f) => ({
+        path: f.path,
+        name: f.name,
+        subtext: f.subtext,
+        size: f.size,
+        fileCount: f.fileCount,
+        folderCount: f.folderCount,
+        totalFiles: f.totalFiles,
+        totalFolders: f.totalFolders,
+        mtime: f.mtime.toISOString(),
+        coverMessageId: f.bestCover?.messageId ?? null,
+        coverLocalPath: f.bestCover?.localPath ?? null,
+        formats: sortVolumeFormats(f.formats),
+      })),
       files: [],
     };
   }
@@ -270,7 +399,95 @@ function getDayBoundsUtc(dateStr, timeZone) {
   ipcMain.handle('vault:getFlatFiles', (_evt, options = {}) => {
     const db = resolveDb(options.chatId);
     if (!db) return { ok: false, folders: [], files: [] };
-    return readListing(db, 'files', options, () => buildFiles(db, options));
+    const enrichedOpts = {
+      ...options,
+      resolveCachedCover: makeCachedCoverResolver(options?.chatId),
+    };
+    return readListing(db, 'files', enrichedOpts, () => buildFiles(db, enrichedOpts));
+  });
+
+  ipcMain.handle('vault:getCoverThumbnail', async (_evt, { chatId = null, messageId } = {}) => {
+    const coverSvc = ctx.getCoverCacheService?.();
+    if (!coverSvc) return { ok: false, error: 'cover_service_unavailable' };
+    const effectiveChatId = resolveEffectiveChatId(chatId);
+    if (effectiveChatId == null) return { ok: false, error: 'not_ready' };
+    const db = resolveDb(chatId);
+    return coverSvc.getVaultCover({
+      chatId: effectiveChatId,
+      messageId,
+      db,
+      client: ctx.getClient?.() || null,
+    });
+  });
+
+  ipcMain.handle('vault:getCoverPrefetchStatus', () => ({
+    ok: true,
+    ...vaultCoverPrefetch.status,
+  }));
+
+  ipcMain.handle('vault:cancelCoverPrefetch', () => {
+    if (vaultCoverPrefetch.controller) {
+      vaultCoverPrefetch.controller.abort();
+      return { ok: true, cancelled: true };
+    }
+    return { ok: true, cancelled: false };
+  });
+
+  ipcMain.handle('vault:prefetchCovers', async (_evt, { chatId = null } = {}) => {
+    const coverSvc = ctx.getCoverCacheService?.();
+    if (!coverSvc) return { ok: false, error: 'cover_service_unavailable' };
+    const effectiveChatId = resolveEffectiveChatId(chatId);
+    if (effectiveChatId == null) return { ok: false, error: 'not_ready' };
+    if (vaultCoverPrefetch.controller) {
+      return { ok: false, error: 'already_running', ...vaultCoverPrefetch.status };
+    }
+    const db = resolveDb(chatId);
+    if (!db) return { ok: false, error: 'not_ready' };
+
+    const isShared = !isPersonalChatScope(chatId) && Number(chatId) !== Number(ctx.getActiveVaultChatId?.() ?? ctx.getChatId?.());
+    const targets = collectVaultCoverTargets(db.getBrowseEntries?.('/') ?? db.getAll());
+    const controller = new AbortController();
+    vaultCoverPrefetch.controller = controller;
+    vaultCoverPrefetch.status = {
+      running: true,
+      chatId: isShared ? effectiveChatId : null,
+      total: targets.length,
+      processed: 0,
+      downloaded: 0,
+      cached: 0,
+      failed: 0,
+      currentTitle: '',
+      cancelled: false,
+    };
+
+    try {
+      const summary = await coverSvc.prefetchCovers({
+        items: targets,
+        concurrency: 4,
+        signal: controller.signal,
+        isCached: (item) => Boolean(coverSvc.getCachedVaultCoverPath(effectiveChatId, item.messageId)),
+        fetchItem: (item) =>
+          coverSvc.getVaultCover({
+            chatId: effectiveChatId,
+            messageId: item.messageId,
+            db,
+            client: ctx.getClient?.() || null,
+          }),
+        onProgress: (snap) => {
+          vaultCoverPrefetch.status = { ...snap, chatId: isShared ? effectiveChatId : null };
+          safeBroadcast('vault:coverPrefetchProgress', vaultCoverPrefetch.status);
+        },
+      });
+      if (summary.downloaded > 0) {
+        if (isShared) broadcastSharedVaultsChanged();
+        else broadcastVaultChanged();
+      }
+      return { ok: true, ...summary, chatId: isShared ? effectiveChatId : null };
+    } finally {
+      if (vaultCoverPrefetch.controller === controller) {
+        vaultCoverPrefetch.controller = null;
+      }
+    }
   });
 
   function buildFiles(db, { trash = false, sortField = 'size', sortDirection = 'desc' }) {

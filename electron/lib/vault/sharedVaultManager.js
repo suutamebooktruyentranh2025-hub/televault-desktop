@@ -324,10 +324,10 @@ class SharedVaultManager {
     return filesInVaultFolder(inst.db.getAll(), folderPath);
   }
 
-  getListing(chatId, folder = '/', sortField = 'name', sortDirection = 'asc', version, page) {
+  getListing(chatId, folder = '/', sortField = 'name', sortDirection = 'asc', version, page, resolveCachedCover) {
     const inst = this.getInstance(chatId);
     if (!inst) return { ok: false, error: 'not_found', folders: [], files: [] };
-    const options = { chatId, folder, sortField, sortDirection, version, page };
+    const options = { chatId, folder, sortField, sortDirection, version, page, resolveCachedCover };
     return readListing(inst.db, 'folders', options, () => buildListing(inst.db, options));
   }
 

@@ -132,7 +132,13 @@ function registerSharedVaultHandlers(ipcMain, ctx) {
   ipcMain.handle('sharedVault:getListing', (_evt, { chatId, folder, sortField, sortDirection, version, page }) => {
     const mgr = ctx.getSharedVaults();
     if (!mgr) return { ok: false, folders: [], files: [] };
-    return mgr.getListing(chatId, folder, sortField, sortDirection, version, page);
+    const coverSvc = ctx.getCoverCacheService?.();
+    const numericChatId = Number(chatId);
+    const resolveCachedCover =
+      coverSvc && Number.isFinite(numericChatId)
+        ? (msgId) => coverSvc.getCachedVaultCoverPath(numericChatId, msgId)
+        : undefined;
+    return mgr.getListing(chatId, folder, sortField, sortDirection, version, page, resolveCachedCover);
   });
 
   ipcMain.handle('sharedVault:search', (event, { chatId, query, cursor }) => {

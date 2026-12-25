@@ -1,5 +1,12 @@
 const { isDir } = require('./vaultEntry');
 const { K_TRASH_FOLDER_NAME } = require('./trash');
+const {
+  isEligibleCoverEntry,
+  scoreCoverCandidate,
+  compareCoverScores,
+  extractVolumeFormat,
+  sortVolumeFormats,
+} = require('./coverPicker');
 
 /** @typedef {'name'|'mtime'|'size'} VaultSortField */
 /** @typedef {'asc'|'desc'} SortDirection */
@@ -161,7 +168,7 @@ function buildFolderListingMetadata(all, currentFolder, subfolderNames = []) {
   let currentDirectFiles = 0;
   let currentTotalFiles = 0;
 
-  /** @type {Map<string, { name: string, path: string, latestMtime: Date|null, markerMtime: Date|null, size: number, directFiles: number, directSubfolders: Set<string>, totalFiles: number, allSubfolders: Set<string> }>} */
+  /** @type {Map<string, { name: string, path: string, latestMtime: Date|null, markerMtime: Date|null, size: number, directFiles: number, directSubfolders: Set<string>, totalFiles: number, allSubfolders: Set<string>, bestCover: import('./vaultEntry').VaultEntry|null, bestCoverScore: { rank: number, stemOrder: number, fileName: string }|null, formats: Set<string> }>} */
   const subfolderMap = new Map();
   for (const name of subfolderNames) {
     const normName = toNfc(name);
@@ -175,6 +182,9 @@ function buildFolderListingMetadata(all, currentFolder, subfolderNames = []) {
       directSubfolders: new Set(),
       totalFiles: 0,
       allSubfolders: new Set(),
+      bestCover: null,
+      bestCoverScore: null,
+      formats: new Set(),
     });
   }
 
@@ -228,6 +238,17 @@ function buildFolderListingMetadata(all, currentFolder, subfolderNames = []) {
               sub.latestMtime = e.mtime;
             }
             sub.totalFiles += 1;
+
+            const fmt = extractVolumeFormat(subRest);
+            if (fmt) sub.formats.add(fmt);
+
+            if (isEligibleCoverEntry(e)) {
+              const coverScore = scoreCoverCandidate(subRest, sub.name);
+              if (coverScore && (!sub.bestCoverScore || compareCoverScores(coverScore, sub.bestCoverScore) < 0)) {
+                sub.bestCoverScore = coverScore;
+                sub.bestCover = e;
+              }
+            }
           }
 
           const secondSlash = subRest.indexOf('/');
@@ -265,6 +286,9 @@ function buildFolderListingMetadata(all, currentFolder, subfolderNames = []) {
       folderCount: sub.directSubfolders.size,
       totalFiles: sub.totalFiles,
       totalFolders: sub.allSubfolders.size,
+      coverMessageId: sub.bestCover?.messageId ?? null,
+      coverLocalPath: sub.bestCover?.localPath ?? null,
+      formats: sortVolumeFormats(sub.formats),
     };
     folderMetadataMap.set(sub.name, item);
     folderMetadataMap.set(toNfc(sub.name), item);

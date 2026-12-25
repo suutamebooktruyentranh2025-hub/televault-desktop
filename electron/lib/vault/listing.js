@@ -1,3 +1,4 @@
+const fs = require('fs');
 const {
   listFolder,
   sortFolderListing,
@@ -65,15 +66,43 @@ function readListing(db, scope, options, build) {
   }
   const start = (current - 1) * size;
   const end = paged ? start + size : total;
+  const pageFolders = folders.slice(start, end).map((folder) => {
+    const cachedCover =
+      folder.coverMessageId != null && typeof options.resolveCachedCover === 'function'
+        ? options.resolveCachedCover(folder.coverMessageId)
+        : null;
+    let coverLocalPath = cachedCover || null;
+    if (!coverLocalPath && options.chatId == null && folder.coverLocalPath) {
+      coverLocalPath = fs.existsSync(folder.coverLocalPath) ? folder.coverLocalPath : null;
+    }
+    return {
+      ...folder,
+      coverMessageId: folder.coverMessageId ?? null,
+      coverLocalPath,
+      formats: Array.isArray(folder.formats) ? folder.formats : [],
+    };
+  });
   const pageFiles = files.slice(Math.max(0, start - folders.length), Math.max(0, end - folders.length));
   const folderTags = pageFiles.length ? db.folderTagsIndex() : null;
   return {
     ok: true,
     version: paged && revision ? JSON.stringify([revision, key, current]) : revision,
-    folders: folders.slice(start, end),
+    folders: pageFolders,
     files: pageFiles.map((entry) => {
       const file = serializeEntry(db, entry, folderTags);
-      if (options.chatId != null) file.localPath = null;
+      const cachedThumb =
+        typeof options.resolveCachedCover === 'function'
+          ? options.resolveCachedCover(file.messageId)
+          : null;
+      if (options.chatId != null) {
+        file.localPath = null;
+        if (cachedThumb) file.thumbnailPath = cachedThumb;
+      } else {
+        if (cachedThumb) file.thumbnailPath = cachedThumb;
+        if (file.localPath && !fs.existsSync(file.localPath)) {
+          file.localPath = null;
+        }
+      }
       return file;
     }),
     counts,
@@ -111,6 +140,9 @@ function buildListing(db, { folder, sortField = 'name', sortDirection = 'asc' })
       folderCount: meta.folderCount,
       totalFiles: meta.totalFiles,
       totalFolders: meta.totalFolders,
+      coverMessageId: meta.coverMessageId ?? null,
+      coverLocalPath: meta.coverLocalPath ?? null,
+      formats: meta.formats || [],
     };
   });
   return { folders: folderItems, files: sorted.files, counts: currentCounts };

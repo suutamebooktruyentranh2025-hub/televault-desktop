@@ -25,6 +25,19 @@ const { safeBroadcast } = require('./vaultHandlers');
 function registerGDriveHandlers(ipcMain, ctx) {
   let broadcastTimer = null;
   let lastBroadcastTime = 0;
+  let gdriveCoverPrefetch = {
+    controller: null,
+    status: {
+      running: false,
+      total: 0,
+      processed: 0,
+      downloaded: 0,
+      cached: 0,
+      failed: 0,
+      currentTitle: '',
+      cancelled: false,
+    },
+  };
 
   function broadcastGDriveChanged(immediate = false) {
     const now = Date.now();
@@ -797,9 +810,97 @@ function registerGDriveHandlers(ipcMain, ctx) {
     if (!db) return { ok: false, error: 'Database not available', items: [], total: 0 };
     try {
       const res = db.gdriveCacheFolderChildren(opts);
+      const coverSvc = ctx.getCoverCacheService?.();
+      if (coverSvc && Array.isArray(res.items)) {
+        for (const item of res.items) {
+          const targetDriveId = item.isFolder ? item.coverDriveFileId : item.id;
+          item.coverLocalPath = targetDriveId ? coverSvc.getCachedGDriveCoverPath(targetDriveId) : null;
+        }
+      }
       return { ok: true, ...res };
     } catch (err) {
       return { ok: false, error: err.message || String(err), items: [], total: 0 };
+    }
+  });
+
+  ipcMain.handle('gdrive:getCoverThumbnail', async (_evt, { driveFileId } = {}) => {
+    const coverSvc = ctx.getCoverCacheService?.();
+    if (!coverSvc) return { ok: false, error: 'cover_service_unavailable' };
+    const svc = ctx.getGDriveSyncService?.();
+    const db = svc?.db || ctx.getDb();
+    return coverSvc.getGDriveCover({
+      driveFileId,
+      db,
+      api: svc?.api || null,
+      vaultDb: svc?.vault?.db || ctx.getDb(),
+    });
+  });
+
+  ipcMain.handle('gdrive:getCoverPrefetchStatus', () => ({
+    ok: true,
+    ...gdriveCoverPrefetch.status,
+  }));
+
+  ipcMain.handle('gdrive:cancelCoverPrefetch', () => {
+    if (gdriveCoverPrefetch.controller) {
+      gdriveCoverPrefetch.controller.abort();
+      return { ok: true, cancelled: true };
+    }
+    return { ok: true, cancelled: false };
+  });
+
+  ipcMain.handle('gdrive:prefetchCovers', async (_evt, { parentId = null } = {}) => {
+    const coverSvc = ctx.getCoverCacheService?.();
+    if (!coverSvc) return { ok: false, error: 'cover_service_unavailable' };
+    if (gdriveCoverPrefetch.controller) {
+      return { ok: false, error: 'already_running', ...gdriveCoverPrefetch.status };
+    }
+    const svc = ctx.getGDriveSyncService?.();
+    const db = svc?.db || ctx.getDb();
+    if (!db || typeof db.gdriveCacheAllCoverTargets !== 'function') {
+      return { ok: false, error: 'Database not available' };
+    }
+
+    const targets = db.gdriveCacheAllCoverTargets(parentId || null);
+    const controller = new AbortController();
+    gdriveCoverPrefetch.controller = controller;
+    gdriveCoverPrefetch.status = {
+      running: true,
+      total: targets.length,
+      processed: 0,
+      downloaded: 0,
+      cached: 0,
+      failed: 0,
+      currentTitle: '',
+      cancelled: false,
+    };
+
+    try {
+      const summary = await coverSvc.prefetchCovers({
+        items: targets,
+        concurrency: 4,
+        signal: controller.signal,
+        isCached: (item) => Boolean(coverSvc.getCachedGDriveCoverPath(item.driveFileId)),
+        fetchItem: (item) =>
+          coverSvc.getGDriveCover({
+            driveFileId: item.driveFileId,
+            db,
+            api: svc?.api || null,
+            vaultDb: svc?.vault?.db || ctx.getDb(),
+          }),
+        onProgress: (snap) => {
+          gdriveCoverPrefetch.status = { ...snap };
+          safeBroadcast('gdrive:coverPrefetchProgress', gdriveCoverPrefetch.status);
+        },
+      });
+      if (summary.downloaded > 0) {
+        broadcastGDriveChanged(true);
+      }
+      return { ok: true, ...summary };
+    } finally {
+      if (gdriveCoverPrefetch.controller === controller) {
+        gdriveCoverPrefetch.controller = null;
+      }
     }
   });
 

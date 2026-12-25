@@ -68,17 +68,16 @@ export function BrowseScopeDropdown({ scope = 'folders', onSelectScope, isTrash 
       {/* Trigger Button */}
       <TooltipButton
         type="button"
-        tooltip={isOpen ? undefined : t('scopeDropdownTooltip')}
+        tooltip={isOpen ? undefined : `${t('scopeDropdownTitle')}: ${currentOption.label}`}
         aria-label={currentOption.label}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer select-none ${
+        className={`flex h-9 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer select-none ${
           isCustomScope
             ? 'border-[var(--gd-primary)] bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold shadow-xs'
             : 'border-[var(--gd-border)] text-[var(--gd-text-secondary)] hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)]'
         }`}
       >
         {currentOption.icon}
-        <span>{currentOption.label}</span>
         <svg
           className={`h-3 w-3 shrink-0 opacity-70 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
           fill="none"

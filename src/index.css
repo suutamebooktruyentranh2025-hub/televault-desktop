@@ -1582,12 +1582,50 @@ body,
   text-overflow: ellipsis;
 }
 
-/* Google Drive grid view */
+/* Google Drive & Vault bookshelf cover grid view */
 .gd-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px 16px;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 12px;
   align-content: start;
+}
+
+.gd-cover-card {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  min-height: 0;
+  border-radius: 12px;
+  background: var(--gd-surface);
+  border: 1px solid var(--gd-border);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.gd-cover-card-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: var(--gd-grid-card);
+}
+.gd-cover-card:hover {
+  border-color: color-mix(in srgb, var(--gd-primary) 45%, var(--gd-border));
+  box-shadow: var(--gd-shadow-sm);
+}
+.gd-cover-card.selected {
+  background: color-mix(in srgb, var(--gd-selected) 45%, var(--gd-surface));
+  border-color: var(--gd-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gd-primary) 30%, transparent);
+}
+.gd-cover-card.drop-target {
+  background: var(--gd-selected) !important;
+  border-color: var(--gd-primary) !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.28), var(--gd-shadow-sm);
+  transform: scale(1.015);
 }
 
 .gd-grid-folder {

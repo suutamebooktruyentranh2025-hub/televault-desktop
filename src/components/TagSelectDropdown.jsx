@@ -54,14 +54,13 @@ export function TagSelectDropdown({ tagFilter, onCreateTag }) {
         onClick={() => setIsOpen((prev) => !prev)}
         tooltip={isOpen ? undefined : tooltip}
         aria-label={t('tagFilterSelect')}
-        className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer select-none ${
+        className={`flex h-9 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer select-none ${
           activeCount > 0
             ? 'border-[var(--gd-primary)] bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold shadow-xs'
             : 'border-[var(--gd-border)] text-[var(--gd-text-secondary)] hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)]'
         }`}
       >
         <IconLabel className="h-4 w-4 shrink-0" />
-        <span>{t('tagsTitle')}</span>
         {activeCount > 0 && (
           <span className="inline-flex items-center justify-center rounded-full bg-[var(--gd-primary)] text-white text-[10px] h-4 min-w-[16px] px-1 font-bold">
             {activeCount}

@@ -165,7 +165,53 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const [pendingTarget, setPendingTarget] = useState(null);
   const [vaultRescanBusy, setVaultRescanBusy] = useState(false);
   const [rescanProgress, setRescanProgress] = useState(0);
+  const [coverPrefetch, setCoverPrefetch] = useState(null);
   const activeAccount = accounts?.find((a) => a.id === activeAccountId) || { name: t('defaultUserName'), phone: '' };
+
+  useEffect(() => {
+    window.televault?.vault?.getCoverPrefetchStatus?.().then((res) => {
+      if (res?.ok && res.running) setCoverPrefetch(res);
+    }).catch(() => {});
+    const unsub = window.televault?.vault?.onCoverPrefetchProgress?.((payload) => {
+      setCoverPrefetch(payload?.running ? payload : null);
+    });
+    return () => unsub?.();
+  }, []);
+
+  const handlePrefetchCovers = useCallback(async () => {
+    if (coverPrefetch?.running) return;
+    const confirmed = await confirm(t('coverPrefetchConfirm'));
+    if (!confirmed) return;
+    const isShared = navigation.section === 'shared-vault';
+    const targetChatId = isShared ? sharedVaults.activeVaultId : null;
+    try {
+      const res = await window.televault?.vault?.prefetchCovers?.(targetChatId);
+      if (!res?.ok) {
+        if (res?.error === 'already_running') return;
+        showToast(t('coverPrefetchError', { error: res?.error || t('unknownError') }), { variant: 'error' });
+        return;
+      }
+      if (res.total === 0) {
+        showToast(t('coverPrefetchEmpty'), { variant: 'info' });
+      } else if (res.cancelled) {
+        showToast(t('coverPrefetchCancelled', { processed: res.processed, total: res.total }), { variant: 'info' });
+      } else {
+        showToast(t('coverPrefetchDone', {
+          downloaded: res.downloaded,
+          cached: res.cached,
+          failed: res.failed,
+        }));
+      }
+      if (isShared) await sharedVaults.refresh?.();
+      else await vault.refresh?.();
+    } catch (err) {
+      showToast(t('coverPrefetchError', { error: String(err?.message || err) }), { variant: 'error' });
+    }
+  }, [confirm, coverPrefetch?.running, navigation.section, sharedVaults.activeVaultId, sharedVaults.refresh, vault.refresh, showToast, t]);
+
+  const handleCancelCoverPrefetch = useCallback(() => {
+    void window.televault?.vault?.cancelCoverPrefetch?.();
+  }, []);
 
   useEffect(() => {
     if (!window.televault?.vault?.onScanProgress) return undefined;
@@ -417,20 +463,50 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
         {!navigation.isTrash && (
           <>
             <TagSelectDropdown tagFilter={tagFilter} />
+            {coverPrefetch?.running ? (
+              <TooltipButton
+                type="button"
+                disabled
+                tooltip={t('coverPrefetchTooltip')}
+                aria-label={t('coverPrefetchButton')}
+                className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--gd-primary)]/40 bg-[var(--gd-primary-light)] px-2.5 text-xs font-medium text-[var(--gd-primary)] opacity-90 cursor-default"
+              >
+                <svg className="h-3.5 w-3.5 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                  <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                </svg>
+                <span className="tabular-nums">
+                  {`${coverPrefetch.processed || 0}/${coverPrefetch.total || 0}`}
+                </span>
+              </TooltipButton>
+            ) : (
+              <TooltipButton
+                type="button"
+                onClick={handlePrefetchCovers}
+                tooltip={t('coverPrefetchTooltip')}
+                aria-label={t('coverPrefetchButton')}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--gd-border)] text-[var(--gd-text-secondary)] transition-colors hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] cursor-pointer"
+              >
+                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="3" />
+                  <circle cx="8.5" cy="8.5" r="1.5" />
+                  <path d="M21 15l-5-5L5 21" />
+                </svg>
+              </TooltipButton>
+            )}
             <TooltipButton
               type="button"
               onClick={() => navigation.setVaultView('duplicates')}
               tooltip={t('navDuplicates')}
-              tooltipClassName="md:hidden"
-              className="flex items-center gap-1.5 rounded-full border border-[var(--gd-border)] px-3 py-1 text-xs font-medium text-[var(--gd-text-secondary)] transition-colors hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] cursor-pointer"
+              aria-label={t('navDuplicates')}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--gd-border)] text-[var(--gd-text-secondary)] transition-colors hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] cursor-pointer"
             >
               <IconDuplicate className="h-4 w-4 shrink-0" />
-              <span className="hidden md:inline">{t('navDuplicates')}</span>
             </TooltipButton>
             {vaultRescanBusy ? (
-              <div className="flex items-center gap-1.5 rounded-full bg-[var(--gd-primary)] text-white pl-2.5 pr-1 py-0.5 text-xs font-semibold shadow-xs">
+              <div className="flex h-9 items-center gap-1.5 rounded-full bg-[var(--gd-primary)] text-white pl-2.5 pr-1 text-xs font-semibold shadow-xs">
                 <IconRefresh className="h-3.5 w-3.5 shrink-0 animate-spin text-white" />
-                <span className="text-white">
+                <span className="text-white tabular-nums">
                   {rescanProgress > 0 ? t('rescanVaultProgress', { n: rescanProgress }) : t('rescanVaultBusy')}
                 </span>
                 <TooltipButton
@@ -451,10 +527,9 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 onClick={handleRescanVault}
                 tooltip={t('rescanVaultTooltip')}
                 aria-label={t('rescanVaultButton')}
-                className="flex items-center gap-1.5 rounded-full bg-[var(--gd-primary)] hover:opacity-90 text-white px-3 py-1 text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-98"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--gd-primary)] hover:opacity-90 text-white transition-opacity shadow-xs cursor-pointer"
               >
-                <IconRefresh className="h-3.5 w-3.5 shrink-0 text-white" />
-                <span className="hidden md:inline">{t('rescanVaultButton')}</span>
+                <IconRefresh className="h-4 w-4 shrink-0 text-white" />
               </TooltipButton>
             )}
           </>
@@ -476,12 +551,43 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
               }}
             />
             <TagSelectDropdown tagFilter={tagFilter} />
+            {coverPrefetch?.running ? (
+              <TooltipButton
+                type="button"
+                disabled
+                tooltip={t('coverPrefetchTooltip')}
+                aria-label={t('coverPrefetchButton')}
+                className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--gd-primary)]/40 bg-[var(--gd-primary-light)] px-2.5 text-xs font-medium text-[var(--gd-primary)] opacity-90 cursor-default"
+              >
+                <svg className="h-3.5 w-3.5 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                  <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                </svg>
+                <span className="tabular-nums">
+                  {`${coverPrefetch.processed || 0}/${coverPrefetch.total || 0}`}
+                </span>
+              </TooltipButton>
+            ) : (
+              <TooltipButton
+                type="button"
+                onClick={handlePrefetchCovers}
+                tooltip={t('coverPrefetchTooltip')}
+                aria-label={t('coverPrefetchButton')}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--gd-border)] text-[var(--gd-text-secondary)] transition-colors hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] cursor-pointer"
+              >
+                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="3" />
+                  <circle cx="8.5" cy="8.5" r="1.5" />
+                  <path d="M21 15l-5-5L5 21" />
+                </svg>
+              </TooltipButton>
+            )}
           </>
         )}
         {vaultRescanBusy ? (
-          <div className="flex items-center gap-1.5 rounded-full bg-[var(--gd-primary)] text-white pl-2.5 pr-1 py-0.5 text-xs font-semibold shadow-xs">
+          <div className="flex h-9 items-center gap-1.5 rounded-full bg-[var(--gd-primary)] text-white pl-2.5 pr-1 text-xs font-semibold shadow-xs">
             <IconRefresh className="h-3.5 w-3.5 shrink-0 animate-spin text-white" />
-            <span className="text-white">
+            <span className="text-white tabular-nums">
               {rescanProgress > 0 ? t('rescanVaultProgress', { n: rescanProgress }) : t('rescanVaultBusy')}
             </span>
             <TooltipButton
@@ -502,10 +608,9 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             onClick={handleRescanVault}
             tooltip={t('rescanVaultTooltip')}
             aria-label={t('rescanVaultButton')}
-            className="flex items-center gap-1.5 rounded-full bg-[var(--gd-primary)] hover:opacity-90 text-white px-3 py-1 text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-98"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--gd-primary)] hover:opacity-90 text-white transition-opacity shadow-xs cursor-pointer"
           >
-            <IconRefresh className="h-3.5 w-3.5 shrink-0 text-white" />
-            <span className="hidden md:inline">{t('rescanVaultButton')}</span>
+            <IconRefresh className="h-4 w-4 shrink-0 text-white" />
           </TooltipButton>
         )}
         <div className="mx-0.5 h-4 w-[1px] bg-[var(--gd-border)]" />
@@ -754,6 +859,11 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 section={navigation.section}
                 navigation={navigation}
                 vault={vault}
+                activeVaultChatId={
+                  activeOwnedVault?.chatId ??
+                  activeOwnedVaultId ??
+                  (activeAccountId ? `personal:${activeAccountId}` : 'personal')
+                }
                 sharedVaults={sharedVaults}
                 sharedUploadActions={{
                   canUpload: uploadCtx.target === 'shared' && uploadCtx.canUpload,
@@ -766,6 +876,8 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 tagFilter={tagFilter}
                 folderSummary={folderSummary}
                 activeAccount={activeAccount}
+                coverPrefetch={coverPrefetch}
+                onCancelCoverPrefetch={handleCancelCoverPrefetch}
                 onSignOut={onSignOut}
                 onOpenUpdateModal={(info) => {
                   setUpdateInfo(info);

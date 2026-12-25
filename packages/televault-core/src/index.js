@@ -10,4 +10,5 @@ module.exports = {
   ...require('./dashboardAggregator'),
   ...require('./duplicateScanner'),
   ...require('./duplicateListView'),
+  ...require('./coverPicker'),
 };

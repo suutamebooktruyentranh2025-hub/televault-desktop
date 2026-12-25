@@ -1,7 +1,26 @@
-import React from 'react';
-import { IconFolder, IconFile, IconPdf, IconImage, IconVideo } from '../../../components/DriveIcons';
+import React, { memo, useCallback, useEffect, useState } from 'react';
+import {
+  IconFolder,
+  IconFolderGrid,
+  IconFile,
+  IconPdf,
+  IconImage,
+  IconVideo,
+  IconListView,
+  IconGridView,
+} from '../../../components/DriveIcons';
+import { TooltipButton } from '../../../components/TooltipButton';
 import { SettingsSelect } from '../../../components/SettingsSelect';
+import { CoverPrefetchProgressBar } from '../../../components/CoverPrefetchProgressBar';
+import { useToast } from '../../../context/ToastContext';
+import { useDialog } from '../../../context/DialogContext';
 import { getRelativeSubfolder } from '../../../utils/gdrivePathUtils';
+import { useCoverThumbnail } from '../../../hooks/useCoverThumbnail';
+import {
+  applyConditionalTruncationTitle,
+  formatCoverFormatsBadge,
+  isPreviewableImageName,
+} from '../../../utils/coverUrl';
 
 function formatSize(bytes) {
   if (!bytes || bytes <= 0) return '—';
@@ -170,7 +189,70 @@ export function GDriveFolderDetail({
   navigateToBreadcrumb,
   includeSubfolders,
   handleToggleIncludeSubfolders,
+  onRefresh,
 }) {
+  const { showToast } = useToast();
+  const { confirm } = useDialog();
+  const [coverPrefetch, setCoverPrefetch] = useState(null);
+
+  useEffect(() => {
+    window.televault?.gdrive?.getCoverPrefetchStatus?.().then((res) => {
+      if (res?.ok && res.running) setCoverPrefetch(res);
+    }).catch(() => {});
+    const unsub = window.televault?.gdrive?.onCoverPrefetchProgress?.((payload) => {
+      setCoverPrefetch(payload?.running ? payload : null);
+    });
+    return () => unsub?.();
+  }, []);
+
+  const handlePrefetchDriveCovers = useCallback(async () => {
+    if (coverPrefetch?.running) return;
+    const confirmed = await confirm(t('coverPrefetchConfirm'));
+    if (!confirmed) return;
+    try {
+      const targetParent = selectedFolderId && selectedFolderId !== 'root' ? selectedFolderId : null;
+      const res = await window.televault?.gdrive?.prefetchCovers?.(targetParent);
+      if (!res?.ok) {
+        if (res?.error === 'already_running') return;
+        showToast(t('coverPrefetchError', { error: res?.error || t('unknownError') }), { variant: 'error' });
+        return;
+      }
+      if (res.total === 0) {
+        showToast(t('coverPrefetchEmpty'), { variant: 'info' });
+      } else if (res.cancelled) {
+        showToast(t('coverPrefetchCancelled', { processed: res.processed, total: res.total }), { variant: 'info' });
+      } else {
+        showToast(t('coverPrefetchDone', {
+          downloaded: res.downloaded,
+          cached: res.cached,
+          failed: res.failed,
+        }));
+      }
+      onRefresh?.();
+    } catch (err) {
+      showToast(t('coverPrefetchError', { error: String(err?.message || err) }), { variant: 'error' });
+    }
+  }, [confirm, coverPrefetch?.running, selectedFolderId, onRefresh, showToast, t]);
+
+  const handleCancelDriveCoverPrefetch = useCallback(() => {
+    void window.televault?.gdrive?.cancelCoverPrefetch?.();
+  }, []);
+
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('televault_gdrive_view_mode');
+      if (saved === 'grid' || saved === 'list') return saved;
+    } catch {}
+    return 'grid';
+  });
+
+  const handleChangeViewMode = (nextMode) => {
+    setViewMode(nextMode);
+    try {
+      localStorage.setItem('televault_gdrive_view_mode', nextMode);
+    } catch {}
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const startRow = total > 0 ? (page - 1) * limit + 1 : 0;
   const endRow = Math.min(page * limit, total);
@@ -223,11 +305,121 @@ export function GDriveFolderDetail({
           </label>
         </div>
 
-
+        {/* Right: Fetch Covers + List / Cover Grid View Toggle */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {coverPrefetch?.running ? (
+            <TooltipButton
+              type="button"
+              disabled
+              tooltip={t('coverPrefetchTooltip')}
+              aria-label={t('coverPrefetchButton')}
+              className="h-8 px-2.5 rounded-lg border border-[var(--gd-primary)]/40 bg-[var(--gd-primary-light)] text-[var(--gd-primary)] text-xs font-medium inline-flex items-center gap-1.5 opacity-90 cursor-default"
+            >
+              <svg className="h-3.5 w-3.5 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+              </svg>
+              <span className="tabular-nums">
+                {`${coverPrefetch.processed || 0}/${coverPrefetch.total || 0}`}
+              </span>
+            </TooltipButton>
+          ) : (
+            <TooltipButton
+              type="button"
+              tooltip={t('coverPrefetchTooltip')}
+              aria-label={t('coverPrefetchButton')}
+              onClick={handlePrefetchDriveCovers}
+              className="h-8 w-8 rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface)] hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] text-[var(--gd-text-secondary)] inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <path d="M21 15l-5-5L5 21" />
+              </svg>
+            </TooltipButton>
+          )}
+          <div className="h-4 w-[1px] bg-[var(--gd-border)] mx-0.5" />
+          <TooltipButton
+            type="button"
+            tooltip={t('gdriveViewList')}
+            aria-label={t('gdriveViewList')}
+            onClick={() => handleChangeViewMode('list')}
+            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+              viewMode === 'list'
+                ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30'
+                : 'border-transparent text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)]'
+            }`}
+          >
+            <IconListView className="h-4 w-4" />
+          </TooltipButton>
+          <TooltipButton
+            type="button"
+            tooltip={t('gdriveViewGrid')}
+            aria-label={t('gdriveViewGrid')}
+            onClick={() => handleChangeViewMode('grid')}
+            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+              viewMode === 'grid'
+                ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30'
+                : 'border-transparent text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)]'
+            }`}
+          >
+            <IconGridView className="h-4 w-4" />
+          </TooltipButton>
+        </div>
       </div>
 
-      {/* Table */}
+      <CoverPrefetchProgressBar
+        progress={coverPrefetch}
+        onCancel={handleCancelDriveCoverPrefetch}
+        t={t}
+      />
+
+      {/* Main Content: Cover Grid or Table */}
       <div className="flex-1 overflow-auto min-h-0">
+        {viewMode === 'grid' ? (
+          items.length === 0 ? (
+            <div className="py-16 text-center">
+              <div className="flex flex-col items-center justify-center gap-2">
+                <div className="h-10 w-10 rounded-full bg-[var(--gd-surface-elevated)] border border-[var(--gd-border)] flex items-center justify-center text-xl text-[var(--gd-text-secondary)] opacity-60">
+                  📁
+                </div>
+                <span className="text-xs font-medium text-[var(--gd-text-secondary)]">
+                  {loading ? t('loading') : t('gdriveFolderEmptyOrUnscanned')}
+                </span>
+                {!includeSubfolders && !loading && (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleIncludeSubfolders?.(true)}
+                    className="mt-2 text-xs px-3 py-1.5 rounded-lg bg-[var(--gd-primary)] text-white hover:opacity-90 font-medium cursor-pointer transition-all shadow-2xs inline-flex items-center gap-1.5"
+                  >
+                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16m-7 6h7" />
+                    </svg>
+                    {t('gdriveCacheBtnViewSubfolderFiles')}
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="gd-grid p-3">
+              {items.map((item, idx) => (
+                <GDriveCoverGridCard
+                  key={item.id || idx}
+                  item={item}
+                  t={t}
+                  includeSubfolders={includeSubfolders}
+                  selectedFolderPath={selectedFolderPath}
+                  actionBusyId={actionBusyId}
+                  syncFolderBusy={syncFolderBusy}
+                  handleSyncFile={handleSyncFile}
+                  handleSyncFolder={handleSyncFolder}
+                  handleOpenInVault={handleOpenInVault}
+                  navigateToFolder={navigateToFolder}
+                />
+              ))}
+            </div>
+          )
+        ) : (
         <table className="w-full border-collapse text-left text-xs">
           <thead className="sticky top-0 z-10 bg-[var(--gd-surface-elevated)] text-[11px] font-semibold text-[var(--gd-text-secondary)] shadow-2xs">
             <tr>
@@ -462,6 +654,7 @@ export function GDriveFolderDetail({
             )}
           </tbody>
         </table>
+        )}
       </div>
 
       {/* Pagination Footer */}
@@ -519,3 +712,275 @@ export function GDriveFolderDetail({
     </div>
   );
 }
+
+function renderGridOverlayStatusBadge(item, t) {
+  if (item?.isFolder) {
+    const total = item.folderTotalFiles || 0;
+    const synced = item.folderSyncedCount || 0;
+    const isSynced = item.isSynced || (total > 0 && synced >= total);
+
+    if (isSynced) {
+      return (
+        <span className="pointer-events-none inline-flex items-center gap-1 rounded-md bg-emerald-600/85 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-2xs">
+          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+          <span>{t('gdriveCacheStatusSynced')}</span>
+        </span>
+      );
+    }
+    if (synced > 0) {
+      return (
+        <span className="pointer-events-none inline-flex items-center gap-1 rounded-md bg-amber-600/85 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-2xs tabular-nums">
+          <span>{synced}/{total}</span>
+        </span>
+      );
+    }
+    return null;
+  }
+
+  if (item?.status === 'synced' || item?.isSynced) {
+    return (
+      <span className="pointer-events-none inline-flex items-center gap-1 rounded-md bg-emerald-600/85 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-2xs">
+        <span>{t('gdriveCacheStatusSynced')}</span>
+      </span>
+    );
+  }
+  if (item?.status === 'queued') {
+    return (
+      <span className="pointer-events-none inline-flex items-center gap-1 rounded-md bg-amber-600/85 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-2xs">
+        <span>{t('gdriveCacheStatusQueued')}</span>
+      </span>
+    );
+  }
+  if (item?.status === 'error') {
+    return (
+      <span
+        title={item.errorMessage || t('gdriveSyncErrorGeneric')}
+        className="inline-flex items-center gap-1 rounded-md bg-red-600/85 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-2xs cursor-help"
+      >
+        <span>{t('gdriveCacheStatusError')}</span>
+      </span>
+    );
+  }
+  return null;
+}
+
+const GDriveCoverGridCard = memo(function GDriveCoverGridCard({
+  item,
+  t,
+  includeSubfolders,
+  selectedFolderPath,
+  actionBusyId,
+  syncFolderBusy,
+  handleSyncFile,
+  handleSyncFolder,
+  handleOpenInVault,
+  navigateToFolder,
+}) {
+  const isFolder = Boolean(item.isFolder);
+  const coverTargetId = isFolder
+    ? item.coverDriveFileId || null
+    : isPreviewableImageName(item.name)
+      ? item.id
+      : null;
+
+  const { coverUrl, loading: coverLoading, onImgError, targetRef } = useCoverThumbnail({
+    source: 'gdrive',
+    id: coverTargetId,
+    initialLocalPath: item.coverLocalPath || null,
+    enabled: Boolean(coverTargetId || item.coverLocalPath),
+  });
+
+  const isFolderSynced =
+    isFolder &&
+    (Boolean(item.isSynced) ||
+      ((item.folderTotalFiles || 0) > 0 && (item.folderSyncedCount || 0) >= (item.folderTotalFiles || 0)));
+  const isFileSynced = !isFolder && (item.status === 'synced' || Boolean(item.isSynced));
+  const isAlreadySynced = isFolder ? isFolderSynced : isFileSynced;
+  const canAddToQueue =
+    !isAlreadySynced &&
+    (isFolder
+      ? item.folderTotalFiles === undefined || item.folderTotalFiles > 0
+      : item.status === 'pending' || item.status === 'error');
+  const canOpenInVault = Boolean(item.vaultPath);
+  const isBusy = isFolder ? syncFolderBusy === item.id : actionBusyId === item.id;
+
+  const formatBadge = isFolder ? formatCoverFormatsBadge(item.formats) : '';
+  const statusOverlay = renderGridOverlayStatusBadge(item, t);
+
+  const subfolder =
+    includeSubfolders && !isFolder && item.drivePath
+      ? getRelativeSubfolder(item.drivePath, selectedFolderPath, item.name)
+      : '';
+
+  const encodedDriveId = encodeURIComponent(String(item.id || ''));
+  const driveUrl = isFolder
+    ? `https://drive.google.com/drive/folders/${encodedDriveId}`
+    : `https://drive.google.com/open?id=${encodedDriveId}`;
+
+  return (
+    <div
+      ref={targetRef}
+      role={isFolder ? 'button' : undefined}
+      tabIndex={isFolder ? 0 : undefined}
+      onClick={isFolder ? () => navigateToFolder(item.id, item.name) : undefined}
+      onKeyDown={
+        isFolder
+          ? (e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                navigateToFolder(item.id, item.name);
+              }
+            }
+          : undefined
+      }
+      className={`gd-cover-card group/card ${isFolder ? 'cursor-pointer' : 'cursor-default'}`}
+    >
+      {/* 2:3 Portrait Cover Frame */}
+      <div className="gd-cover-card-media">
+        {coverUrl ? (
+          <img
+            src={coverUrl}
+            alt=""
+            loading="lazy"
+            onError={onImgError}
+            className="h-full w-full object-cover transition-transform duration-300 group-hover/card:scale-[1.03] pointer-events-none"
+          />
+        ) : (
+          <div
+            className={`flex h-full w-full flex-col items-center justify-center gap-2.5 p-4 text-center pointer-events-none ${coverLoading ? 'animate-pulse' : ''}`}
+            style={{
+              background:
+                'linear-gradient(145deg, var(--gd-grid-card) 0%, color-mix(in srgb, var(--gd-primary-light) 55%, var(--gd-grid-card)) 100%)',
+            }}
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--gd-surface)]/80 text-[var(--gd-primary)] shadow-2xs border border-[var(--gd-border)]/50">
+              {isFolder ? <IconFolderGrid className="h-5 w-5" /> : getFileIcon(item)}
+            </div>
+            <span className="line-clamp-3 text-xs font-medium leading-snug text-[var(--gd-text-secondary)] px-1">
+              {item.name}
+            </span>
+          </div>
+        )}
+
+        {formatBadge ? (
+          <div className="absolute left-2 top-2 z-10 max-w-[65%]">
+            <span className="pointer-events-none rounded-md bg-black/68 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/95 shadow-2xs truncate block">
+              {formatBadge}
+            </span>
+          </div>
+        ) : null}
+
+        {statusOverlay ? (
+          <div className="absolute right-2 top-2 z-10">{statusOverlay}</div>
+        ) : null}
+      </div>
+
+      {/* Metadata & Footer Actions */}
+      <div className="flex flex-auto flex-col justify-between gap-1 p-2">
+        <div className="min-w-0 space-y-0.5">
+          <div
+            onMouseEnter={(e) => applyConditionalTruncationTitle(e, item.name)}
+            className={`line-clamp-2 text-xs font-semibold leading-snug text-[var(--gd-text)] ${
+              isFolder ? 'group-hover/card:text-[var(--gd-primary)]' : ''
+            }`}
+          >
+            {item.name}
+          </div>
+          {subfolder ? (
+            <div
+              onMouseEnter={(e) => applyConditionalTruncationTitle(e, item.drivePath)}
+              className="truncate text-[10.5px] text-[var(--gd-text-secondary)]/85"
+            >
+              {subfolder}
+            </div>
+          ) : null}
+          {!isFolder && (
+            <div className="truncate text-[10.5px] text-[var(--gd-text-secondary)] tabular-nums">
+              {formatSize(item.size)}
+            </div>
+          )}
+          {!isFolder && item.modifiedTime ? (
+            <div className="truncate text-[10px] text-[var(--gd-text-secondary)]/80 tabular-nums">
+              {formatDate(item.modifiedTime)}
+            </div>
+          ) : null}
+        </div>
+
+        <div
+          className="grid w-full auto-cols-fr grid-flow-col gap-1 border-t border-[var(--gd-border)]/60 pt-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {canAddToQueue && (
+            <TooltipButton
+              type="button"
+              disabled={isBusy}
+              tooltip={isFolder ? t('gdriveBtnSyncFolderTooltip') : t('gdriveCacheBtnAddToQueueTooltip')}
+              aria-label={isFolder ? t('gdriveBtnSyncFolderTooltip') : t('gdriveCacheBtnAddToQueueTooltip')}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isFolder) handleSyncFolder(item.id, true);
+                else handleSyncFile(item.id);
+              }}
+              className="flex h-6 w-full items-center justify-center rounded-md text-[var(--gd-primary)] bg-[var(--gd-primary-light)]/70 hover:bg-[var(--gd-primary-light)] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {isBusy ? (
+                <svg className="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24" fill="none">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                </svg>
+              ) : (
+                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.3}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+              )}
+            </TooltipButton>
+          )}
+          {canOpenInVault && (
+            <TooltipButton
+              type="button"
+              tooltip={isFolder ? t('gdriveCacheBtnOpenFolderInVault') : t('gdriveCacheBtnOpenFileInVault')}
+              aria-label={isFolder ? t('gdriveCacheBtnOpenFolderInVault') : t('gdriveCacheBtnOpenFileInVault')}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleOpenInVault(item);
+              }}
+              className="flex h-6 w-full items-center justify-center rounded-md text-[#127fb5] dark:text-[#38bdf8] hover:bg-[#24A1DE]/15 transition-colors cursor-pointer"
+            >
+              <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="11" fill="#24A1DE" />
+                <path
+                  d="M5.4 11.9l11.6-4.6c.5-.2 1 .1.8.7l-2 9.4c-.1.6-.5.7-1 .4l-2.8-2.1-1.3 1.3c-.2.2-.3.3-.6.3l.2-2.8 5.1-4.6c.2-.2 0-.3-.3-.1l-6.3 4-2.7-.9c-.6-.2-.6-.6.1-.8z"
+                  fill="#ffffff"
+                />
+              </svg>
+            </TooltipButton>
+          )}
+          <TooltipButton
+            type="button"
+            tooltip={t('gdriveCacheBtnOpenDrive')}
+            aria-label={t('gdriveCacheBtnOpenDrive')}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (window.televault?.shell?.openExternal) {
+                window.televault.shell.openExternal(driveUrl);
+              } else {
+                window.open(driveUrl, '_blank', 'noopener,noreferrer');
+              }
+            }}
+            className="flex h-6 w-full items-center justify-center rounded-md text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] transition-colors cursor-pointer"
+          >
+            <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 87.3 78" fill="none">
+              <path d="M6.6 66.85l3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8H0c0 1.55.4 3.1 1.2 4.5l5.4 9.35z" fill="#0066DA" />
+              <path d="M43.65 25l13.75-23.8C56 0.4 54.45 0 52.9 0H34.4c-1.55 0-3.1.4-4.5 1.2L16.15 25h27.5z" fill="#00AC47" />
+              <path d="M73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5H60l5.7 9.9 7.85 13.9z" fill="#EA4335" />
+              <path d="M43.65 25L30 48.8h27.3L71 25H43.65z" fill="#2684FC" />
+              <path d="M30 48.8L16.25 72.6c1.35.8 2.9 1.2 4.5 1.2h32.9c1.55 0 3.1-.4 4.45-1.2L71 48.8H30z" fill="#FFBA00" />
+              <path d="M73.55 26.2L60 49.7h27.3c0-1.55-.4-3.1-1.2-4.5l-7.65-13.25-4.9-5.75z" fill="#00832D" />
+            </svg>
+          </TooltipButton>
+        </div>
+      </div>
+    </div>
+  );
+});

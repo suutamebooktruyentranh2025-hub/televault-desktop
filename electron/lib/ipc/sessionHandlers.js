@@ -20,6 +20,7 @@ const { GDriveSyncService } = require('../gdrive/gdriveSyncService');
 const { readVaultIgnoredFormats } = require('../gdrive/sharedGDriveStore');
 const { registerGDriveHandlers } = require('./gdriveHandlers');
 const { registerUpdateHandlers } = require('./updateHandlers');
+const { CoverCacheService } = require('../cover/coverCacheService');
 
 /** @typedef {'booting'|'supabaseAuth'|'telegramApiSetup'|'telegramBooting'|'auth'|'syncing'|'ready'} SessionPhase */
 
@@ -34,6 +35,9 @@ function registerSessionHandlers(ctx) {
   let telegramRestartRecommended = false;
   
   const accountManager = new AccountManager(ctx.userDataPath);
+  const coverCacheService = new CoverCacheService({
+    coversDir: path.join(ctx.userDataPath, 'covers'),
+  });
   const accountRotationManager = new AccountRotationManager(ctx.userDataPath);
   const initialBoostConfig = accountRotationManager.getConfig();
   const uploadHealthMonitor = new UploadHealthMonitor({
@@ -347,7 +351,9 @@ function registerSessionHandlers(ctx) {
     getVault: () => telegram.getActiveVault(),
     getQueue: () => telegram.queue,
     getChannel: () => telegram.getActiveVaultChannel(),
+    getClient: () => telegram.client,
     getChatId: () => telegram.getActiveVaultChatId(),
+    getCoverCacheService: () => coverCacheService,
     getIgnoredFormats: () => getVaultIgnoredFormats(telegram.getActiveVaultChatId())
       ?? telegram.db?.gdriveStateGet('ignored_extensions', ''),
     getSharedVaults: () => telegram.sharedVaults,
@@ -369,6 +375,7 @@ function registerSessionHandlers(ctx) {
     refreshPrimaryVaultInfo: () => telegram.refreshPrimaryVaultInfo(),
     getClient: () => telegram.client,
     getDb: () => telegram.db,
+    getCoverCacheService: () => coverCacheService,
     getIgnoredFormats: getVaultIgnoredFormats,
     getQueue: () => telegram.queue,
     guardUpload,
@@ -395,6 +402,7 @@ function registerSessionHandlers(ctx) {
     getSharedVaults: () => telegram.sharedVaults,
     getPersonalVaultChatId: () => telegram.chatId ?? telegram.vault?.chatId ?? null,
     getRootUserDataPath: () => ctx.userDataPath,
+    getCoverCacheService: () => coverCacheService,
     isReady: () => phase === 'ready' && Boolean(telegram.db),
     getActiveAccountId: () => accountManager.getActiveAccountId(),
     listAccounts: () => accountManager.getAccounts(),

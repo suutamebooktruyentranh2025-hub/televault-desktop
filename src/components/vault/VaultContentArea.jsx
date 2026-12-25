@@ -9,6 +9,7 @@ import { DashboardScreen } from '../../screens/DashboardScreen';
 import { DuplicatesScreen } from '../../screens/DuplicatesScreen';
 import { DriveBreadcrumb } from '../DriveBreadcrumb';
 import { CreateTagDialog } from '../CreateTagDialog';
+import { CoverPrefetchProgressBar } from '../CoverPrefetchProgressBar';
 import { IconDeleteForever } from '../DriveIcons';
 import { useDialog } from '../../context/DialogContext';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../../constants/vaultConstants';
@@ -18,6 +19,7 @@ export function VaultContentArea({
   section,
   navigation,
   vault,
+  activeVaultChatId = 'personal',
   sharedVaults,
   sharedUploadActions,
   selection,
@@ -25,6 +27,8 @@ export function VaultContentArea({
   tagFilter,
   folderSummary,
   activeAccount,
+  coverPrefetch = null,
+  onCancelCoverPrefetch = null,
   onSignOut,
   onOpenUpdateModal,
   t,
@@ -232,6 +236,8 @@ export function VaultContentArea({
           onTrashFile={noop}
           onSaveAs={noop}
           onPreview={(file) => setPreviewFile(file)}
+          viewMode={vault.viewMode}
+          vaultId={sharedVaults.activeVaultId}
         />
       );
     }
@@ -285,6 +291,16 @@ export function VaultContentArea({
           </div>
         )}
 
+        <CoverPrefetchProgressBar
+          progress={
+            coverPrefetch?.running && Number(coverPrefetch.chatId) === Number(sharedVaults.activeVaultId)
+              ? coverPrefetch
+              : null
+          }
+          onCancel={onCancelCoverPrefetch}
+          t={t}
+        />
+
         <BrowserScreen
           pagination={isTagFiltered ? null : sharedVaults.pagination}
           onChangePage={sharedVaults.changePage}
@@ -336,12 +352,14 @@ export function VaultContentArea({
           onApplyItemSelection={applyItemSelection}
           onToggleFolderSelect={(name, explicitPath) => {
             const folderPath = explicitPath || `${sharedVaults.currentFolder}${name}/`;
+            const currentFolders = isTagFiltered ? sortedTagFolders : sharedVaults.folders;
+            const currentFiles = isTagFiltered ? [] : sharedVaults.files;
             applyItemSelection(
               `folder:${folderPath}`,
               { additive: true, range: false },
               [
-                ...sharedVaults.folders.map((f) => `folder:${f.path || `${sharedVaults.currentFolder}${f.name}/`}`),
-                ...sharedVaults.files.map((f) => `file:${f.messageId}`),
+                ...currentFolders.map((f) => `folder:${f.path || `${sharedVaults.currentFolder}${f.name}/`}`),
+                ...currentFiles.map((f) => `file:${f.messageId}`),
               ],
             );
           }}
@@ -488,6 +506,11 @@ export function VaultContentArea({
             </div>
           </div>
         )}
+        <CoverPrefetchProgressBar
+          progress={coverPrefetch?.running && coverPrefetch.chatId == null ? coverPrefetch : null}
+          onCancel={onCancelCoverPrefetch}
+          t={t}
+        />
         <BrowserScreen
           pagination={isTagFiltered ? null : vault.pagination}
           onChangePage={vault.changePage}
@@ -509,6 +532,7 @@ export function VaultContentArea({
           sortField={vault.sortField}
           sortDirection={vault.sortDirection}
           trashFolder={vault.stats.trashFolder}
+          vaultId={activeVaultChatId}
           browseScope={isTagFiltered ? 'tags' : vault.browseScope}
           currentFolder={vault.currentFolder}
           selectedIds={selectedIds}
@@ -612,6 +636,7 @@ export function VaultContentArea({
             onSaveAs={handleSaveAs}
             onPreview={(file) => setPreviewFile(file)}
             viewMode={vault.viewMode}
+            vaultId={activeVaultChatId}
           />
         </div>
       )}

@@ -86,6 +86,19 @@ contextBridge.exposeInMainWorld('televault', {
     saveAs: (messageId) => ipcRenderer.invoke('vault:saveAs', { messageId }),
     openFile: (messageId) => ipcRenderer.invoke('vault:openFile', { messageId }),
     getLocalPath: (messageId) => ipcRenderer.invoke('vault:getLocalPath', { messageId }),
+    getCoverThumbnail: (messageId, chatId = null) =>
+      ipcRenderer.invoke('vault:getCoverThumbnail', { messageId, chatId }),
+    prefetchCovers: (chatId = null) =>
+      ipcRenderer.invoke('vault:prefetchCovers', { chatId }),
+    cancelCoverPrefetch: () =>
+      ipcRenderer.invoke('vault:cancelCoverPrefetch'),
+    getCoverPrefetchStatus: () =>
+      ipcRenderer.invoke('vault:getCoverPrefetchStatus'),
+    onCoverPrefetchProgress: (callback) => {
+      const listener = (_evt, payload) => callback(payload);
+      ipcRenderer.on('vault:coverPrefetchProgress', listener);
+      return () => ipcRenderer.removeListener('vault:coverPrefetchProgress', listener);
+    },
     readFileText: (messageId) => ipcRenderer.invoke('vault:readFileText', { messageId }),
     getTransfers: () => ipcRenderer.invoke('vault:getTransfers'),
     cancelTransfer: (taskId) => ipcRenderer.invoke('vault:cancelTransfer', { taskId }),
@@ -241,6 +254,19 @@ contextBridge.exposeInMainWorld('televault', {
     searchFolders: (opts) => ipcRenderer.invoke('gdrive:searchFolders', opts),
     getFolderAncestors: (opts) => ipcRenderer.invoke('gdrive:getFolderAncestors', opts),
     queryFolderChildren: (opts) => ipcRenderer.invoke('gdrive:queryFolderChildren', opts),
+    getCoverThumbnail: (driveFileId) =>
+      ipcRenderer.invoke('gdrive:getCoverThumbnail', { driveFileId }),
+    prefetchCovers: (parentId = null) =>
+      ipcRenderer.invoke('gdrive:prefetchCovers', { parentId }),
+    cancelCoverPrefetch: () =>
+      ipcRenderer.invoke('gdrive:cancelCoverPrefetch'),
+    getCoverPrefetchStatus: () =>
+      ipcRenderer.invoke('gdrive:getCoverPrefetchStatus'),
+    onCoverPrefetchProgress: (callback) => {
+      const listener = (_evt, payload) => callback(payload);
+      ipcRenderer.on('gdrive:coverPrefetchProgress', listener);
+      return () => ipcRenderer.removeListener('gdrive:coverPrefetchProgress', listener);
+    },
     syncFolder: (opts) => ipcRenderer.invoke('gdrive:syncFolder', opts),
     onChanged: (callback) => {
       const listener = (_evt, snapshot) => callback(snapshot);

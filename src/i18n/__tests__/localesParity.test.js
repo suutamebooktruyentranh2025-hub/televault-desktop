@@ -21,6 +21,23 @@ const REQUIRED_MULTI_VAULT_KEYS = [
   'switchAccountConfirm',
   'switchingAccountTitle',
   'switchingAccountSubtitle',
+  'coverSelectFolder',
+  'coverDeselectFolder',
+  'coverOpenFolder',
+  'coverDownloadFolder',
+  'coverManageTags',
+  'gdriveViewList',
+  'gdriveViewGrid',
+  'coverPrefetchButton',
+  'coverPrefetchTooltip',
+  'coverPrefetchConfirm',
+  'coverPrefetchRunning',
+  'coverPrefetchCancel',
+  'coverPrefetchProgressText',
+  'coverPrefetchDone',
+  'coverPrefetchEmpty',
+  'coverPrefetchCancelled',
+  'coverPrefetchError',
 ];
 
 describe('i18n locales parity', () => {
