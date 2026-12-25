@@ -465,4 +465,249 @@ describe('SharedVaultManager', () => {
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf8')), []);
     mgr.dispose();
   });
+
+  test('createVault creates a channel with #televault-v1, persists it, and notifies onChange', async () => {
+    const calls = [];
+    let changeCount = 0;
+    const client = {
+      invoke: async (req) => {
+        calls.push(req);
+        if (req._ === 'createNewSupergroupChat') {
+          return { id: -100555666, title: req.title };
+        }
+        return {};
+      },
+      on: () => {},
+      off: () => {},
+    };
+
+    const mgr = new SharedVaultManager({
+      client,
+      ownChatId: 100,
+      userDataPath: tmpDir,
+      onChange: () => { changeCount += 1; },
+    });
+
+    const created = await mgr.createVault('  Backup Photos  ');
+    assert.deepStrictEqual(created, {
+      chatId: -100555666,
+      title: 'Backup Photos',
+      canWrite: true,
+      isOwner: true,
+      photoPath: null,
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]._ , 'createNewSupergroupChat');
+    assert.equal(calls[0].title, 'Backup Photos');
+    assert.equal(calls[0].is_channel, true);
+    assert.ok(String(calls[0].description).includes('#televault-v1'));
+
+    assert.deepStrictEqual(mgr.getDiscoveredVaults(), [created]);
+    const manifestPath = path.join(tmpDir, 'known-shared-vaults.json');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf8')), [-100555666]);
+    assert.equal(changeCount, 1);
+
+    mgr.dispose();
+  });
+
+  test('createVault rejects empty/whitespace and overlong titles without calling TDLib', async () => {
+    let called = false;
+    const client = {
+      invoke: async () => {
+        called = true;
+        return { id: -1001 };
+      },
+      on: () => {},
+      off: () => {},
+    };
+
+    const mgr = new SharedVaultManager({
+      client,
+      ownChatId: 100,
+      userDataPath: tmpDir,
+      onChange: () => {},
+    });
+
+    await assert.rejects(() => mgr.createVault(''), /required/i);
+    await assert.rejects(() => mgr.createVault('   '), /required/i);
+    await assert.rejects(() => mgr.createVault('a'.repeat(129)), /128/);
+    assert.equal(called, false);
+    mgr.dispose();
+  });
+
+  test('createVault throws when TDLib returns missing or invalid chat id', async () => {
+    const client = {
+      invoke: async () => ({ title: 'No Id Vault' }),
+      on: () => {},
+      off: () => {},
+    };
+
+    const mgr = new SharedVaultManager({
+      client,
+      ownChatId: 100,
+      userDataPath: tmpDir,
+      onChange: () => {},
+    });
+
+    await assert.rejects(() => mgr.createVault('No Id Vault'), /valid channel id/i);
+    assert.deepStrictEqual(mgr.getDiscoveredVaults(), []);
+    mgr.dispose();
+  });
+
+  test('discover sets isOwner true only for chatMemberStatusCreator', async () => {
+    const client = makeMockClient(
+      [201, 202, 203],
+      {
+        201: { id: 201, title: 'My 2nd Vault', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 21 } },
+        202: { id: 202, title: 'Admin Shared', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 22 } },
+        203: { id: 203, title: 'Member Shared', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 23 } },
+      },
+      {
+        21: { description: '#televault-v1' },
+        22: { description: '#televault-v1' },
+        23: { description: '#televault-v1' },
+      },
+      {
+        21: { _: 'chatMemberStatusCreator' },
+        22: { _: 'chatMemberStatusAdministrator', rights: { can_post_messages: true } },
+        23: { _: 'chatMemberStatusMember' },
+      },
+    );
+
+    const mgr = new SharedVaultManager({
+      client,
+      ownChatId: 100,
+      userDataPath: tmpDir,
+      onChange: () => {},
+    });
+
+    await mgr.discover();
+    const byId = new Map(mgr.getDiscoveredVaults().map((v) => [v.chatId, v]));
+    assert.equal(byId.get(201).isOwner, true);
+    assert.equal(byId.get(201).canWrite, true);
+    assert.equal(byId.get(202).isOwner, false);
+    assert.equal(byId.get(202).canWrite, true);
+    assert.equal(byId.get(203).isOwner, false);
+    assert.equal(byId.get(203).canWrite, false);
+    mgr.dispose();
+  });
+
+  test('ensureOwnedVault returns full writable VaultService for owner and rejects non-owner', async () => {
+    const client = makeMockClient(
+      [201, 202],
+      {
+        201: { id: 201, title: 'My 2nd Vault', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 21 } },
+        202: { id: 202, title: 'Friend Vault', type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 22 } },
+      },
+      {
+        21: { description: '#televault-v1' },
+        22: { description: '#televault-v1' },
+      },
+      {
+        21: { _: 'chatMemberStatusCreator' },
+        22: { _: 'chatMemberStatusAdministrator', rights: { can_post_messages: true } },
+      },
+    );
+    const origInvoke = client.invoke;
+    client.invoke = async (req) => {
+      if (req._ === 'getChatHistory') return { messages: [] };
+      return origInvoke(req);
+    };
+
+    const mgr = new SharedVaultManager({
+      client,
+      ownChatId: 100,
+      userDataPath: tmpDir,
+      onChange: () => {},
+    });
+    await mgr.discover();
+
+    const fakeQueue = { add: async () => {}, tasks: [] };
+    const owned = await mgr.ensureOwnedVault(201, { queue: fakeQueue });
+    assert.equal(owned.chatId, 201);
+    assert.equal(owned.title, 'My 2nd Vault');
+    assert.equal(owned.vault.isSharedVault, false);
+    assert.equal(owned.vault.chatId, 201);
+    assert.ok(owned.db);
+    assert.ok(owned.channel);
+
+    await assert.rejects(
+      () => mgr.ensureOwnedVault(202, { queue: fakeQueue }),
+      /not owned/i,
+    );
+    mgr.dispose();
+  });
+
+  test('prunes ghost shared vaults on permanent TDLib errors and does not resurrect from legacy folder', async () => {
+    const manifestPath = path.join(tmpDir, 'known-shared-vaults.json');
+    fs.writeFileSync(manifestPath, JSON.stringify([-1004360325905, -1004360325906]), 'utf8');
+    // Leftover legacy folder that must NOT resurrect pruned vaults once manifest exists.
+    fs.mkdirSync(path.join(tmpDir, 'shared-vaults', '-1004360325905'), { recursive: true });
+
+    const client = {
+      invoke: async (req) => {
+        if (req._ === 'getChats') return { chat_ids: [] };
+        if (req._ === 'getChat' && req.chat_id === -1004360325905) {
+          throw new Error('Chat not found');
+        }
+        if (req._ === 'getChat' && req.chat_id === -1004360325906) {
+          const err = new Error('CHANNEL_PRIVATE');
+          err.code = 400;
+          throw err;
+        }
+        return {};
+      },
+      on: () => {},
+      off: () => {},
+    };
+
+    const mgr = new SharedVaultManager({
+      client,
+      ownChatId: 100,
+      userDataPath: tmpDir,
+      onChange: () => {},
+    });
+
+    await mgr.discover();
+    assert.deepStrictEqual(mgr.getDiscoveredVaults(), []);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf8')), []);
+
+    // Second discover must still not resurrect from the leftover legacy folder.
+    await mgr.discover();
+    assert.deepStrictEqual(mgr.getDiscoveredVaults(), []);
+    mgr.dispose();
+  });
+
+  test('preserves known shared vault when getChat fails with a transient timeout or network error', async () => {
+    const manifestPath = path.join(tmpDir, 'known-shared-vaults.json');
+    fs.writeFileSync(manifestPath, JSON.stringify([-100777888]), 'utf8');
+
+    const client = {
+      invoke: async (req) => {
+        if (req._ === 'getChats') return { chat_ids: [] };
+        if (req._ === 'getChat' && req.chat_id === -100777888) {
+          const err = new Error('Request timed out');
+          err.code = 'TDLIB_TIMEOUT';
+          throw err;
+        }
+        return {};
+      },
+      on: () => {},
+      off: () => {},
+    };
+
+    const mgr = new SharedVaultManager({
+      client,
+      ownChatId: 100,
+      userDataPath: tmpDir,
+      onChange: () => {},
+    });
+
+    await mgr.discover();
+    assert.equal(mgr.getDiscoveredVaults().length, 1);
+    assert.equal(mgr.getDiscoveredVaults()[0].chatId, -100777888);
+    assert.equal(mgr.getDiscoveredVaults()[0].canWrite, false);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf8')), [-100777888]);
+    mgr.dispose();
+  });
 });

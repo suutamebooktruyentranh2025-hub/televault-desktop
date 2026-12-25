@@ -1,9 +1,15 @@
 const path = require('path');
 const fs = require('fs');
-const { ChannelService } = require('../telegram/channelService');
+const { ChannelService, VAULT_MARKER } = require('../telegram/channelService');
+const { resolveChatPhotoPath } = require('../telegram/chatPhoto');
 const { openIndexDb } = require('../db/indexDb');
 const { VaultService } = require('./vaultService');
-const { isWritableSupergroupStatus, isRemovedSupergroupStatus } = require('./sharedVaultPermissions');
+const {
+  isWritableSupergroupStatus,
+  isRemovedSupergroupStatus,
+  isCreatorSupergroupStatus,
+  isPermanentChatInaccessibleError,
+} = require('./sharedVaultPermissions');
 const { readListing, buildListing } = require('./listing');
 const {
   entryName,
@@ -53,9 +59,9 @@ class SharedVaultManager {
 
         this._vaults = [...by_id.values()];
         this._saveKnownSharedChatIds(this._vaults.map((vault_item) => vault_item.chatId));
-        // Clean up instances only for vaults truly inaccessible and not known on disk
+        // Clean up instances for vaults that are no longer discovered or accessible.
         for (const [chatId, inst] of this._instances) {
-          if (!by_id.has(chatId) && !knownOnDisk.has(chatId)) {
+          if (!by_id.has(chatId)) {
             inst.channel.dispose();
             inst.db.close();
             this._instances.delete(chatId);
@@ -92,6 +98,9 @@ class SharedVaultManager {
               ids.add(chatId);
             }
           }
+          // Once the manifest exists, treat it as authoritative so pruned ghost vaults
+          // are never resurrected from leftover legacy directories on disk.
+          return [...ids];
         }
       } catch (err) {
         console.warn('[SharedVaultManager] failed to read known-shared-vaults.json:', err?.message || err);
@@ -147,6 +156,7 @@ class SharedVaultManager {
         supergroup_id: type.supergroup_id,
       });
       let canWrite = false;
+      let isOwner = previous?.isOwner === true;
       try {
         const sg = await this.client.invoke({
           _: 'getSupergroup',
@@ -157,25 +167,30 @@ class SharedVaultManager {
             return null;
           }
           canWrite = isWritableSupergroupStatus(sg.status);
+          isOwner = isCreatorSupergroupStatus(sg.status);
         }
       } catch {
         // Keep discovery available while write permissions are unknown.
       }
       const description = String(full?.description || '');
       const title = String(chat.title || '');
+      const photoPath = (await resolveChatPhotoPath(this.client, chat)) ?? previous?.photoPath ?? null;
       const marker = '#televault-v1';
       if (description.includes(marker) || title.includes(marker)) {
-        return { chatId, title: chat.title || previous?.title || `Vault ${chatId}`, canWrite };
+        return { chatId, title: chat.title || previous?.title || `Vault ${chatId}`, canWrite, isOwner, photoPath };
       }
       // Still treat as shared vault if we already have a local index for it.
       if (previous || this._listKnownSharedChatIds().includes(chatId)) {
-        return { chatId, title: chat.title || previous?.title || `Vault ${chatId}`, canWrite };
+        return { chatId, title: chat.title || previous?.title || `Vault ${chatId}`, canWrite, isOwner, photoPath };
       }
       return null;
-    } catch {
-      if (previous) return { ...previous, canWrite: false };
+    } catch (err) {
+      if (isPermanentChatInaccessibleError(err)) {
+        return null;
+      }
+      if (previous) return { ...previous, canWrite: false, isOwner: previous.isOwner === true, photoPath: previous.photoPath ?? null };
       if (this._listKnownSharedChatIds().includes(chatId)) {
-        return { chatId, title: `Vault ${chatId}`, canWrite: false };
+        return { chatId, title: `Vault ${chatId}`, canWrite: false, isOwner: false, photoPath: null };
       }
       return null;
     }
@@ -185,6 +200,44 @@ class SharedVaultManager {
     const id = Number(chatId);
     const match = this._vaults.find((v) => Number(v.chatId) === id);
     return match?.canWrite === true;
+  }
+
+  /**
+   * Create a new Telegram channel marked with VAULT_MARKER and register it immediately.
+   * @param {string} title
+   * @returns {Promise<{ chatId: number, title: string, canWrite: boolean }>}
+   */
+  async createVault(title) {
+    const trimmed = typeof title === 'string' ? title.trim() : '';
+    if (!trimmed) {
+      throw new Error('Vault name is required');
+    }
+    if (trimmed.length > 128) {
+      throw new Error('Vault name must be 128 characters or fewer');
+    }
+
+    const chat = await this.client.invoke({
+      _: 'createNewSupergroupChat',
+      title: trimmed,
+      is_channel: true,
+      description: `Kho file TeleVault — không xoá kênh này. ${VAULT_MARKER}`,
+    });
+
+    const chatId = Number(chat?.id);
+    if (!Number.isFinite(chatId)) {
+      throw new Error('Telegram did not return a valid channel id');
+    }
+
+    const vault = { chatId, title: String(chat.title || trimmed), canWrite: true, isOwner: true, photoPath: null };
+    const existingIdx = this._vaults.findIndex((v) => Number(v.chatId) === chatId);
+    if (existingIdx >= 0) {
+      this._vaults[existingIdx] = vault;
+    } else {
+      this._vaults.push(vault);
+    }
+    this._saveKnownSharedChatIds(this._vaults.map((v) => v.chatId));
+    this.onChange();
+    return vault;
   }
 
   getDiscoveredVaults() {
@@ -364,6 +417,78 @@ class SharedVaultManager {
       if (deps.onChange) inst.vaultService.onChange = deps.onChange;
     }
     return inst.vaultService;
+  }
+
+  /**
+   * Build (or reuse) a full read/write VaultService for a vault owned by this account.
+   * @param {number|string} chatId
+   * @param {{ queue: import('../transfer/transferQueue').TransferQueue, onChange?: () => void, onUploadDone?: Function }} deps
+   */
+  async ensureOwnedVault(chatId, deps) {
+    const numeric_id = typeof chatId === 'number' ? chatId : Number(chatId);
+    if (!Number.isFinite(numeric_id)) throw new Error('Invalid owned vault chat id');
+
+    let match = this._vaults.find((v) => Number(v.chatId) === numeric_id) || null;
+    if (!match) {
+      await this.discover();
+      match = this._vaults.find((v) => Number(v.chatId) === numeric_id) || null;
+    }
+    if (!match) {
+      const direct = await this._verifySharedVaultChat(numeric_id);
+      if (direct) {
+        const idx = this._vaults.findIndex((v) => Number(v.chatId) === numeric_id);
+        if (idx >= 0) this._vaults[idx] = direct;
+        else this._vaults.push(direct);
+        this._saveKnownSharedChatIds(this._vaults.map((v) => v.chatId));
+        this.onChange();
+        match = direct;
+      }
+    }
+    if (!match || match.isOwner !== true) {
+      throw new Error('Owned vault not found or not owned by this account');
+    }
+    if (!deps?.queue) throw new Error('Transfer queue required for owned vault');
+
+    await this.scanVault(numeric_id);
+    const inst = this._instances.get(numeric_id);
+    if (!inst) throw new Error('Owned vault instance missing');
+
+    if (!inst.vaultService) {
+      inst.vaultService = new VaultService({
+        client: this.client,
+        db: inst.db,
+        channel: inst.channel,
+        queue: deps.queue,
+        chatId: numeric_id,
+        botUploadPool: this.botUploadPool,
+        getMainAccountLabel: this.getMainAccountLabel,
+        isSharedVault: false,
+        onUploadDone: deps.onUploadDone,
+        onChange: deps.onChange || this.onChange,
+      });
+    } else {
+      inst.vaultService.queue = deps.queue;
+      inst.vaultService.botUploadPool = this.botUploadPool;
+      inst.vaultService.getMainAccountLabel = this.getMainAccountLabel;
+      inst.vaultService.isSharedVault = false;
+      if (deps.onUploadDone) inst.vaultService.onUploadDone = deps.onUploadDone;
+      if (deps.onChange) inst.vaultService.onChange = deps.onChange;
+    }
+
+    inst.channel.onMessageSendSucceeded((oldId, newId) => {
+      void inst.vaultService.handleMessageSendSucceeded(oldId, newId);
+    });
+    inst.channel.onMessageSendFailed((oldId) => {
+      inst.vaultService.handleMessageSendFailed(oldId);
+    });
+
+    return {
+      chatId: numeric_id,
+      title: match.title,
+      db: inst.db,
+      channel: inst.channel,
+      vault: inst.vaultService,
+    };
   }
 
   /** @param {number} chatId */

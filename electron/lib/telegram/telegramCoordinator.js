@@ -3,6 +3,7 @@ const { UploadHealthMonitor } = require('./uploadHealthMonitor');
 const { bootstrapTelegram } = require('./bootstrap');
 const { createInteractiveAuth } = require('./authService');
 const { ChannelService } = require('./channelService');
+const { resolveChatPhotoPath } = require('./chatPhoto');
 const { wrapClientWithFloodRetry, FloodWaitError } = require('./floodRetry');
 const { extractTelegramAccountInfo } = require('./telegramUserInfo');
 const { TransferQueue } = require('../transfer/transferQueue');
@@ -53,6 +54,11 @@ class TelegramCoordinator {
     /** @type {TransferQueue | null} */
     this.queue = null;
     this.chatId = null;
+    this.primaryChatId = null;
+    this.primaryVaultTitle = null;
+    this.primaryVaultPhotoPath = null;
+    this.activeVaultChatId = null;
+    this._activeOwnedVault = null;
 
     this.authState = 'starting';
     this.authError = null;
@@ -362,6 +368,17 @@ class TelegramCoordinator {
 
       this.channel = ch;
       this.chatId = chatId;
+      this.primaryChatId = chatId;
+      this.activeVaultChatId = chatId;
+      this._activeOwnedVault = null;
+      try {
+        const primaryChat = await this.client.invoke({ _: 'getChat', chat_id: chatId });
+        this.primaryVaultTitle = primaryChat?.title || 'TeleVault Storage';
+        this.primaryVaultPhotoPath = await resolveChatPhotoPath(this.client, primaryChat);
+      } catch {
+        this.primaryVaultTitle = 'TeleVault Storage';
+        this.primaryVaultPhotoPath = null;
+      }
       this.queue = new TransferQueue({
         uploadGate: this.uploadGate,
         healthMonitor: this.healthMonitor,
@@ -383,8 +400,10 @@ class TelegramCoordinator {
         getMainAccountLabel: this.getMainAccountLabel,
         onUploadDone: this.onUploadDone,
         onChange: () => {
-          this.entryCount = this.db.listVisibleFileCount();
-          broadcastVaultChanged();
+          if (Number(this.activeVaultChatId) === Number(this.primaryChatId)) {
+            this.entryCount = this.db.listVisibleFileCount();
+            broadcastVaultChanged();
+          }
           this.onChange();
         },
       });
@@ -398,8 +417,10 @@ class TelegramCoordinator {
       }
       broadcastTransfersChanged();
       ch.onChange(() => {
-        this.entryCount = this.db.listVisibleFileCount();
-        broadcastVaultChanged();
+        if (Number(this.activeVaultChatId) === Number(this.primaryChatId)) {
+          this.entryCount = this.db.listVisibleFileCount();
+          broadcastVaultChanged();
+        }
         this.onChange();
       });
       ch.onMessageSendSucceeded((oldId, newId) => {
@@ -577,6 +598,124 @@ class TelegramCoordinator {
     }
   }
 
+  getActiveVault() {
+    return this._activeOwnedVault?.vault || this.vault;
+  }
+
+  getActiveVaultDb() {
+    return this._activeOwnedVault?.db || this.db;
+  }
+
+  getActiveVaultChannel() {
+    return this._activeOwnedVault?.channel || this.channel;
+  }
+
+  getActiveVaultChatId() {
+    return this._activeOwnedVault?.chatId ?? this.chatId;
+  }
+
+  async refreshPrimaryVaultInfo() {
+    if (!this.client || this.primaryChatId == null) return;
+    try {
+      const primaryChat = await this.client.invoke({ _: 'getChat', chat_id: this.primaryChatId });
+      if (primaryChat?.title) {
+        this.primaryVaultTitle = primaryChat.title;
+      }
+      this.primaryVaultPhotoPath = await resolveChatPhotoPath(this.client, primaryChat);
+      broadcastVaultChanged();
+      this.onChange();
+    } catch {
+      // Ignore transient TDLib errors during refresh.
+    }
+  }
+
+  getSyncTargetChatId() {
+    const raw = this.db?.gdriveStateGet?.('sync_target_chat_id', '') || '';
+    const trimmed = String(raw).trim();
+    if (trimmed) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return this.primaryChatId ?? null;
+  }
+
+  listOwnedVaults() {
+    if (this.primaryChatId == null) return [];
+    const effectiveTargetId = this.getSyncTargetChatId();
+    const isTarget = (chatId) =>
+      effectiveTargetId != null
+        ? Number(chatId) === Number(effectiveTargetId)
+        : Number(chatId) === Number(this.primaryChatId);
+    const primary = {
+      chatId: this.primaryChatId,
+      title: this.primaryVaultTitle || 'TeleVault Storage',
+      photoPath: this.primaryVaultPhotoPath || null,
+      isPrimary: isTarget(this.primaryChatId),
+      isOwner: true,
+      canWrite: true,
+    };
+    const secondary = (this.sharedVaults?.getDiscoveredVaults() || [])
+      .filter((v) => v.isOwner === true && Number(v.chatId) !== Number(this.primaryChatId))
+      .map((v) => ({ ...v, isPrimary: isTarget(v.chatId) }));
+    return [primary, ...secondary];
+  }
+
+  async switchOwnedVault(targetChatId) {
+    const id = Number(targetChatId);
+    if (!Number.isFinite(id)) throw new Error('Invalid vault chat id');
+
+    if (Number(id) === Number(this.primaryChatId)) {
+      this._activeOwnedVault = null;
+      this.activeVaultChatId = this.primaryChatId;
+      this.entryCount = this.db?.listVisibleFileCount?.() ?? 0;
+      broadcastVaultChanged();
+      this.onChange();
+      return {
+        chatId: this.primaryChatId,
+        title: this.primaryVaultTitle || 'TeleVault Storage',
+        isPrimary: true,
+        isOwner: true,
+        canWrite: true,
+      };
+    }
+
+    if (!this.sharedVaults || !this.queue) throw new Error('not_ready');
+    const owned = await this.sharedVaults.ensureOwnedVault(id, {
+      queue: this.queue,
+      onUploadDone: this.onUploadDone,
+      onChange: () => {
+        if (Number(this.activeVaultChatId) === id) {
+          this.entryCount = owned.db.listVisibleFileCount();
+          broadcastVaultChanged();
+          this.onChange();
+        }
+      },
+    });
+    this._activeOwnedVault = owned;
+    this.activeVaultChatId = owned.chatId;
+    this.entryCount = owned.db.listVisibleFileCount();
+    broadcastVaultChanged();
+    this.onChange();
+    return {
+      chatId: owned.chatId,
+      title: owned.title,
+      isPrimary: false,
+      isOwner: true,
+      canWrite: true,
+    };
+  }
+
+  async createOwnedVault(title) {
+    if (!this.sharedVaults || !this.queue) throw new Error('not_ready');
+    const created = await this.sharedVaults.createVault(title);
+    await this.switchOwnedVault(created.chatId);
+    return {
+      vault: { ...created, isPrimary: false },
+      vaults: this.listOwnedVaults(),
+      activeChatId: this.getActiveVaultChatId(),
+    };
+  }
+
   async _teardownSessionServices() {
     this._syncGen += 1;
     this.channel?.dispose();
@@ -584,6 +723,11 @@ class TelegramCoordinator {
     this.vault = null;
     this.queue = null;
     this.chatId = null;
+    this.primaryChatId = null;
+    this.primaryVaultTitle = null;
+    this.primaryVaultPhotoPath = null;
+    this.activeVaultChatId = null;
+    this._activeOwnedVault = null;
     this.sharedVaults?.dispose();
     this.sharedVaults = null;
     this.scannedCount = 0;

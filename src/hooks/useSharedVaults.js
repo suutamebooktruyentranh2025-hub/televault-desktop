@@ -69,13 +69,14 @@ export function useSharedVaults(viewMode = 'list', accountId = null) {
       const request = ++generation;
       const result = await api.list();
       if (request !== generation || !result?.ok) return;
-      setVaults(result.vaults);
+      const sharedOnly = (result.vaults || []).filter((v) => v.isOwner !== true);
+      setVaults(sharedOnly);
       setActiveVaultId((prev) => {
         const hiddenSet = new Set(hiddenIdsRef.current);
-        if (result.vaults.some((v) => v.chatId === prev && !hiddenSet.has(Number(v.chatId)))) {
+        if (sharedOnly.some((v) => v.chatId === prev && !hiddenSet.has(Number(v.chatId)))) {
           return prev;
         }
-        const firstVisible = result.vaults.find((v) => !hiddenSet.has(Number(v.chatId)));
+        const firstVisible = sharedOnly.find((v) => !hiddenSet.has(Number(v.chatId)));
         return firstVisible?.chatId ?? null;
       });
     }
@@ -127,6 +128,20 @@ export function useSharedVaults(viewMode = 'list', accountId = null) {
     updateHiddenIds(() => []);
   }, [updateHiddenIds]);
 
+  const createVault = useCallback(async (title) => {
+    const result = await api?.create?.(title);
+    if (!result?.ok || !result.vault) {
+      return result || { ok: false, error: 'not_ready' };
+    }
+    if (Array.isArray(result.vaults)) {
+      setVaults(result.vaults.filter((v) => v.isOwner !== true));
+    }
+    updateHiddenIds((prev) => toggleHiddenSharedVaultId(prev, result.vault.chatId, false));
+    setActiveVaultId(result.vault.chatId);
+    browser.goTo('/');
+    return result;
+  }, [browser.goTo, updateHiddenIds]);
+
   return {
     ...browser,
     vaults,
@@ -135,6 +150,7 @@ export function useSharedVaults(viewMode = 'list', accountId = null) {
     activeVaultId,
     activeVault,
     openVault,
+    createVault,
     hideVault,
     unhideVault,
     unhideAllVaults,

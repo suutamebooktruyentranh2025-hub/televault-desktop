@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 const api = window.televault?.session;
 
@@ -16,6 +16,8 @@ const defaultState = {
 
 export function useSession() {
   const [state, setState] = useState(defaultState);
+  const [switchingAccount, setSwitchingAccount] = useState(null);
+  const switchingRef = useRef(false);
 
   const applyState = useCallback((next) => {
     if (!next) return;
@@ -142,10 +144,17 @@ export function useSession() {
     applyState(next);
   }, [applyState]);
 
-  const switchAccount = useCallback(async (accountId) => {
-    if (!api) return;
-    const next = await api.switchAccount(accountId);
-    applyState(next);
+  const switchAccount = useCallback(async (accountId, accountName = '') => {
+    if (!api || switchingRef.current) return;
+    switchingRef.current = true;
+    setSwitchingAccount({ id: accountId, name: accountName || '' });
+    try {
+      const next = await api.switchAccount(accountId);
+      applyState(next);
+    } finally {
+      switchingRef.current = false;
+      setSwitchingAccount(null);
+    }
   }, [applyState]);
 
   const addAccount = useCallback(async () => {
@@ -179,6 +188,7 @@ export function useSession() {
 
   return {
     state,
+    switchingAccount,
     saveTelegramApi,
     submitPhone,
     submitEmail,

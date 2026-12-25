@@ -81,13 +81,13 @@ async function ensureLocalPath(vault, entry) {
 /**
  * @param {{ db: import('../db/indexDb').ReturnType<import('../db/indexDb').openIndexDb>, vault: import('../vault/vaultService').VaultService, folderPrefix: string, onProgress?: (current: number, total: number, name: string) => void }} opts
  */
-async function exportVaultFolder({ db, vault, folderPrefix, onProgress }) {
+async function exportVaultFolder({ db, settingsDb = db, vault, folderPrefix, onProgress }) {
   const files = filesInVaultFolder(db.getAll(), folderPrefix);
   if (files.length === 0) {
     throw new Error('Thư mục không có file để lưu');
   }
 
-  const saveDir = await resolveSaveAsDirectory(db);
+  const saveDir = await resolveSaveAsDirectory(settingsDb);
   if (!saveDir) return null;
 
   const rootName = folderExportName(folderPrefix);

@@ -28,6 +28,35 @@ function registerVaultHandlers(ipcMain, ctx) {
     return vault;
   }
 
+  ipcMain.handle('vault:listOwned', () => {
+    return {
+      ok: true,
+      vaults: ctx.listOwnedVaults?.() || [],
+      activeChatId: ctx.getActiveVaultChatId?.() ?? null,
+      syncTargetChatId: ctx.getSyncTargetChatId?.() ?? null,
+    };
+  });
+
+  ipcMain.handle('vault:switchOwned', async (_evt, { chatId } = {}) => {
+    try {
+      if (!ctx.switchOwnedVault) return { ok: false, error: 'not_ready' };
+      const vault = await ctx.switchOwnedVault(chatId);
+      return { ok: true, vault, activeChatId: ctx.getActiveVaultChatId?.() ?? null };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+
+  ipcMain.handle('vault:createOwned', async (_evt, { title } = {}) => {
+    try {
+      if (!ctx.createOwnedVault) return { ok: false, error: 'not_ready' };
+      const result = await ctx.createOwnedVault(title);
+      return { ok: true, ...result };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+
   registerBrowseHandlers(ipcMain, ctx);
   registerFileOpHandlers(ipcMain, ctx, requireVault);
   registerDuplicateHandlers(ipcMain, ctx);

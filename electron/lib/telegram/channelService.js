@@ -1,5 +1,10 @@
 const { decodeCaption } = require('@televault/core');
-const { isWritableSupergroupStatus, isRemovedSupergroupStatus } = require('../vault/sharedVaultPermissions');
+const {
+  isWritableSupergroupStatus,
+  isRemovedSupergroupStatus,
+  isCreatorSupergroupStatus,
+} = require('../vault/sharedVaultPermissions');
+const { resolveChatPhotoPath } = require('./chatPhoto');
 
 const VAULT_MARKER = '#televault-v1';
 
@@ -709,17 +714,20 @@ class ChannelService {
         console.log(`[TeleVault] Checking channel: ${title} (${chatId}) - Description: ${description}`);
         if (description.includes(VAULT_MARKER) || title.includes(VAULT_MARKER)) {
           let canWrite = false;
+          let isOwner = false;
           try {
             const sg = await client.invoke({ _: 'getSupergroup', supergroup_id: type.supergroup_id });
             if (sg?.status) {
               if (isRemovedSupergroupStatus(sg.status)) continue;
               canWrite = isWritableSupergroupStatus(sg.status);
+              isOwner = isCreatorSupergroupStatus(sg.status);
             }
           } catch {
             // Leave the channel read-only when its write permission is unknown.
           }
-          console.log(`[TeleVault] Found Shared Vault: ${title} (${chatId}) [canWrite=${canWrite}]`);
-          results.push({ chatId, title: chat.title || `Vault ${chatId}`, canWrite });
+          console.log(`[TeleVault] Found Shared Vault: ${title} (${chatId}) [canWrite=${canWrite}, isOwner=${isOwner}]`);
+          const photoPath = await resolveChatPhotoPath(client, chat);
+          results.push({ chatId, title: chat.title || `Vault ${chatId}`, canWrite, isOwner, photoPath });
         }
       } catch (err) {
         // skip inaccessible chats
@@ -730,4 +738,4 @@ class ChannelService {
   }
 }
 
-module.exports = { ChannelService };
+module.exports = { ChannelService, VAULT_MARKER };

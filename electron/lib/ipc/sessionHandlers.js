@@ -342,14 +342,20 @@ function registerSessionHandlers(ctx) {
   }
 
   registerVaultHandlers(ipcMain, {
-    getDb: () => telegram.db,
-    getVault: () => telegram.vault,
+    getAccountDb: () => telegram.db,
+    getDb: () => telegram.getActiveVaultDb(),
+    getVault: () => telegram.getActiveVault(),
     getQueue: () => telegram.queue,
-    getChannel: () => telegram.channel,
-    getChatId: () => telegram.chatId,
-    getIgnoredFormats: () => getVaultIgnoredFormats(telegram.vault?.chatId ?? telegram.chatId)
+    getChannel: () => telegram.getActiveVaultChannel(),
+    getChatId: () => telegram.getActiveVaultChatId(),
+    getIgnoredFormats: () => getVaultIgnoredFormats(telegram.getActiveVaultChatId())
       ?? telegram.db?.gdriveStateGet('ignored_extensions', ''),
     getSharedVaults: () => telegram.sharedVaults,
+    listOwnedVaults: () => telegram.listOwnedVaults(),
+    getActiveVaultChatId: () => telegram.getActiveVaultChatId(),
+    getSyncTargetChatId: () => telegram.getSyncTargetChatId(),
+    switchOwnedVault: (chatId) => telegram.switchOwnedVault(chatId),
+    createOwnedVault: (title) => telegram.createOwnedVault(title),
     onMaxConcurrentChanged: () => {
       gdriveSyncService?.syncConcurrency?.();
     },
@@ -360,6 +366,7 @@ function registerSessionHandlers(ctx) {
 
   registerSharedVaultHandlers(ipcMain, {
     getSharedVaults: () => telegram.sharedVaults,
+    refreshPrimaryVaultInfo: () => telegram.refreshPrimaryVaultInfo(),
     getClient: () => telegram.client,
     getDb: () => telegram.db,
     getIgnoredFormats: getVaultIgnoredFormats,

@@ -95,9 +95,24 @@ function registerSharedVaultHandlers(ipcMain, ctx) {
     try {
       const mgr = ctx.getSharedVaults();
       if (!mgr) return { ok: false, error: 'not_ready' };
-      await mgr.discover();
+      await Promise.all([
+        mgr.discover(),
+        ctx.refreshPrimaryVaultInfo?.(),
+      ]);
       return { ok: true, vaults: mgr.getDiscoveredVaults() };
     } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+
+  ipcMain.handle('sharedVault:create', async (_evt, { title } = {}) => {
+    try {
+      const mgr = ctx.getSharedVaults();
+      if (!mgr) return { ok: false, error: 'not_ready' };
+      const vault = await mgr.createVault(title);
+      return { ok: true, vault, vaults: mgr.getDiscoveredVaults() };
+    } catch (e) {
+      console.error('[TeleVault shared-vault create error]', e);
       return { ok: false, error: String(e.message || e) };
     }
   });

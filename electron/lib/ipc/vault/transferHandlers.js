@@ -5,6 +5,8 @@ const { resolveSaveAsDirectory, copyToSaveDirectory, exportVaultFolder } = requi
 const { walkFilesEntries } = require('./vaultShared');
 
 function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
+  const getAccountDb = () => ctx.getAccountDb?.() || ctx.getDb();
+
   ipcMain.handle('vault:pickUploadFiles', async () => {
     const win = BrowserWindow.getFocusedWindow();
     const result = await dialog.showOpenDialog(win, {
@@ -66,7 +68,7 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
       const entry = db.getByMessageId(messageId);
       if (!entry) return { ok: false, error: 'not_found' };
 
-      const saveDir = await resolveSaveAsDirectory(db);
+      const saveDir = await resolveSaveAsDirectory(getAccountDb());
       if (!saveDir) return { ok: false, cancelled: true };
 
       const { done } = vault.enqueueDownload(entry);
@@ -89,6 +91,7 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
 
       const result = await exportVaultFolder({
         db,
+        settingsDb: getAccountDb(),
         vault,
         folderPrefix: folderPath,
         onProgress: (current, total, name) => {
@@ -111,7 +114,8 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
       const entry = db.getByMessageId(messageId);
       if (!entry) return { ok: false, error: 'not_found' };
       const win = BrowserWindow.getFocusedWindow();
-      const defaultDir = db.getSaveAsDirectory() || undefined;
+      const accountDb = getAccountDb();
+      const defaultDir = accountDb.getSaveAsDirectory() || undefined;
       const fileName = entry.path.split('/').pop() || 'download';
       const result = await dialog.showSaveDialog(win, {
         defaultPath: defaultDir ? path.join(defaultDir, fileName) : fileName,
@@ -120,7 +124,7 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
       const { done } = vault.enqueueDownload(entry);
       const localPath = await done;
       fs.copyFileSync(localPath, result.filePath);
-      db.setSaveAsDirectory(path.dirname(result.filePath));
+      accountDb.setSaveAsDirectory(path.dirname(result.filePath));
       return { ok: true, path: result.filePath };
     } catch (e) {
       console.error('[vault:saveAs]', e);
@@ -213,7 +217,7 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
   });
 
   ipcMain.handle('settings:get', () => {
-    const db = ctx.getDb();
+    const db = getAccountDb();
     if (!db) return { ok: false };
     return {
       ok: true,
@@ -229,7 +233,7 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
 
   ipcMain.handle('settings:pickSaveAsDirectory', async () => {
     if (!ctx.isReady()) return { ok: false };
-    const db = ctx.getDb();
+    const db = getAccountDb();
     const win = BrowserWindow.getFocusedWindow();
     const result = await dialog.showOpenDialog(win, {
       properties: ['openDirectory', 'createDirectory'],
@@ -241,12 +245,12 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
 
   ipcMain.handle('settings:clearSaveAsDirectory', () => {
     if (!ctx.isReady()) return { ok: false };
-    ctx.getDb().clearSaveAsDirectory();
+    getAccountDb().clearSaveAsDirectory();
     return { ok: true };
   });
 
   ipcMain.handle('settings:set', (_evt, settings) => {
-    const db = ctx.getDb();
+    const db = getAccountDb();
     if (!db) return { ok: false };
     if (settings.locale != null) db.setSetting('locale', settings.locale);
     if (settings.theme != null) db.setSetting('theme', settings.theme);

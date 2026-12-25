@@ -14,15 +14,17 @@ import {
   IconTrash,
   IconTransfer,
   IconUploadFolder,
-  IconSharedDrive,
   IconRefresh,
   IconLogout,
   IconUploadFile,
   IconEye,
   IconEyeOff,
+  IconHelp,
 } from './DriveIcons';
+import { VaultAvatar } from './VaultAvatar';
 import { formatWaitTime } from '../utils/format';
 import { formatTelegramUsername, getSidebarAccountSubtitle } from '../utils/accountDisplay';
+import { shouldConfirmAccountSwitch } from '../utils/accountSwitch';
 import { DriveSyncIndicator } from './DriveSyncIndicator';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../constants/vaultConstants';
 
@@ -35,6 +37,14 @@ export function DriveSidebar({
   onNewFolder,
   onUploadFiles,
   onUploadFolder,
+  ownedVaults = [],
+  activeOwnedVaultId,
+  syncTargetChatId = null,
+  onSwitchOwnedVault,
+  onCreateOwnedVault,
+  creatingOwnedVault = false,
+  onOpenVaultGuide,
+  onRefreshVaults,
   sharedVaults = [],
   hiddenSharedVaults = [],
   activeSharedVaultId,
@@ -154,12 +164,91 @@ export function DriveSidebar({
         </div>
 
       <nav className="flex flex-1 min-h-0 flex-col gap-0.5 overflow-y-auto">
-            <NavItem
-              active={section === 'vault' && !isTrash}
-              icon={<IconHome className="h-5 w-5" />}
-              label={t('navVault')}
-              onClick={() => onNavigate('/')}
-            />
+            <div className="group/myvault flex flex-col">
+              <div className="relative flex items-center">
+                <NavItem
+                  active={section === 'vault' && !isTrash && ownedVaults.length <= 1}
+                  icon={<IconHome className="h-5 w-5" />}
+                  label={t('navVault')}
+                  onClick={() => onNavigate('/')}
+                  className="w-full pr-20"
+                />
+                {(onCreateOwnedVault || onOpenVaultGuide || onRefreshVaults) && (
+                  <div className="absolute right-2 flex items-center gap-0.5">
+                    {onCreateOwnedVault && (
+                      <TooltipButton
+                        type="button"
+                        disabled={creatingOwnedVault}
+                        className="rounded p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] disabled:opacity-40 cursor-pointer"
+                        tooltip={t('createSharedVaultTooltip')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCreateOwnedVault();
+                        }}
+                      >
+                        <IconAdd className="h-3.5 w-3.5" />
+                      </TooltipButton>
+                    )}
+                    {onOpenVaultGuide && (
+                      <TooltipButton
+                        type="button"
+                        className="rounded p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] cursor-pointer"
+                        tooltip={t('sharedVaultGuideTooltip')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenVaultGuide();
+                        }}
+                      >
+                        <IconHelp className="h-3.5 w-3.5" />
+                      </TooltipButton>
+                    )}
+                    {onRefreshVaults && (
+                      <TooltipButton
+                        type="button"
+                        className="rounded p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] cursor-pointer"
+                        tooltip={t('refreshList')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRefreshVaults();
+                        }}
+                      >
+                        <IconRefresh className="h-3.5 w-3.5" />
+                      </TooltipButton>
+                    )}
+                  </div>
+                )}
+              </div>
+              {ownedVaults.length > 1 && (
+                <div className="mt-0.5 flex flex-col gap-0.5">
+                  {ownedVaults.map((v) => {
+                    const isActiveOwned = section === 'vault' && !isTrash && Number(activeOwnedVaultId) === Number(v.chatId);
+                    return (
+                      <button
+                        key={v.chatId}
+                        type="button"
+                        onClick={() => onSwitchOwnedVault?.(v.chatId)}
+                        className={`gd-nav-item flex h-9 w-full min-w-0 items-center gap-2.5 pl-9 pr-3 text-[13px] cursor-pointer ${isActiveOwned ? 'active' : ''}`}
+                      >
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                          <VaultAvatar title={v.title} chatId={v.chatId} photoPath={v.photoPath} size="sm" />
+                        </span>
+                        <span
+                          className="min-w-0 flex-1 truncate text-left"
+                          onMouseEnter={handleConditionalTitle(v.title)}
+                        >
+                          {v.title}
+                        </span>
+                        {v.isPrimary && (
+                          <span className="shrink-0 rounded bg-[var(--gd-primary-light)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gd-primary)]">
+                            {t('primaryVaultBadge')}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
             <NavItem
               active={section === 'gdrive'}
               icon={<IconGDriveLogo className="h-5 w-5 shrink-0" />}
@@ -201,25 +290,26 @@ export function DriveSidebar({
               {onDiscoverSharedVaults && (
                 <TooltipButton
                   type="button"
-                  className="rounded p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)]"
+                  className="rounded p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] cursor-pointer"
                   tooltip={t('refreshList')}
                   onClick={onDiscoverSharedVaults}
                 >
-                  <IconRefresh className="h-3 w-3" />
+                  <IconRefresh className="h-3.5 w-3.5" />
                 </TooltipButton>
               )}
             </div>
             {sharedVaults.map((vault) => {
               const isActive = section === 'shared-vault' && activeSharedVaultId === vault.chatId;
+              const isSyncPrimary = syncTargetChatId != null && Number(vault.chatId) === Number(syncTargetChatId);
               return (
                 <div key={vault.chatId} className="group relative flex items-center">
                   <button
                     type="button"
                     onClick={() => onSharedVaultSelect?.(vault.chatId)}
-                    className={`gd-nav-item flex h-10 w-full min-w-0 items-center gap-4 px-4 text-sm ${onHideSharedVault ? 'pr-9' : ''} ${isActive ? 'active' : ''}`}
+                    className={`gd-nav-item flex h-10 w-full min-w-0 items-center gap-3 px-4 text-sm ${onHideSharedVault ? 'pr-9' : ''} ${isActive ? 'active' : ''}`}
                   >
                     <span className="flex h-5 w-5 shrink-0 items-center justify-center">
-                      <IconSharedDrive className="h-5 w-5" />
+                      <VaultAvatar title={vault.title} chatId={vault.chatId} photoPath={vault.photoPath} size="sm" />
                     </span>
                     <span
                       className="min-w-0 flex-1 truncate text-left"
@@ -227,6 +317,11 @@ export function DriveSidebar({
                     >
                       {vault.title}
                     </span>
+                    {isSyncPrimary && (
+                      <span className="shrink-0 rounded bg-[var(--gd-primary-light)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gd-primary)]">
+                        {t('primaryVaultBadge')}
+                      </span>
+                    )}
                   </button>
                   {onHideSharedVault && (
                     <TooltipButton
@@ -273,8 +368,8 @@ export function DriveSidebar({
                         key={vault.chatId}
                         className="flex h-9 items-center gap-3 px-4 pr-2 text-sm text-[var(--gd-text-secondary)] opacity-75 hover:opacity-100"
                       >
-                        <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-                          <IconSharedDrive className="h-4 w-4" />
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                          <VaultAvatar title={vault.title} chatId={vault.chatId} photoPath={vault.photoPath} size="sm" />
                         </span>
                         <span
                           className="min-w-0 flex-1 truncate text-xs"
@@ -392,9 +487,12 @@ export function DriveSidebar({
                   >
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
                         setAccountOpen(false);
-                        onSwitchAccount(acc.id);
+                        if (!shouldConfirmAccountSwitch(activeAccountId, acc.id)) return;
+                        if (await confirm(t('switchAccountConfirm', { name: accDisplayName }))) {
+                          void onSwitchAccount(acc.id, accDisplayName);
+                        }
                       }}
                       className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-4 pr-1 text-left cursor-pointer"
                     >
@@ -466,15 +564,15 @@ export function DriveSidebar({
   );
 }
 
-function NavItem({ active, icon, label, onClick }) {
+function NavItem({ active, icon, label, onClick, className = '' }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`gd-nav-item flex h-10 items-center gap-4 px-4 text-sm ${active ? 'active' : ''}`}
+      className={`gd-nav-item flex h-10 items-center gap-4 px-4 text-sm ${active ? 'active' : ''} ${className}`}
     >
       <span className="flex h-5 w-5 shrink-0 items-center justify-center">{icon}</span>
-      <span>{label}</span>
+      <span className="truncate">{label}</span>
     </button>
   );
 }

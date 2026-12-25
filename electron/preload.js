@@ -28,6 +28,9 @@ contextBridge.exposeInMainWorld('televault', {
     },
   },
   vault: {
+    listOwned: () => ipcRenderer.invoke('vault:listOwned'),
+    switchOwned: (chatId) => ipcRenderer.invoke('vault:switchOwned', { chatId }),
+    createOwned: (title) => ipcRenderer.invoke('vault:createOwned', { title }),
     getListing: (folder, sortField, sortDirection, version, page, targetPath) =>
       ipcRenderer.invoke('vault:getListing', { folder, sortField, sortDirection, version, page, targetPath }),
     getTree: (expanded) => ipcRenderer.invoke('vault:getTree', { expanded }),
@@ -124,6 +127,7 @@ contextBridge.exposeInMainWorld('televault', {
   },
   sharedVault: {
     discover: () => ipcRenderer.invoke('sharedVault:discover'),
+    create: (title) => ipcRenderer.invoke('sharedVault:create', { title }),
     list: () => ipcRenderer.invoke('sharedVault:list'),
     scan: (chatId) => ipcRenderer.invoke('sharedVault:scan', { chatId }),
     rescan: (chatId) => ipcRenderer.invoke('vault:rescanHistory', { chatId }),

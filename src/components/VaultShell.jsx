@@ -37,10 +37,10 @@ import {
   IconMoveTo,
   IconRefresh,
   IconSettings,
-  IconSharedDrive,
   IconTransfer,
   IconTrash,
 } from './DriveIcons';
+import { VaultAvatar } from './VaultAvatar';
 import { TagSelectDropdown } from './TagSelectDropdown';
 import { BrowseScopeDropdown } from './BrowseScopeDropdown';
 
@@ -48,7 +48,43 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const { t, locale } = useI18n();
   const { prompt, confirm, alert } = useDialog();
   const { showToast } = useToast();
-  const vault = useVault({ rootLabel: t('navVault') });
+  const [helpDialogSection, setHelpDialogSection] = useState(null);
+  const [creatingOwnedVault, setCreatingOwnedVault] = useState(false);
+  const creatingOwnedVaultRef = useRef(false);
+  const [ownedVaults, setOwnedVaults] = useState([]);
+  const [activeOwnedVaultId, setActiveOwnedVaultId] = useState(null);
+  const [syncTargetChatId, setSyncTargetChatId] = useState(null);
+
+  const loadOwnedVaults = useCallback(async () => {
+    const api = window.televault?.vault?.listOwned;
+    if (!api) return;
+    try {
+      const res = await api();
+      if (res?.ok && Array.isArray(res.vaults)) {
+        setOwnedVaults(res.vaults);
+        setActiveOwnedVaultId(res.activeChatId ?? res.vaults[0]?.chatId ?? null);
+        setSyncTargetChatId(res.syncTargetChatId ?? null);
+      }
+    } catch {
+      // Ignore transient IPC errors during account switching.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadOwnedVaults();
+    const unsubVault = window.televault?.vault?.onChanged?.(() => { void loadOwnedVaults(); });
+    const unsubShared = window.televault?.sharedVault?.onChanged?.(() => { void loadOwnedVaults(); });
+    const unsubGDrive = window.televault?.gdrive?.onChanged?.(() => { void loadOwnedVaults(); });
+    return () => {
+      unsubVault?.();
+      unsubShared?.();
+      unsubGDrive?.();
+    };
+  }, [activeAccountId, loadOwnedVaults]);
+
+  const activeOwnedVault = ownedVaults.find((v) => Number(v.chatId) === Number(activeOwnedVaultId)) || ownedVaults[0] || null;
+  const activeVaultDisplayLabel = ownedVaults.length > 1 && activeOwnedVault?.title ? activeOwnedVault.title : t('navVault');
+  const vault = useVault({ rootLabel: activeVaultDisplayLabel });
   const sharedVaults = useSharedVaults(vault.viewMode, activeAccountId);
   const transfers = useTransfers({ enabled: true });
   const hasUploadTasks = transfers?.tasks?.some((t) => t.status !== 'cancelled') ?? false;
@@ -240,15 +276,29 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
     } else {
       topBarLeftContent = (
         <div className="flex items-center gap-2.5 min-w-0">
-          <IconHome className="h-5 w-5 shrink-0 text-[var(--gd-primary)]" />
-          <h1 className="text-sm font-semibold text-[var(--gd-text)] truncate">{t('navVault')}</h1>
+          {ownedVaults.length > 1 || activeOwnedVault?.photoPath ? (
+            <VaultAvatar
+              title={activeVaultDisplayLabel}
+              chatId={activeOwnedVault?.chatId}
+              photoPath={activeOwnedVault?.photoPath}
+              size="md"
+            />
+          ) : (
+            <IconHome className="h-5 w-5 shrink-0 text-[var(--gd-primary)]" />
+          )}
+          <h1 className="text-sm font-semibold text-[var(--gd-text)] truncate">{activeVaultDisplayLabel}</h1>
         </div>
       );
     }
   } else if (isSharedSection) {
     topBarLeftContent = (
       <div className="flex items-center gap-2.5 min-w-0">
-        <IconSharedDrive className="h-5 w-5 shrink-0 text-[var(--gd-primary)]" />
+        <VaultAvatar
+          title={sharedVaults.activeVault?.title || t('navSharedWithMe')}
+          chatId={sharedVaults.activeVault?.chatId}
+          photoPath={sharedVaults.activeVault?.photoPath}
+          size="md"
+        />
         <h1 className="text-sm font-semibold text-[var(--gd-text)] truncate">
           {sharedVaults.activeVault?.title || t('navSharedWithMe')}
         </h1>
@@ -477,6 +527,62 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
     />
   ) : null;
 
+  const handleCreateOwnedVault = useCallback(async () => {
+    if (creatingOwnedVaultRef.current) return;
+    const rawTitle = await prompt(t('createSharedVaultPrompt'), '');
+    if (rawTitle === null) return;
+    const trimmed = rawTitle.trim();
+    if (!trimmed) {
+      showToast(t('createSharedVaultNameRequired'), 'error');
+      return;
+    }
+    if (trimmed.length > 128) {
+      showToast(t('createSharedVaultNameTooLong'), 'error');
+      return;
+    }
+    creatingOwnedVaultRef.current = true;
+    setCreatingOwnedVault(true);
+    try {
+      const res = await window.televault?.vault?.createOwned?.(trimmed);
+      if (res?.ok && res.vault) {
+        if (Array.isArray(res.vaults)) setOwnedVaults(res.vaults);
+        setActiveOwnedVaultId(res.activeChatId ?? res.vault.chatId);
+        navigation.setSection('vault');
+        navigation.setVaultView?.('files');
+        navigation.clearSearch();
+        selection.clearSelection();
+        vault.goTo('/');
+        showToast(t('createSharedVaultSuccess', { name: res.vault.title }), 'success');
+      } else {
+        showToast(t('createSharedVaultFailed', { error: res?.error || t('unknownError') }), 'error');
+      }
+    } finally {
+      creatingOwnedVaultRef.current = false;
+      setCreatingOwnedVault(false);
+    }
+  }, [prompt, t, showToast, navigation, selection, vault]);
+
+  const handleSwitchOwnedVault = useCallback(async (chatId) => {
+    if (Number(chatId) === Number(activeOwnedVaultId) && navigation.section === 'vault') {
+      navigation.setVaultView?.('files');
+      navigation.clearSearch();
+      selection.clearSelection();
+      vault.goTo('/');
+      return;
+    }
+    const res = await window.televault?.vault?.switchOwned?.(chatId);
+    if (res?.ok) {
+      setActiveOwnedVaultId(res.activeChatId ?? chatId);
+      navigation.setSection('vault');
+      navigation.setVaultView?.('files');
+      navigation.clearSearch();
+      selection.clearSelection();
+      vault.goTo('/');
+    } else {
+      showToast(t('switchOwnedVaultFailed', { error: res?.error || t('unknownError') }), 'error');
+    }
+  }, [activeOwnedVaultId, navigation, selection, vault, showToast, t]);
+
   const handleHideSharedVault = useCallback((chatId) => {
     sharedVaults.hideVault(chatId);
     if (navigation.section === 'shared-vault' && Number(sharedVaults.activeVaultId) === Number(chatId)) {
@@ -535,6 +641,17 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           onNewFolder={actions.handleCreateFolder}
           onUploadFiles={actions.handleUploadFiles}
           onUploadFolder={actions.handleUploadFolder}
+          ownedVaults={ownedVaults}
+          activeOwnedVaultId={activeOwnedVaultId}
+          syncTargetChatId={syncTargetChatId}
+          onSwitchOwnedVault={handleSwitchOwnedVault}
+          onCreateOwnedVault={handleCreateOwnedVault}
+          creatingOwnedVault={creatingOwnedVault}
+          onOpenVaultGuide={() => {
+            setHelpDialogSection('vault');
+            actions.setShowHelpDialog(true);
+          }}
+          onRefreshVaults={sharedVaults.discover}
           sharedVaults={sharedVaults.visibleVaults}
           hiddenSharedVaults={sharedVaults.hiddenVaults}
           activeSharedVaultId={sharedVaults.activeVaultId}
@@ -565,7 +682,10 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             onSearchSubmit={navigation.submitSearch}
             onSearchClear={navigation.clearSubmittedSearch}
             showSearch={navigation.showSearch}
-            helpAction={() => actions.setShowHelpDialog(true)}
+            helpAction={() => {
+              setHelpDialogSection(null);
+              actions.setShowHelpDialog(true);
+            }}
             leftContent={topBarLeftContent}
             rightContent={topBarRightContent}
             selectionBar={topBarSelectionBar}
@@ -768,8 +888,11 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
 
       {actions.showHelpDialog && (
         <HelpDialog
-          section={navigation.vaultView === 'duplicates' ? 'duplicates' : navigation.section}
-          onClose={() => actions.setShowHelpDialog(false)}
+          section={helpDialogSection || (navigation.vaultView === 'duplicates' ? 'duplicates' : navigation.section)}
+          onClose={() => {
+            setHelpDialogSection(null);
+            actions.setShowHelpDialog(false);
+          }}
         />
       )}
 
