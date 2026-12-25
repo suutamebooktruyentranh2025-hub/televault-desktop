@@ -59,7 +59,6 @@ export function DriveSidebar({
   activeAccountId,
   onSwitchAccount,
   onAddAccount,
-  onRemoveAccount,
   onSignOut,
   floodWaitSec = 0,
   syncStatus,
@@ -503,62 +502,41 @@ export function DriveSidebar({
                 const accUsername = formatTelegramUsername(acc.username);
                 const accDisplayName = acc.name || t('defaultUserName');
                 return (
-                  <div
+                  <button
                     key={acc.id}
-                    className="flex w-full items-center gap-1 pr-2 hover:bg-[var(--gd-hover)]"
+                    type="button"
+                    onClick={async () => {
+                      setAccountOpen(false);
+                      if (!shouldConfirmAccountSwitch(activeAccountId, acc.id)) return;
+                      if (await confirm(t('switchAccountConfirm', { name: accDisplayName }))) {
+                        void onSwitchAccount(acc.id, accDisplayName);
+                      }
+                    }}
+                    className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-left cursor-pointer hover:bg-[var(--gd-hover)]"
                   >
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setAccountOpen(false);
-                        if (!shouldConfirmAccountSwitch(activeAccountId, acc.id)) return;
-                        if (await confirm(t('switchAccountConfirm', { name: accDisplayName }))) {
-                          void onSwitchAccount(acc.id, accDisplayName);
-                        }
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-4 pr-1 text-left cursor-pointer"
-                    >
-                      <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-200 dark:bg-zinc-700 text-xs font-medium">
-                        {acc.name ? acc.name.charAt(0).toUpperCase() : 'U'}
-                      </div>
-                      <div className="flex flex-col min-w-0 flex-1">
-                        <span
-                          className={`truncate text-sm ${acc.id === activeAccountId ? 'font-semibold text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
-                          onMouseEnter={handleConditionalTitle(acc.name)}
-                        >
-                          {acc.name}
-                        </span>
-                        {accUsername && (
-                          <span
-                            className="truncate text-[11px] text-[var(--gd-text-secondary)]"
-                            onMouseEnter={handleConditionalTitle(accUsername)}
-                          >
-                            {accUsername}
-                          </span>
-                        )}
-                      </div>
-                      {acc.id === activeAccountId && (
-                        <div className="h-2 w-2 shrink-0 rounded-full bg-[var(--gd-primary)]" />
-                      )}
-                    </button>
-                    {onRemoveAccount && (
-                      <TooltipButton
-                        type="button"
-                        tooltip={t('removeAccountTooltip')}
-                        aria-label={t('removeAccountTooltip')}
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          setAccountOpen(false);
-                          if (await confirm(t('removeAccountConfirm', { name: accDisplayName }))) {
-                            void onRemoveAccount(acc.id);
-                          }
-                        }}
-                        className="shrink-0 rounded-lg p-1.5 text-[var(--gd-text-secondary)] hover:bg-red-500/10 hover:text-red-500 transition-colors cursor-pointer"
+                    <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-200 dark:bg-zinc-700 text-xs font-medium">
+                      {acc.name ? acc.name.charAt(0).toUpperCase() : 'U'}
+                    </div>
+                    <div className="flex flex-col min-w-0 flex-1">
+                      <span
+                        className={`truncate text-sm ${acc.id === activeAccountId ? 'font-semibold text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
+                        onMouseEnter={handleConditionalTitle(acc.name)}
                       >
-                        <IconTrash className="h-3.5 w-3.5" />
-                      </TooltipButton>
+                        {acc.name}
+                      </span>
+                      {accUsername && (
+                        <span
+                          className="truncate text-[11px] text-[var(--gd-text-secondary)]"
+                          onMouseEnter={handleConditionalTitle(accUsername)}
+                        >
+                          {accUsername}
+                        </span>
+                      )}
+                    </div>
+                    {acc.id === activeAccountId && (
+                      <div className="h-2 w-2 shrink-0 rounded-full bg-[var(--gd-primary)]" />
                     )}
-                  </div>
+                  </button>
                 );
               })}
               <div className="my-1 border-t border-[var(--gd-border)]" />

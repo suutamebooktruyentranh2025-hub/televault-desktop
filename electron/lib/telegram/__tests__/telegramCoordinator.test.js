@@ -49,7 +49,7 @@ test('logOutTelegram without creds resolves without deadlocking on _lifecycle', 
   }
 });
 
-test('logOutTelegram removes index.db along with -wal and -shm files', async () => {
+test('logOutTelegram closes SQLite without unlinking the account index or its sidecars', async t => {
   const dir = makeTempDir();
   const indexPath = path.join(dir, 'index.db');
   fs.writeFileSync(indexPath, 'db');
@@ -58,16 +58,18 @@ test('logOutTelegram removes index.db along with -wal and -shm files', async () 
 
   try {
     const coordinator = new TelegramCoordinator({ userDataPath: dir });
-    coordinator.db = { close: () => {} };
+    const close = t.mock.fn();
+    coordinator.db = { close };
 
     const timer = new Promise((_, reject) =>
       setTimeout(() => reject(new Error('logOutTelegram deadlocked')), 500),
     );
     await Promise.race([coordinator.logOutTelegram(null), timer]);
 
-    assert.equal(fs.existsSync(indexPath), false);
-    assert.equal(fs.existsSync(`${indexPath}-wal`), false);
-    assert.equal(fs.existsSync(`${indexPath}-shm`), false);
+    assert.equal(close.mock.callCount(), 1);
+    for (const [suffix, expected] of [['', 'db'], ['-wal', 'wal'], ['-shm', 'shm']]) {
+      assert.equal(fs.readFileSync(indexPath + suffix, 'utf8'), expected);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

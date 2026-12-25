@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { IconFolder, IconLogout, IconTrash } from '../components/DriveIcons';
+import { IconFolder, IconLogout } from '../components/DriveIcons';
 import { SettingsSelect } from '../components/SettingsSelect';
 import { InitialSyncDialog } from '../components/InitialSyncDialog';
 import { useI18n } from '../context/I18nContext';
@@ -226,13 +226,6 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
   async function handleSignOutTelegram() {
     if (await confirm(t('signOutTelegramConfirm'))) {
       void sessionApi?.signOutTelegram();
-    }
-  }
-
-  async function handleRemoveAccount() {
-    const name = account?.name || t('defaultUserName');
-    if (await confirm(t('removeAccountConfirm', { name }))) {
-      void sessionApi?.removeAccount?.();
     }
   }
 
@@ -609,14 +602,6 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                   >
                     <IconLogout className="h-4 w-4" />
                     <span>{t('signOutTelegram')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-semibold text-[var(--gd-text-secondary)] border border-[var(--gd-border)] hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 rounded-xl transition-colors cursor-pointer shrink-0"
-                    onClick={() => void handleRemoveAccount()}
-                  >
-                    <IconTrash className="h-4 w-4" />
-                    <span>{t('removeAccount')}</span>
                   </button>
                 </div>
               </div>

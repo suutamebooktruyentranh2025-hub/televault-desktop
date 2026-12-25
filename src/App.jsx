@@ -7,7 +7,7 @@ import { VaultShell } from './components/VaultShell';
 import { useI18n } from './context/I18nContext';
 
 export default function App() {
-  const { state, switchingAccount, saveTelegramApi, submitPhone, submitEmail, submitEmailCode, submitRegistration, submitCode, submitPassword, signOut, switchAccount, addAccount, removeAccount, resetTelegramApi, factoryReset } =
+  const { state, switchingAccount, saveTelegramApi, submitPhone, submitEmail, submitEmailCode, submitRegistration, submitCode, submitPassword, signOut, switchAccount, addAccount, resetTelegramApi } =
     useSession();
   const { t } = useI18n();
   const [adding, setAdding] = useState(false);
@@ -15,6 +15,9 @@ export default function App() {
   const active = accounts.find(account => account.id === state.activeAccountId);
   const previous = accounts.find(account => account.id === active?.previousAccountId);
   const authenticating = ['telegramApiSetup', 'auth', 'telegramBooting'].includes(state.phase);
+  const switchTargets = authenticating && !adding && !previous && state.authState !== 'ready' && state.phase !== 'telegramBooting'
+    ? accounts.filter(account => account.id !== state.activeAccountId && !account.signedOut && !account.previousAccountId)
+    : [];
   const canCancel = previous && state.authState !== 'ready';
 
   async function startAddition(apiId, apiHash) {
@@ -39,7 +42,6 @@ export default function App() {
           onSignOut={signOut}
           onSwitchAccount={switchAccount}
           onAddAccount={() => setAdding(true)}
-          onRemoveAccount={removeAccount}
           floodWaitSec={state.floodWaitSec || 0}
         />
       </div>
@@ -52,6 +54,8 @@ export default function App() {
       {(adding || authenticating) && (
         <TelegramAuthScreen
           overlay={adding}
+          switchTargets={switchTargets}
+          onSwitchAccount={switchAccount}
           onReturn={adding ? () => setAdding(false) : canCancel ? () => switchAccount(previous.id, previous.name, active.id) : undefined}
           phase={adding ? 'telegramApiSetup' : state.phase}
           authState={adding ? 'waitPhone' : state.authState || 'waitPhone'}
@@ -67,7 +71,6 @@ export default function App() {
           onSubmitCode={submitCode}
           onSubmitPassword={submitPassword}
           onResetApi={resetTelegramApi}
-          onFactoryReset={adding || previous ? undefined : factoryReset}
         />
       )}
       {switchingAccount && (

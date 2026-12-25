@@ -165,22 +165,10 @@ export function useSession() {
     applyState(next);
   }, [applyState]);
 
-  const removeAccount = useCallback(async (accountId) => {
-    if (!api?.removeAccount) return;
-    const next = await api.removeAccount(accountId);
-    applyState(next);
-  }, [applyState]);
-
-
   const resetTelegramApi = useCallback(async () => {
     if (!api) return;
     const next = await api.resetTelegramApi();
     applyState(next);
-  }, [applyState]);
-
-  const factoryReset = useCallback(async () => {
-    if (!api) return;
-    await api.factoryReset();
   }, [applyState]);
 
   const checkAccountStatus = useCallback(async () => {
@@ -201,9 +189,7 @@ export function useSession() {
     signOut,
     switchAccount,
     addAccount,
-    removeAccount,
     resetTelegramApi,
-    factoryReset,
     checkAccountStatus,
   };
 }

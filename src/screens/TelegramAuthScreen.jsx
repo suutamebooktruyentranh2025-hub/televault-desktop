@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../context/I18nContext';
+import { SettingsSelect } from '../components/SettingsSelect';
 import { TooltipButton } from '../components/TooltipButton';
 import { IconClose, IconDriveLogo } from '../components/DriveIcons';
 import { PhoneCountryInput } from '../components/PhoneCountryInput';
@@ -33,6 +34,8 @@ export function TelegramAuthScreen({
   restartRecommended = false,
   overlay = false,
   onReturn,
+  switchTargets = [],
+  onSwitchAccount,
   onSubmitApiAndPhone,
   onSubmitPhone,
   onSubmitEmail,
@@ -41,7 +44,6 @@ export function TelegramAuthScreen({
   onSubmitCode,
   onSubmitPassword,
   onResetApi,
-  onFactoryReset,
 }) {
   const { t, locale } = useI18n();
   const { confirm } = useDialog();
@@ -336,6 +338,31 @@ export function TelegramAuthScreen({
             {t('cancelAddAccount')}
           </button>
         )}
+        {switchTargets.length > 0 && (
+          <SettingsSelect
+            className="mt-2 w-full"
+            menuPlacement="top"
+            disabled={busy}
+            value={t('switchAccount')}
+            ariaLabel={t('switchAccount')}
+            options={switchTargets.map(account => ({
+              value: account.id,
+              label: account.name || t('defaultUserName'),
+            }))}
+            onChange={id => {
+              const target = switchTargets.find(account => account.id === id);
+              if (!target) return;
+              setPendingPhone(null);
+              setValue('');
+              setNationalNumber('');
+              setLastName('');
+              setApiId('');
+              setApiHash('');
+              setLocalError('');
+              void onSwitchAccount(target.id, target.name);
+            }}
+          />
+        )}
       </form>
 
       {!overlay && (
@@ -364,20 +391,6 @@ export function TelegramAuthScreen({
           >
             {t('settingsBackupImport')}
           </button>
-
-          {onFactoryReset && (
-            <button
-              type="button"
-              onClick={async () => {
-                if (await confirm(t('factoryResetConfirm'))) {
-                  onFactoryReset();
-                }
-              }}
-              className="text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-danger)] hover:underline"
-            >
-              {t('authWipeAllData')}
-            </button>
-          )}
         </div>
       )}
     </div>

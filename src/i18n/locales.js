@@ -310,12 +310,8 @@ export const vi = {
   settingsBackupImportConfirm:
     'Import sẽ XÓA và thay thế toàn bộ dữ liệu local hiện tại bằng bản backup. Hãy xuất backup hiện tại trước nếu còn cần. App sẽ khởi động lại. Tiếp tục?',
   settingsBackupError: 'Backup thất bại: {error}',
-  factoryResetConfirm:
-    'Xóa toàn bộ dữ liệu cài đặt của ứng dụng? Hành động này không thể hoàn tác. Nên xuất bản sao lưu (Cài đặt → Sao lưu) trước để tránh sync trùng file sau này.',
-  settingsLogoutHint:
-    'Đăng xuất Telegram trên thiết bị này (xóa session TDLib). Sau khi đăng xuất, hãy thoát hoàn toàn app rồi mở lại trước khi đăng nhập lại.',
   signOutTelegramConfirm:
-    'Bạn có chắc chắn muốn đăng xuất Telegram khỏi thiết bị này? Thao tác này sẽ xóa phiên đăng nhập TDLib hiện tại.',
+    'Đăng xuất Telegram trên thiết bị này? TeleVault sẽ giữ hồ sơ và dữ liệu cục bộ của tài khoản. Bạn cần xác thực lại để đăng nhập.',
   signOutGoogleHint: 'Chỉ đăng xuất Google. Session Telegram được giữ để lần sau không cần nhập OTP lại.',
   authRestartAfterLogoutHint:
     'Telegram không khởi động được. Kiểm tra cấu hình API rồi thử lại.',
@@ -728,9 +724,6 @@ export const vi = {
   switchAccountConfirm: 'Chuyển sang tài khoản "{name}"? Các phiên đồng bộ đang chạy sẽ tạm dừng trong lúc chuyển đổi.',
   switchingAccountTitle: 'Đang chuyển sang {name}...',
   switchingAccountSubtitle: 'Đang khởi tạo phiên Telegram và tải dữ liệu kho, vui lòng đợi trong giây lát.',
-  removeAccount: 'Xóa tài khoản',
-  removeAccountTooltip: 'Xóa tài khoản khỏi thiết bị này',
-  removeAccountConfirm: 'Xóa tài khoản "{name}" khỏi thiết bị này? Phiên đăng nhập và bộ nhớ đệm cục bộ của tài khoản sẽ bị xóa (dữ liệu đã lưu trên Telegram không bị ảnh hưởng).',
   addNewAccount: 'Thêm tài khoản mới',
   signOutDevice: 'Đăng xuất khỏi thiết bị',
   defaultUserName: 'Người dùng',
@@ -774,7 +767,6 @@ export const vi = {
   authApiIdPlaceholder: 'VD: 12345678',
   authApiHashPlaceholder: 'VD: abcdef1234567890abcdef',
   authChangeApiConfig: 'Thay đổi cấu hình API (API ID/Hash)',
-  authWipeAllData: 'Xóa toàn bộ dữ liệu ứng dụng',
   gdriveSyncThisFolder: 'Đồng bộ folder này',
   gdriveSyncSubfolders: 'Đồng bộ cả subfolders',
   gdriveOpenInGDrive: 'Mở trên Google Drive',
@@ -1511,12 +1503,8 @@ export const en = {
   settingsBackupImportConfirm:
     'Import will DELETE and replace all current local data with the backup. Export a backup of the current data first if you still need it. The app will restart. Continue?',
   settingsBackupError: 'Backup failed: {error}',
-  factoryResetConfirm:
-    'Delete all app data? This cannot be undone. Export a backup (Settings → Backup) first to avoid duplicate file sync later.',
-  settingsLogoutHint:
-    'Sign out of Telegram on this device (clears TDLib session). After signing out, fully quit and reopen the app before signing in again.',
   signOutTelegramConfirm:
-    'Are you sure you want to sign out of Telegram on this device? This will clear the current TDLib session.',
+    'Sign out of Telegram on this device? TeleVault will keep your account profile and local data. You will need to authenticate again to sign in.',
   signOutGoogleHint: 'Signs out of Google only. Your Telegram session is kept so you will not need OTP again next time.',
   authRestartAfterLogoutHint:
     'Telegram could not start. Check your API settings and try again.',
@@ -1927,9 +1915,6 @@ export const en = {
   switchAccountConfirm: 'Switch to account "{name}"? Active sync sessions will pause while switching.',
   switchingAccountTitle: 'Switching to {name}...',
   switchingAccountSubtitle: 'Initializing Telegram session and loading vault data, please wait a moment.',
-  removeAccount: 'Remove account',
-  removeAccountTooltip: 'Remove account from this device',
-  removeAccountConfirm: 'Remove account "{name}" from this device? Its local session and cache will be deleted (files stored on Telegram are not affected).',
   addNewAccount: 'Add new account',
   signOutDevice: 'Sign out of device',
   defaultUserName: 'User',
@@ -1973,7 +1958,6 @@ export const en = {
   authApiIdPlaceholder: 'e.g. 12345678',
   authApiHashPlaceholder: 'e.g. abcdef1234567890abcdef',
   authChangeApiConfig: 'Change API configuration (API ID/Hash)',
-  authWipeAllData: 'Wipe all application data',
   gdriveSyncThisFolder: 'Sync this folder',
   gdriveSyncSubfolders: 'Sync subfolders as well',
   gdriveOpenInGDrive: 'Open in Google Drive',

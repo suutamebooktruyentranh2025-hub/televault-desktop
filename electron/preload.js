@@ -18,9 +18,7 @@ contextBridge.exposeInMainWorld('televault', {
     switchAccount: (accountId) => ipcRenderer.invoke('session:switchAccount', accountId),
     addAccount: () => ipcRenderer.invoke('session:addAccount'),
     cancelAddAccount: (draftId) => ipcRenderer.invoke('session:cancelAddAccount', draftId),
-    removeAccount: (accountId) => ipcRenderer.invoke('session:removeAccount', accountId),
     resetTelegramApi: () => ipcRenderer.invoke('session:resetTelegramApi'),
-    factoryReset: () => ipcRenderer.invoke('session:factoryReset'),
     checkAccountStatus: () => ipcRenderer.invoke('session:checkAccountStatus'),
     onChanged: (callback) => {
       const listener = (_evt, state) => callback(state);

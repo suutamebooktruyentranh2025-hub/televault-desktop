@@ -72,8 +72,8 @@ class AccountManager {
     return this.state.accounts[id] || null;
   }
 
-  _isSelectable(account) {
-    if (!account || account.previousAccountId) return false;
+  isSelectable(account) {
+    if (!account || account.signedOut || account.previousAccountId) return false;
     // Earlier versions saved just { id, name: 'Mới' } before login.
     // Telegram profiles include additional fields even when the username is empty.
     return account.name !== 'Mới' || Object.keys(account).some(key => key !== 'id' && key !== 'name');
@@ -82,7 +82,7 @@ class AccountManager {
   getAccounts() {
     // The active draft is needed by the login screen to cancel an in-progress addition.
     return Object.values(this.state.accounts).filter(account =>
-      account.id === this.state.activeId || this._isSelectable(account)
+      !account.signedOut && (account.id === this.state.activeId || this.isSelectable(account))
     );
   }
 
@@ -110,8 +110,9 @@ class AccountManager {
 
   finishAccountAddition() {
     const current = this.getAccount(this.getActiveAccountId());
-    if (!current || current.loginCompleted) return;
-    if (!current.previousAccountId && current.name !== 'Mới') return;
+    if (!current) return;
+    if (!current.signedOut && (current.loginCompleted || (!current.previousAccountId && current.name !== 'Mới'))) return;
+    current.signedOut = false;
     delete current.previousAccountId;
     current.loginCompleted = true;
     this._save();
@@ -119,7 +120,7 @@ class AccountManager {
 
   cancelAccountAddition(draftId, previousId) {
     if (!previousId || previousId === draftId || this.getActiveAccountId() !== draftId ||
-        this.getAccount(draftId)?.previousAccountId !== previousId || !this.getAccount(previousId)) {
+        this.getAccount(draftId)?.previousAccountId !== previousId || !this.isSelectable(this.getAccount(previousId))) {
       return false;
     }
     this.state.activeId = previousId;
@@ -127,7 +128,7 @@ class AccountManager {
   }
 
   setActiveAccount(id) {
-    if (this._isSelectable(this.state.accounts[id])) {
+    if (this.isSelectable(this.state.accounts[id])) {
       this.state.activeId = id;
       this._save();
       return true;

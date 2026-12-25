@@ -45,7 +45,7 @@ import { VaultAvatar } from './VaultAvatar';
 import { TagSelectDropdown } from './TagSelectDropdown';
 import { BrowseScopeDropdown } from './BrowseScopeDropdown';
 
-export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccount, onAddAccount, onRemoveAccount, floodWaitSec = 0 }) {
+export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccount, onAddAccount, floodWaitSec = 0 }) {
   const { t, locale } = useI18n();
   const { prompt, confirm, alert } = useDialog();
   const { showToast } = useToast();
@@ -803,7 +803,6 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           activeAccountId={activeAccountId}
           onSwitchAccount={onSwitchAccount}
           onAddAccount={onAddAccount}
-          onRemoveAccount={onRemoveAccount}
           onSignOut={onSignOut}
           floodWaitSec={floodWaitSec}
           syncStatus={navigation.syncStatus}

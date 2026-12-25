@@ -121,3 +121,20 @@ test('a completed account remains selectable while its profile is loading', (t) 
   mgr.setActiveAccount('current');
   assert.equal(mgr.setActiveAccount(draft.id), true);
 });
+
+test('removing the active account never promotes an account that signed out', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-signed-out-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mgr = new AccountManager(dir);
+  mgr.addOrUpdateAccount('a', { signedOut: true });
+  mgr.addOrUpdateAccount('b');
+  mgr.addOrUpdateAccount('c');
+  assert.deepEqual(mgr.getAccounts().map(a => a.id), ['b', 'c']);
+  mgr.setActiveAccount('b');
+  assert.equal(mgr.setActiveAccount('a'), false);
+  mgr.deleteAccount('b');
+  assert.equal(mgr.getActiveAccountId(), 'c');
+  mgr.deleteAccount('c');
+  assert.equal(mgr.getActiveAccountId(), null);
+  assert.ok(mgr.getAccount('a'));
+});

@@ -32,6 +32,7 @@ function registerSessionHandlers(ctx) {
   let phase = 'booting';
   let telegramApi = null;
   let authError = null;
+  let signingOut = null;
   
   const accountManager = new AccountManager(ctx.userDataPath);
   const coverCacheService = new CoverCacheService({
@@ -68,10 +69,17 @@ function registerSessionHandlers(ctx) {
     return num;
   }
 
+  function canSwitchTo(account) {
+    return account && account.id !== accountManager.getActiveAccountId() &&
+      accountManager.isSelectable(account) &&
+      Boolean(tgApiStore.load({ userDataPath: ctx.userDataPath, userId: account.id }));
+  }
+
   async function performSwitchAccount(accountId) {
-    if (!accountManager.setActiveAccount(accountId)) return false;
+    if (signingOut || !canSwitchTo(accountManager.getAccount(accountId))) return false;
     await runLifecycle(() => stopBackgroundServices());
     await telegram.shutdown();
+    if (!accountManager.setActiveAccount(accountId)) return false;
     return startSelectedAccount();
   }
 
@@ -91,6 +99,7 @@ function registerSessionHandlers(ctx) {
   }
 
   async function triggerAccountRotation({ reason = 'manual', markCurrentCooldown = false } = {}) {
+    if (signingOut) return { ok: false, reason: 'signing_out' };
     if (rotationInProgress) return { ok: false, reason: 'rotation_in_progress' };
     const activeId = accountManager.getActiveAccountId();
     const targetChatId = getActiveSharedTargetChatId();
@@ -324,8 +333,15 @@ function registerSessionHandlers(ctx) {
       safeBroadcast('uploadBoost:changed', {});
     },
     onChange: () => {
-      if (telegram.getSnapshot().authState === 'ready') {
+      const { authState } = telegram.getSnapshot();
+      if (authState === 'ready') {
         accountManager.finishAccountAddition();
+      } else if (authState === 'waitPhone') {
+        // TDLib has requested authentication again for a previously saved session.
+        const active = accountManager.getAccount(accountManager.getActiveAccountId());
+        if (active && !active.previousAccountId && !active.signedOut) {
+          accountManager.addOrUpdateAccount(active.id, { signedOut: true });
+        }
       }
       void runLifecycle(async () => {
         await recomputePhase();
@@ -522,7 +538,11 @@ function registerSessionHandlers(ctx) {
       bootError: tgSnap.bootError,
       floodWaitSec: tgSnap.floodWaitSec || 0,
       telegramRestartRecommended: Boolean(tgSnap.bootError),
-      accounts: accountManager.getAccounts(),
+      accounts: accountManager.getAccounts().filter(account =>
+        account.id === accountManager.getActiveAccountId() ||
+        !['auth', 'telegramApiSetup'].includes(phase) ||
+        canSwitchTo(account)
+      ),
       activeAccountId: accountManager.getActiveAccountId(),
     };
   }
@@ -535,7 +555,8 @@ function registerSessionHandlers(ctx) {
     hydratePromise = (async () => {
       phase = 'booting';
       await recomputePhase();
-      if (telegramApi) {
+      const active = accountManager.getAccount(accountManager.getActiveAccountId() || 'default');
+      if (telegramApi && !active?.signedOut) {
         await maybeStartTelegram();
       }
       await recomputePhase();
@@ -556,16 +577,33 @@ function registerSessionHandlers(ctx) {
   });
 
 
-  ipcMain.handle('session:signOut', async () => {
-    // Close TDLib client without logOut — Telegram auth stays in userData/td for next sign-in.
-    await runLifecycle(() => stopBackgroundServices());
-    await telegram.shutdown();
-    telegramApi = null;
-    phase = 'telegramApiSetup';
+  async function signOutCurrent(fromSettings) {
+    const currentId = accountManager.getActiveAccountId();
     authError = null;
-    return buildState();
-  });
+    try {
+      await runLifecycle(() => stopBackgroundServices());
+      if (fromSettings || telegramSnapshot().authState === 'ready') {
+        await telegram.logOutTelegram(fromSettings ? telegramApi : null);
+      } else {
+        await telegram.shutdown();
+      }
+      if (currentId) accountManager.addOrUpdateAccount(currentId, { signedOut: true });
+    } catch (error) {
+      authError = String(error.message || error);
+    }
+    await recomputePhase();
+    return broadcastState();
+  }
 
+  function signOut(fromSettings) {
+    if (!signingOut) {
+      signingOut = signOutCurrent(fromSettings).finally(() => { signingOut = null; });
+    }
+    return signingOut;
+  }
+
+  ipcMain.handle('session:signOut', () => signOut(false));
+  ipcMain.handle('session:signOutTelegram', () => signOut(true));
 
   ipcMain.handle('session:saveTelegramApi', async (_evt, { apiId, apiHash }) => {
     authError = null;
@@ -615,18 +653,6 @@ function registerSessionHandlers(ctx) {
   registerAuthInput('submitCode', 'waitCode', ({ code }) => telegram.submitCode(code));
   registerAuthInput('submitPassword', 'waitPassword', ({ password }) => telegram.submitPassword(password));
 
-  ipcMain.handle('session:signOutTelegram', async () => {
-    try {
-      authError = null;
-      await telegram.logOutTelegram(telegramApi);
-    } catch (e) {
-      authError = String(e.message || e);
-    }
-    await recomputePhase();
-    broadcastState();
-    return buildState();
-  });
-
   ipcMain.handle('session:switchAccount', async (_evt, accountId) => {
     await performSwitchAccount(accountId);
     return buildState();
@@ -662,44 +688,6 @@ function registerSessionHandlers(ctx) {
     return buildState();
   });
 
-  ipcMain.handle('session:removeAccount', async (_evt, accountId) => {
-    const targetId = accountId || accountManager.getActiveAccountId();
-    if (!targetId || !accountManager.getAccount(targetId)) {
-      return buildState();
-    }
-    const isRemovingActive = targetId === accountManager.getActiveAccountId();
-    if (isRemovingActive) {
-      await runLifecycle(() => stopBackgroundServices());
-      await telegram.logOutTelegram(null).catch(() => {});
-      await telegram.shutdown();
-      uploadHealthMonitor.reset();
-    }
-    accountManager.deleteAccount(targetId);
-    tgApiStore.clear({ userDataPath: ctx.userDataPath, userId: targetId });
-    accountManager.removeAccountData(targetId);
-    accountRotationManager.removeAccount?.(targetId);
-    if (isRemovingActive) {
-      telegram.userDataPath = getActiveUserDataPath();
-      telegramApi = null;
-      authError = null;
-      const nextActiveId = accountManager.getActiveAccountId();
-      if (nextActiveId) {
-        phase = 'booting';
-        await recomputePhase();
-        if (telegramApi) {
-          await maybeStartTelegram();
-        }
-        await recomputePhase();
-      } else {
-        phase = 'telegramApiSetup';
-        await recomputePhase();
-      }
-    }
-    broadcastState();
-    safeBroadcast('uploadBoost:changed', {});
-    return buildState();
-  });
-
   ipcMain.handle('session:resetTelegramApi', async () => {
     await runLifecycle(() => stopBackgroundServices());
     const activeId = accountManager.getActiveAccountId();
@@ -712,21 +700,6 @@ function registerSessionHandlers(ctx) {
     authError = null;
     await recomputePhase();
     return buildState();
-  });
-
-  ipcMain.handle('session:factoryReset', async () => {
-    const { app } = require('electron');
-    const fs = require('fs');
-    await runLifecycle(() => stopBackgroundServices());
-    await botUploadPool.dispose().catch(() => {});
-    await telegram.shutdown();
-    try {
-      fs.rmSync(ctx.userDataPath, { recursive: true, force: true });
-    } catch (e) {
-      console.error('Failed to wipe user data:', e);
-    }
-    app.relaunch();
-    app.exit(0);
   });
 
   ipcMain.handle('backup:export', async (_evt, { includeSessions = false } = {}) => {
