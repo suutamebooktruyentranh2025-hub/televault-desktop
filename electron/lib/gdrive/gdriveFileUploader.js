@@ -24,6 +24,18 @@ const uploaderMethods = {
   },
 
   _getVaultEntriesAtPath(vaultPath) {
+    if (this._sharedDb) {
+      if (typeof this._isVaultAlignedWithActiveDb === 'function' && !this._isVaultAlignedWithActiveDb()) {
+        return null;
+      }
+      const vault_db = this.vault?.db;
+      if (vault_db && typeof vault_db.getEntriesByPath === 'function') {
+        return vault_db.getEntriesByPath(vaultPath).filter((e) => !isInTrash(e.path));
+      }
+      const entries = this._vaultEntries();
+      if (!Array.isArray(entries)) return null;
+      return entries.filter((e) => e.path === vaultPath && !isInTrash(e.path));
+    }
     const vault_db = this.vault?.db;
     if (vault_db && typeof vault_db.getEntriesByPath === 'function') {
       return vault_db.getEntriesByPath(vaultPath).filter((e) => !isInTrash(e.path));
@@ -31,12 +43,17 @@ const uploaderMethods = {
     if (typeof this.db?.getEntriesByPath === 'function') {
       return this.db.getEntriesByPath(vaultPath).filter((e) => !isInTrash(e.path));
     }
-    return this._vaultEntries().filter((e) => e.path === vaultPath && !isInTrash(e.path));
+    const entries = this._vaultEntries();
+    if (!Array.isArray(entries)) return null;
+    return entries.filter((e) => e.path === vaultPath && !isInTrash(e.path));
   },
 
   async _syncFile({
     driveFileId, fileName, drivePath, vaultPath, size, modifiedTime, md5Checksum = null,
   }, signal, workerId) {
+    if (typeof this._isVaultAlignedWithActiveDb === 'function' && !this._isVaultAlignedWithActiveDb()) {
+      throw createAbortError();
+    }
     const vault = this.vault;
     try {
       ({ fileName, drivePath, vaultPath } = repairQueuedPaths(this.db, { driveFileId, fileName, drivePath, vaultPath }));
@@ -61,6 +78,7 @@ const uploaderMethods = {
 
       const existing_manifest = this.db.gdriveManifestGet(driveFileId);
       const matching_entries = this._getVaultEntriesAtPath(vaultPath);
+      if (!Array.isArray(matching_entries)) throw createAbortError();
       const matching_entry = matching_entries.find(
         (vault_entry) => Number(vault_entry.size) === Number(size),
       ) || matching_entries[0] || null;
@@ -167,7 +185,9 @@ const uploaderMethods = {
           }
 
           const conflict_policy = this.db.gdriveStateGet('conflict_policy', 'skip');
-          const existing_paths = this._vaultEntries().map((vault_entry) => vault_entry.path);
+          const all_vault_entries = this._vaultEntries();
+          if (!Array.isArray(all_vault_entries)) throw createAbortError();
+          const existing_paths = all_vault_entries.map((vault_entry) => vault_entry.path);
           const conflict_decision = resolveConflictVaultPath({
             policy: conflict_policy,
             vaultPath,

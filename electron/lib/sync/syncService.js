@@ -163,8 +163,15 @@ class SyncService {
     }
   }
 
+  _vaultEntries() {
+    const vaultDb = this.vault?.db;
+    if (vaultDb && typeof vaultDb.getAll === 'function') return vaultDb.getAll();
+    if (typeof this.db?.getAll === 'function') return this.db.getAll();
+    return [];
+  }
+
   _getRemoteFiles(syncVaultFolder) {
-    const entries = this.db.getAll();
+    const entries = this._vaultEntries();
     /** @type {Array<{ relPath: string, sha256: string, messageId: number }>} */
     const files = [];
     for (const entry of entries) {
@@ -203,7 +210,7 @@ class SyncService {
       }
 
       case 'download': {
-        const entry = this.db.getAll().find(e => e.messageId === action.messageId);
+        const entry = this._vaultEntries().find(e => e.messageId === action.messageId);
         if (!entry) break;
 
         this._watcher?.pause();
@@ -269,7 +276,7 @@ class SyncService {
           await done;
 
           // Download remote version to local
-          const entry = this.db.getAll().find(e => e.messageId === action.messageId);
+          const entry = this._vaultEntries().find(e => e.messageId === action.messageId);
           if (entry) {
             const { done: dlDone } = this.vault.enqueueDownload(entry);
             const downloadedPath = await dlDone;
@@ -345,7 +352,7 @@ class SyncService {
               );
               await done;
               // Download remote version
-              const entry = this.db.getAll().find(e => e.messageId === remote.messageId);
+              const entry = this._vaultEntries().find(e => e.messageId === remote.messageId);
               if (entry) {
                 const { done: dl } = this.vault.enqueueDownload(entry);
                 const dlPath = await dl;
@@ -367,7 +374,7 @@ class SyncService {
           if (config.syncMode === 'two-way') {
             for (const rf of remoteFiles) {
               if (localFiles.some(l => l.relPath === rf.relPath)) continue;
-              const entry = this.db.getAll().find(e => e.messageId === rf.messageId);
+              const entry = this._vaultEntries().find(e => e.messageId === rf.messageId);
               if (!entry) continue;
               const { done } = this.vault.enqueueDownload(entry);
               const dlPath = await done;
@@ -397,7 +404,7 @@ class SyncService {
         case 'remote-source': {
           // Download everything from remote to local
           for (const rf of remoteFiles) {
-            const entry = this.db.getAll().find(e => e.messageId === rf.messageId);
+            const entry = this._vaultEntries().find(e => e.messageId === rf.messageId);
             if (!entry) continue;
             const { done } = this.vault.enqueueDownload(entry);
             const dlPath = await done;

@@ -653,13 +653,16 @@ function registerGDriveHandlers(ipcMain, ctx) {
     activeVaultRescanAbortController = abortController;
     const signal = abortController.signal;
 
+    await svc.waitForSyncTarget?.();
     const wasPaused = svc.isPaused;
     if (!wasPaused) svc.setPaused(true);
     try {
       const target = svc.getSyncTargetChatId();
+      const personalChatId = ctx.getPersonalVaultChatId?.() ?? null;
+      const isPersonalTarget = !target || (personalChatId != null && String(target) === String(personalChatId));
       const mgr = ctx.getSharedVaults?.();
       // Shared target: use manager forceRescan so session scanned-flag resets too.
-      if (target && mgr && typeof mgr.forceRescanVault === 'function') {
+      if (!isPersonalTarget && mgr && typeof mgr.forceRescanVault === 'function') {
         await svc.setSyncTargetChatId(target);
         svc.vaultRescanBusy = true;
         svc.vaultRescanInfo = { messagesScanned: 0 };
@@ -678,7 +681,17 @@ function registerGDriveHandlers(ipcMain, ctx) {
               console.warn('[GDriveSyncService] Reconcile after shared vault rescan error:', recErr);
             }
           }
-          const fileCount = svc._vaultEntries().filter(
+          if (typeof svc._requeueOrphanManifests === 'function') {
+            try {
+              const requeued = svc._requeueOrphanManifests({ allowMassRequeue: true });
+              if (requeued > 0 && typeof svc.db?.gdriveSyncQueueCount === 'function') {
+                svc.pendingCount = svc.db.gdriveSyncQueueCount();
+              }
+            } catch (orphanErr) {
+              console.warn('[GDriveSyncService] Orphan cleanup after shared vault rescan error:', orphanErr);
+            }
+          }
+          const fileCount = (svc._vaultEntries() || []).filter(
             (entry) => !isInTrash(entry.path) && !String(entry.path).endsWith('/'),
           ).length;
           return { ok: true, scanned, fileCount, chatId: Number(target) };
@@ -915,11 +928,12 @@ function registerGDriveHandlers(ipcMain, ctx) {
   });
 
   ipcMain.handle('gdrive:requeueAllPending', async (_evt, opts = {}) => {
-    const db = ctx.getDb();
+    const svc = ctx.getGDriveSyncService();
+    await svc?.waitForSyncTarget?.();
+    const db = svc?.db || ctx.getDb();
     if (!db) return { ok: false, error: 'Database not available' };
 
     try {
-      const svc = ctx.getGDriveSyncService();
       if (svc && typeof svc.reconcileExistingVaultFiles === 'function') {
         try {
           svc.reconcileExistingVaultFiles();
@@ -1003,8 +1017,9 @@ function registerGDriveHandlers(ipcMain, ctx) {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'GDrive service unavailable' };
     try {
+      await svc.waitForSyncTarget?.();
       const res = svc.reconcileExistingVaultFiles();
-      broadcastGDriveChanged();
+      broadcastGDriveChanged(true);
       return res;
     } catch (err) {
       return { ok: false, error: err.message || String(err) };

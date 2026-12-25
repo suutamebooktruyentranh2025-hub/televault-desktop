@@ -34,13 +34,16 @@ class SharedVaultManager {
     /** @type {Map<number, { db: ReturnType<typeof openIndexDb>, channel: ChannelService, scanned: boolean, vaultService?: import('./vaultService').VaultService }>} */
     this._instances = new Map();
     this._discoverPromise = null;
+    this._disposed = false;
   }
 
   async discover() {
+    if (this._disposed) return [];
     if (this._discoverPromise) return this._discoverPromise;
     this._discoverPromise = (async () => {
       try {
         const from_network = await ChannelService.findAllVaultChannels(this.client, this.ownChatId);
+        if (this._disposed) return [];
         const by_id = new Map(from_network.map((vault_item) => [vault_item.chatId, vault_item]));
 
         const knownOnDisk = new Set(this._listKnownSharedChatIds());
@@ -52,11 +55,14 @@ class SharedVaultManager {
         candidate_ids.delete(this.ownChatId);
 
         for (const chat_id of candidate_ids) {
+          if (this._disposed) return [];
           if (by_id.has(chat_id)) continue;
           const verified = await this._verifySharedVaultChat(chat_id);
+          if (this._disposed) return [];
           if (verified) by_id.set(chat_id, verified);
         }
 
+        if (this._disposed) return [];
         this._vaults = [...by_id.values()];
         this._saveKnownSharedChatIds(this._vaults.map((vault_item) => vault_item.chatId));
         // Clean up instances for vaults that are no longer discovered or accessible.
@@ -246,6 +252,9 @@ class SharedVaultManager {
 
   /** @param {number} chatId */
   _ensureInstance(chatId) {
+    if (this.ownChatId != null && Number(chatId) === Number(this.ownChatId)) {
+      throw new Error('Cannot open primary owned vault as a shared vault instance');
+    }
     if (this._instances.has(chatId)) return this._instances.get(chatId);
     const dir = path.join(this.sharedRootPath, 'shared-vaults', String(chatId));
     fs.mkdirSync(dir, { recursive: true });
@@ -511,6 +520,7 @@ class SharedVaultManager {
   }
 
   dispose() {
+    this._disposed = true;
     for (const [, inst] of this._instances) {
       inst.channel.dispose();
       inst.db.close();

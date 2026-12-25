@@ -35,6 +35,7 @@ class ChannelService {
     this.client = client;
     this.db = db;
     this._bootTimeoutMs = Number(opts.bootTimeoutMs) > 0 ? Number(opts.bootTimeoutMs) : 15000;
+    this._hasLocalEntries = typeof opts.hasLocalEntries === 'function' ? opts.hasLocalEntries : null;
     /** @type {((() => void) | null)} */
     this._onChange = null;
     /** @type {((oldId: number, newId: number) => void) | null} */
@@ -226,7 +227,10 @@ class ChannelService {
       );
       return true;
     } catch (err) {
-      if (err?.code === 'TDLIB_TIMEOUT' && (this.db?.countEntries?.() || 0) > 0) {
+      const hasEntries =
+        (this.db?.countEntries?.() || 0) > 0 ||
+        Boolean(this._hasLocalEntries?.(chatId));
+      if (err?.code === 'TDLIB_TIMEOUT' && hasEntries) {
         console.warn(`[TeleVault] isVaultChat(${chatId}) timed out (${err.message}); using cached local vault`);
         return true;
       }
@@ -692,23 +696,31 @@ class ChannelService {
    * @param {number|null} excludeChatId - own vault chatId to exclude
    * @returns {Promise<Array<{ chatId: number, title: string }>>}
    */
-  static async findAllVaultChannels(client, excludeChatId) {
-    const chats = await client.invoke({
-      _: 'getChats',
-      chat_list: { _: 'chatListMain' },
-      limit: 200,
-    });
+  static async findAllVaultChannels(client, excludeChatId, { timeoutMs = 10000 } = {}) {
+    const chats = await invokeWithTimeout(
+      client,
+      {
+        _: 'getChats',
+        chat_list: { _: 'chatListMain' },
+        limit: 200,
+      },
+      timeoutMs,
+    );
     const results = [];
     for (const chatId of chats.chat_ids || []) {
       if (chatId === excludeChatId) continue;
       try {
-        const chat = await client.invoke({ _: 'getChat', chat_id: chatId });
+        const chat = await invokeWithTimeout(client, { _: 'getChat', chat_id: chatId }, timeoutMs);
         const type = chat.type;
         if (type?._ !== 'chatTypeSupergroup' || !type.is_channel) continue;
-        const full = await client.invoke({
-          _: 'getSupergroupFullInfo',
-          supergroup_id: type.supergroup_id,
-        });
+        const full = await invokeWithTimeout(
+          client,
+          {
+            _: 'getSupergroupFullInfo',
+            supergroup_id: type.supergroup_id,
+          },
+          timeoutMs,
+        );
         const description = String(full.description || '');
         const title = String(chat.title || '');
         console.log(`[TeleVault] Checking channel: ${title} (${chatId}) - Description: ${description}`);
@@ -716,7 +728,11 @@ class ChannelService {
           let canWrite = false;
           let isOwner = false;
           try {
-            const sg = await client.invoke({ _: 'getSupergroup', supergroup_id: type.supergroup_id });
+            const sg = await invokeWithTimeout(
+              client,
+              { _: 'getSupergroup', supergroup_id: type.supergroup_id },
+              timeoutMs,
+            );
             if (sg?.status) {
               if (isRemovedSupergroupStatus(sg.status)) continue;
               canWrite = isWritableSupergroupStatus(sg.status);

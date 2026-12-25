@@ -90,9 +90,10 @@ class VaultService {
   /**
    * @param {{ client: import('tdl').Client, db: import('../db/indexDb').ReturnType<import('../db/indexDb').openIndexDb>, channel: import('../telegram/channelService').ChannelService, queue: import('../transfer/transferQueue').TransferQueue, chatId: number, onChange?: () => void, botUploadPool?: import('../telegram/botUploadPool').BotUploadPool | null, isSharedVault?: boolean }} opts
    */
-  constructor({ client, db, channel, queue, chatId, onChange, onUploadDone, editPacingMs, botUploadPool = null, isSharedVault = false, getMainAccountLabel = null }) {
+  constructor({ client, db, settingsDb = null, channel, queue, chatId, onChange, onUploadDone, editPacingMs, botUploadPool = null, isSharedVault = false, getMainAccountLabel = null }) {
     this.client = client;
     this.db = db;
+    this.settingsDb = settingsDb || db;
     this.channel = channel;
     this.queue = queue;
     this.chatId = chatId;
@@ -1345,7 +1346,7 @@ class VaultService {
           .map((t) => t.localPath)
           .filter(Boolean),
       );
-      evictCacheIfNeeded({ db: this.db, activeLocalPaths });
+      evictCacheIfNeeded({ db: this.db, settingsDb: this.settingsDb, activeLocalPaths });
     } catch (e) {
       console.warn('[VaultService] cache eviction failed:', e);
     }

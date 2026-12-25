@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const { UploadGate } = require('./uploadGate');
 const { UploadHealthMonitor } = require('./uploadHealthMonitor');
 const { bootstrapTelegram } = require('./bootstrap');
@@ -6,9 +8,15 @@ const { ChannelService } = require('./channelService');
 const { resolveChatPhotoPath } = require('./chatPhoto');
 const { wrapClientWithFloodRetry, FloodWaitError } = require('./floodRetry');
 const { extractTelegramAccountInfo } = require('./telegramUserInfo');
+const { openIndexDb } = require('../db/indexDb');
 const { TransferQueue } = require('../transfer/transferQueue');
 const { VaultService } = require('../vault/vaultService');
 const { SharedVaultManager } = require('../vault/sharedVaultManager');
+const {
+  getSharedVaultIndexDbPath,
+  hasSharedVaultIndexEntries,
+  migratePrimaryVaultIndexToShared,
+} = require('../vault/vaultIndexStore');
 
 const {
   broadcastVaultChanged,
@@ -45,6 +53,8 @@ class TelegramCoordinator {
     this.client = null;
     /** @type {ReturnType<import('../db/indexDb').openIndexDb> | null} */
     this.db = null;
+    /** @type {ReturnType<import('../db/indexDb').openIndexDb> | null} */
+    this.primaryVaultDb = null;
     /** @type {ReturnType<createInteractiveAuth> | null} */
     this.auth = null;
     /** @type {ChannelService | null} */
@@ -227,6 +237,7 @@ class TelegramCoordinator {
     this.chatId = null;
     this.sharedVaults?.dispose();
     this.sharedVaults = null;
+    this._closePrimaryVaultDb();
     const client = this.client;
     this.client = null;
     await this.auth?.close();
@@ -334,10 +345,16 @@ class TelegramCoordinator {
       console.log(`[TeleVault sync] start (gen=${gen})`);
       
       this.channel?.dispose();
-      const ch = new ChannelService(this.client, this.db);
+      const resolveCh = new ChannelService(this.client, this.db, {
+        hasLocalEntries: (cid) => (
+          this.rootUserDataPath && this.rootUserDataPath !== this.userDataPath
+            ? hasSharedVaultIndexEntries(this.rootUserDataPath, cid)
+            : false
+        ),
+      });
       let chatId;
       try {
-        chatId = await ch.resolveVaultChatId();
+        chatId = await resolveCh.resolveVaultChatId();
         console.log(`[TeleVault sync] resolveVaultChatId -> ${chatId}`);
       } catch (e) {
         throw new Error(`resolveVaultChatId failed: ${e.message}`);
@@ -345,13 +362,45 @@ class TelegramCoordinator {
       
       if (gen !== this._syncGen) return;
 
+      // Single Source of Truth: store the primary vault's Telegram channel index in
+      // shared-vaults/<chatId>/index.db so owners and shared admins share one index.
+      this._closePrimaryVaultDb();
+      let primaryDb = this.db;
+      if (this.rootUserDataPath && this.rootUserDataPath !== this.userDataPath && chatId) {
+        const sharedIndexPath = getSharedVaultIndexDbPath(this.rootUserDataPath, chatId);
+        fs.mkdirSync(path.dirname(sharedIndexPath), { recursive: true });
+        const sharedDb = openIndexDb(sharedIndexPath);
+        try {
+          migratePrimaryVaultIndexToShared(this.db, sharedDb, chatId);
+        } catch (err) {
+          sharedDb.close();
+          throw err;
+        }
+        this.primaryVaultDb = sharedDb;
+        primaryDb = sharedDb;
+      } else {
+        this.primaryVaultDb = this.db;
+      }
+
+      const ch = new ChannelService(this.client, primaryDb);
+      this.channel = ch;
       await ch.sweepStuckSendingMessages(chatId);
       console.log('[TeleVault sync] sweepStuckSendingMessages done');
-      if (gen !== this._syncGen) return;
+      if (gen !== this._syncGen) {
+        ch.dispose();
+        if (this.channel === ch) this.channel = null;
+        this._closePrimaryVaultDb();
+        return;
+      }
 
       ch.listenUpdates(chatId);
-      this.db.deleteTemporaryMessageIds();
-      if (gen !== this._syncGen) return;
+      primaryDb.deleteTemporaryMessageIds();
+      if (gen !== this._syncGen) {
+        ch.dispose();
+        if (this.channel === ch) this.channel = null;
+        this._closePrimaryVaultDb();
+        return;
+      }
 
       try {
         const scanned = await ch.scanHistory(chatId, (n) => {
@@ -361,12 +410,19 @@ class TelegramCoordinator {
         });
         console.log(`[TeleVault sync] scanHistory done (${scanned})`);
       } catch (e) {
+        ch.dispose();
+        if (this.channel === ch) this.channel = null;
+        this._closePrimaryVaultDb();
         throw new Error(`scanHistory failed: ${e.message}`);
       }
       
-      if (gen !== this._syncGen) return;
+      if (gen !== this._syncGen) {
+        ch.dispose();
+        if (this.channel === ch) this.channel = null;
+        this._closePrimaryVaultDb();
+        return;
+      }
 
-      this.channel = ch;
       this.chatId = chatId;
       this.primaryChatId = chatId;
       this.activeVaultChatId = chatId;
@@ -392,7 +448,8 @@ class TelegramCoordinator {
       });
       this.vault = new VaultService({
         client: this.client,
-        db: this.db,
+        db: primaryDb,
+        settingsDb: this.db,
         channel: ch,
         queue: this.queue,
         chatId,
@@ -401,7 +458,7 @@ class TelegramCoordinator {
         onUploadDone: this.onUploadDone,
         onChange: () => {
           if (Number(this.activeVaultChatId) === Number(this.primaryChatId)) {
-            this.entryCount = this.db.listVisibleFileCount();
+            this.entryCount = primaryDb.listVisibleFileCount();
             broadcastVaultChanged();
           }
           this.onChange();
@@ -418,7 +475,7 @@ class TelegramCoordinator {
       broadcastTransfersChanged();
       ch.onChange(() => {
         if (Number(this.activeVaultChatId) === Number(this.primaryChatId)) {
-          this.entryCount = this.db.listVisibleFileCount();
+          this.entryCount = primaryDb.listVisibleFileCount();
           broadcastVaultChanged();
         }
         this.onChange();
@@ -429,12 +486,11 @@ class TelegramCoordinator {
       ch.onMessageSendFailed((oldId) => {
         this.vault.handleMessageSendFailed(oldId);
       });
-      this.entryCount = this.db.listVisibleFileCount();
-      this.syncComplete = true;
-      console.log(`[TeleVault sync] syncComplete=true (entries=${this.entryCount})`);
-      this.onChange();
+      this.entryCount = primaryDb.listVisibleFileCount();
 
-      // Discover shared vaults before onSyncReady so GDrive can target them.
+      // Discover shared vaults BEFORE setting syncComplete=true / emitting onChange
+      // so GDriveSyncService never starts before shared vaults are known.
+      // Bounded with a boot deadline so slow Telegram networks never hang startup.
       try {
         this.sharedVaults = new SharedVaultManager({
           client: this.client,
@@ -444,15 +500,36 @@ class TelegramCoordinator {
           botUploadPool: this.botUploadPool,
           getMainAccountLabel: this.getMainAccountLabel,
           onChange: () => {
+            if (gen !== this._syncGen) return;
             this.onSharedVaultsDiscovered?.(this.sharedVaults?.getDiscoveredVaults() || []);
             broadcastSharedVaultsChanged();
             this.onChange();
           },
         });
-        await this.sharedVaults.discover();
+        let bootDiscoverTimer = null;
+        const discoverPromise = this.sharedVaults.discover().catch((e) => {
+          console.error('[TeleVault shared-vault discover]', e);
+        });
+        await Promise.race([
+          discoverPromise,
+          new Promise((resolve) => {
+            bootDiscoverTimer = setTimeout(() => {
+              console.warn('[TeleVault shared-vault discover] boot wait timed out; continuing in background');
+              resolve();
+            }, 12000);
+          }),
+        ]).finally(() => {
+          if (bootDiscoverTimer) clearTimeout(bootDiscoverTimer);
+        });
       } catch (e) {
         console.error('[TeleVault shared-vault discover]', e);
       }
+
+      if (gen !== this._syncGen) return;
+
+      this.syncComplete = true;
+      console.log(`[TeleVault sync] syncComplete=true (entries=${this.entryCount})`);
+      this.onChange();
 
       if (this.onSyncReady) this.onSyncReady();
 
@@ -468,8 +545,9 @@ class TelegramCoordinator {
   }
 
   async _startBackgroundJournalResume(gen) {
-    if (!this.vault || !this.db) return;
-    const pending = this.db.journalPending();
+    const journalDb = this.vault?.db || this.primaryVaultDb || this.db;
+    if (!this.vault || !journalDb) return;
+    const pending = journalDb.journalPending();
     if (!pending || pending.length === 0) return;
 
     console.log(`[TeleVault] Resuming ${pending.length} pending journal operations in background...`);
@@ -603,7 +681,7 @@ class TelegramCoordinator {
   }
 
   getActiveVaultDb() {
-    return this._activeOwnedVault?.db || this.db;
+    return this._activeOwnedVault?.db || this.primaryVaultDb || this.db;
   }
 
   getActiveVaultChannel() {
@@ -667,7 +745,7 @@ class TelegramCoordinator {
     if (Number(id) === Number(this.primaryChatId)) {
       this._activeOwnedVault = null;
       this.activeVaultChatId = this.primaryChatId;
-      this.entryCount = this.db?.listVisibleFileCount?.() ?? 0;
+      this.entryCount = (this.primaryVaultDb || this.db)?.listVisibleFileCount?.() ?? 0;
       broadcastVaultChanged();
       this.onChange();
       return {
@@ -716,6 +794,17 @@ class TelegramCoordinator {
     };
   }
 
+  _closePrimaryVaultDb() {
+    if (this.primaryVaultDb && this.primaryVaultDb !== this.db) {
+      try {
+        this.primaryVaultDb.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.primaryVaultDb = null;
+  }
+
   async _teardownSessionServices() {
     this._syncGen += 1;
     this.channel?.dispose();
@@ -730,6 +819,7 @@ class TelegramCoordinator {
     this._activeOwnedVault = null;
     this.sharedVaults?.dispose();
     this.sharedVaults = null;
+    this._closePrimaryVaultDb();
     this.scannedCount = 0;
     this.entryCount = 0;
     this.syncComplete = false;

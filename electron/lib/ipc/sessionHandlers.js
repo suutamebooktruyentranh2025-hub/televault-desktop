@@ -758,6 +758,7 @@ function registerSessionHandlers(ctx) {
         includeSessions: Boolean(includeSessions),
         appVersion: app.getVersion(),
         gdriveVaultChatIds: [telegram.vault?.chatId, driveService?.vault?.chatId].filter(Boolean),
+        vaultIndexChatIds: [telegram.primaryChatId, telegram.vault?.chatId, driveService?.vault?.chatId].filter(Boolean),
       });
       return { ok: true, path: result.zipPath, includesSessions: result.includesSessions };
     } catch (e) {

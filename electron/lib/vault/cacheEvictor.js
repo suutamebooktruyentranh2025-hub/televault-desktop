@@ -11,8 +11,8 @@ const path = require('path');
  * }} opts
  * @returns {{ freedBytes: number, removed: number }}
  */
-function evictCacheIfNeeded({ db, activeLocalPaths = new Set() }) {
-  const limitBytes = db.getCacheLimitBytes();
+function evictCacheIfNeeded({ db, settingsDb = db, activeLocalPaths = new Set() }) {
+  const limitBytes = (settingsDb || db).getCacheLimitBytes();
   if (!Number.isFinite(limitBytes) || limitBytes <= 0) {
     return { freedBytes: 0, removed: 0 };
   }

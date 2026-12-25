@@ -17,7 +17,7 @@ const { ApiRateLimiter } = require('./apiRateLimiter');
 const { SyncThrottleController } = require('./syncThrottleController');
 const { createSpeedTracker } = require('../transfer/transferMetrics');
 const { isAuthError, FRIENDLY_AUTH_ERROR_MSG } = require('./gdriveFloodController');
-const { buildVaultLookupIndex } = require('./gdriveDiscovery');
+const { buildVaultLookupIndex, buildVaultPath, nfcPath } = require('./gdriveDiscovery');
 
 const { downloaderMethods } = require('./gdriveFileDownloader');
 const { uploaderMethods } = require('./gdriveFileUploader');
@@ -160,8 +160,34 @@ class GDriveSyncService {
       : true;
   }
 
-  /** Vault file index for the active sync target (personal or shared). */
+  /**
+   * Verify that the attached Telegram vault matches the active per-vault
+   * `gdrive-sync.db`. Prevents comparing vault A's manifest against vault B's
+   * (or an empty `gdrive-sync.db`'s) file index.
+   */
+  _isVaultAlignedWithActiveDb() {
+    if (this._sharedDb) {
+      if (!this.vault?.db || typeof this.vault.db.getAll !== 'function') return false;
+      if (this._sharedDbChatId) {
+        if (this.vault.chatId == null) return false;
+        if (String(this.vault.chatId) !== String(this._sharedDbChatId)) return false;
+      }
+      return true;
+    }
+    return true;
+  }
+
+  /**
+   * Vault file index for the active sync target (personal or shared).
+   * When a per-vault `gdrive-sync.db` (`this._sharedDb`) is active, NEVER fall
+   * back to `this.db.getAll()` (which is always empty) — return `null` to signal
+   * that the vault index is unavailable/misaligned.
+   */
   _vaultEntries() {
+    if (this._sharedDb) {
+      if (!this._isVaultAlignedWithActiveDb()) return null;
+      return this.vault.db.getAll();
+    }
     const vault_db = this.vault?.db;
     if (vault_db && typeof vault_db.getAll === 'function') return vault_db.getAll();
     if (typeof this.db?.getAll === 'function') return this.db.getAll();
@@ -245,8 +271,18 @@ class GDriveSyncService {
     if (!this._isPersonalTarget(targetChatId) && !this._canWriteTarget(targetChatId)) {
       throw new Error('Shared vault is read-only for this account');
     }
+    if (!nextVault) {
+      throw new Error('Vault target unavailable');
+    }
 
     const effectiveChatId = this.rootUserDataPath ? this._resolveEffectiveVaultChatId(targetChatId) : null;
+    if (
+      effectiveChatId &&
+      nextVault.chatId != null &&
+      String(nextVault.chatId) !== String(effectiveChatId)
+    ) {
+      throw new Error(`Vault chatId mismatch: expected ${effectiveChatId}, got ${nextVault.chatId}`);
+    }
     if (nextVault === this.vault && (this._sharedDbChatId || null) === (effectiveChatId || null)) {
       return { reusedAuthEmail: null };
     }
@@ -333,6 +369,26 @@ class GDriveSyncService {
     this.vault = nextVault;
     this.auth?.setDb?.(this.db);
     this._refreshStateFromActiveDb();
+
+    // Non-destructive self-healing: if manifest was wiped to 0 while cache/queue
+    // still has items AND the aligned Telegram vault index has files, reconcile
+    // them back into gdrive_manifest in a single fast transaction.
+    if (
+      this._sharedDb &&
+      this.syncedCount === 0 &&
+      (this.pendingCount > 0 || (this.db?.gdriveCacheNodesCount?.() || 0) > 0) &&
+      this._isVaultAlignedWithActiveDb()
+    ) {
+      try {
+        const res = this.reconcileExistingVaultFiles({ emitChange: false });
+        if (res?.matchedCount > 0) {
+          console.log(`[GDriveSyncService] Auto-reconciled ${res.matchedCount} existing vault files for chat ${effectiveChatId}`);
+        }
+      } catch (err) {
+        console.warn('[GDriveSyncService] Auto-reconcile on attach failed:', err?.message || err);
+      }
+    }
+
     return { reusedAuthEmail };
   }
 
@@ -499,7 +555,10 @@ class GDriveSyncService {
       }
     }
     if (!saved) {
-      this._switchActiveDb('', this.getPersonalVault());
+      const personal = this.getPersonalVault();
+      if (personal) {
+        this._switchActiveDb('', personal);
+      }
       return;
     }
     try {
@@ -511,7 +570,10 @@ class GDriveSyncService {
     } catch (e) {
       if (this._disposed) return;
       console.warn('[GDriveSyncService] saved sync target unavailable, using personal for this session:', e?.message || e);
-      this._switchActiveDb('', this.getPersonalVault());
+      const personal = this.getPersonalVault();
+      if (personal) {
+        this._switchActiveDb('', personal);
+      }
       this.lastError = String(e.message || e);
     }
   }
@@ -640,7 +702,8 @@ class GDriveSyncService {
   }
 
   async connect(clientId, clientSecret, opts = {}) {
-    await this._syncTargetReady;
+    const pendingTarget = this.waitForSyncTarget?.() ?? this._syncTargetReady;
+    if (pendingTarget) await pendingTarget;
     if (this._disposed) return { ok: false, error: 'cancelled' };
     const generation = this._lifecycleGeneration;
     this.auth.saveCredentials(clientId, clientSecret);
@@ -696,9 +759,12 @@ class GDriveSyncService {
     if (typeof this.onChange === 'function') this.onChange();
   }
 
-  reconcileExistingVaultFiles() {
+  reconcileExistingVaultFiles({ emitChange = true } = {}) {
+    if (!this._isVaultAlignedWithActiveDb()) {
+      return { ok: false, error: 'Vault index misaligned', matchedCount: 0, totalChecked: 0 };
+    }
     const vaultEntries = this._vaultEntries();
-    if (!vaultEntries || vaultEntries.length === 0) {
+    if (!Array.isArray(vaultEntries) || vaultEntries.length === 0) {
       return { ok: true, matchedCount: 0, totalChecked: 0 };
     }
 
@@ -706,8 +772,11 @@ class GDriveSyncService {
     const unlinkedNodes = typeof this.db?.gdriveCacheNodesUnlinkedFiles === 'function'
       ? this.db.gdriveCacheNodesUnlinkedFiles(100000)
       : [];
+    const queuedItems = typeof this.db?.gdriveSyncQueueGetAll === 'function'
+      ? this.db.gdriveSyncQueueGetAll()
+      : [];
 
-    if (unlinkedNodes.length === 0) {
+    if (unlinkedNodes.length === 0 && queuedItems.length === 0) {
       return { ok: true, matchedCount: 0, totalChecked: 0 };
     }
 
@@ -715,17 +784,50 @@ class GDriveSyncService {
       ? this.db.gdriveSubscriptionsAll().filter((s) => s.enabled)
       : [];
 
-    let matchedCount = 0;
+    // Track vault paths already bound to existing manifests so two Drive files never claim the same vault entry
+    const claimedPaths = new Set();
+    if (typeof this.db?.gdriveManifestAll === 'function') {
+      for (const m of this.db.gdriveManifestAll()) {
+        if (m?.vaultPath) claimedPaths.add(nfcPath(m.vaultPath));
+      }
+    }
+
+    // Pre-normalize subscription drive paths with leading/trailing slashes and NFC
+    const normalizedSubs = subs.map((sub) => {
+      if (!sub.isFolder) return sub;
+      let subDrivePath = sub.drivePath || '';
+      if (typeof this.db?.gdriveCacheNodesGet === 'function') {
+        const folderNode = this.db.gdriveCacheNodesGet(sub.driveId);
+        if (folderNode?.drivePath) subDrivePath = folderNode.drivePath;
+      }
+      if (subDrivePath) {
+        if (!subDrivePath.startsWith('/')) subDrivePath = `/${subDrivePath}`;
+        if (!subDrivePath.endsWith('/')) subDrivePath = `${subDrivePath}/`;
+      }
+      return { ...sub, normalizedDrivePath: nfcPath(subDrivePath) };
+    });
+
+    const matchesToApply = [];
+    const matchedIds = new Set();
+    const shouldSync = typeof this._shouldSyncFile === 'function'
+      ? (name, drivePath) => this._shouldSyncFile(name, drivePath)
+      : () => true;
+
     for (const node of unlinkedNodes) {
+      if (node.mimeType && String(node.mimeType).startsWith('application/vnd.google-apps.')) continue;
+      if (!shouldSync(node.name, node.drivePath)) continue;
+
       let targetVaultPath = null;
       let relativePath = null;
 
-      for (const sub of subs) {
+      const rawNodePath = node.drivePath || node.name || '';
+      const normNodePath = nfcPath(rawNodePath.startsWith('/') ? rawNodePath : `/${rawNodePath}`);
+
+      for (const sub of normalizedSubs) {
         if (sub.isFolder) {
-          const subDrivePath = sub.drivePath.endsWith('/') ? sub.drivePath : `${sub.drivePath}/`;
-          if (node.drivePath && node.drivePath.startsWith(subDrivePath)) {
-            relativePath = node.drivePath.slice(subDrivePath.length);
-            targetVaultPath = `${sub.vaultPath}${relativePath}`.replace(/\/+/g, '/');
+          if (sub.normalizedDrivePath && normNodePath.startsWith(sub.normalizedDrivePath)) {
+            relativePath = normNodePath.slice(sub.normalizedDrivePath.length);
+            targetVaultPath = buildVaultPath(sub.vaultPath, relativePath);
             break;
           }
         } else if (sub.driveId === node.id) {
@@ -735,15 +837,22 @@ class GDriveSyncService {
         }
       }
 
+      // Ignore unlinked cache nodes outside enabled subscriptions (queued items are still reconciled below)
+      if (normalizedSubs.length > 0 && !targetVaultPath) continue;
+
       const match = vaultLookup.findMatch({
         targetPath: targetVaultPath,
         drivePath: node.drivePath,
         fileName: node.name,
         size: node.size,
+        strict: true,
+        claimedPaths,
       });
 
       if (match) {
-        this.db.gdriveManifestUpsert({
+        claimedPaths.add(nfcPath(match.path));
+        matchedIds.add(node.id);
+        matchesToApply.push({
           driveFileId: node.id,
           drivePath: relativePath || node.drivePath || node.name,
           vaultPath: match.path,
@@ -752,19 +861,66 @@ class GDriveSyncService {
           size: Number(node.size),
           driveModifiedTime: node.modifiedTime || new Date().toISOString(),
         });
-        this.db.gdriveSyncQueueRemove(node.id);
-        this.db.gdriveSyncErrorRemove(node.id);
-        matchedCount += 1;
       }
     }
 
-    if (matchedCount > 0) {
-      this.syncedCount = (this.syncedCount || 0) + matchedCount;
-      this.pendingCount = Math.max(0, (this.pendingCount || 0) - matchedCount);
-      if (typeof this.onChange === 'function') this.onChange();
+    // Also reconcile any queued items that were not present in gdrive_cache_nodes
+    let queueExtraChecked = 0;
+    for (const item of queuedItems) {
+      if (!item?.driveFileId || matchedIds.has(item.driveFileId)) continue;
+      if (!shouldSync(item.fileName, item.drivePath)) continue;
+      queueExtraChecked += 1;
+      const match = vaultLookup.findMatch({
+        targetPath: item.vaultPath || null,
+        drivePath: item.drivePath || null,
+        fileName: item.fileName || null,
+        size: item.size,
+        strict: true,
+        claimedPaths,
+      });
+      if (match) {
+        claimedPaths.add(nfcPath(match.path));
+        matchedIds.add(item.driveFileId);
+        matchesToApply.push({
+          driveFileId: item.driveFileId,
+          drivePath: item.drivePath || item.fileName || match.path,
+          vaultPath: match.path,
+          md5: item.md5Checksum || null,
+          sha256: match.sha256,
+          size: Number(item.size),
+          driveModifiedTime: item.modifiedTime || new Date().toISOString(),
+        });
+      }
     }
 
-    return { ok: true, matchedCount, totalChecked: unlinkedNodes.length };
+    const matchedCount = matchesToApply.length;
+    if (matchedCount > 0) {
+      const applyAll = () => {
+        for (const m of matchesToApply) {
+          this.db.gdriveManifestUpsert(m);
+          this.db.gdriveSyncQueueRemove(m.driveFileId);
+          this.db.gdriveSyncErrorRemove(m.driveFileId);
+        }
+      };
+      if (typeof this.db?.gdriveTransaction === 'function') {
+        this.db.gdriveTransaction(applyAll);
+      } else {
+        applyAll();
+      }
+      if (typeof this.db?.gdriveManifestAll === 'function') {
+        this.syncedCount = this.db.gdriveManifestAll().length;
+      } else {
+        this.syncedCount = (this.syncedCount || 0) + matchedCount;
+      }
+      if (typeof this.db?.gdriveSyncQueueCount === 'function') {
+        this.pendingCount = this.db.gdriveSyncQueueCount();
+      } else {
+        this.pendingCount = Math.max(0, (this.pendingCount || 0) - matchedCount);
+      }
+      if (emitChange && typeof this.onChange === 'function') this.onChange();
+    }
+
+    return { ok: true, matchedCount, totalChecked: unlinkedNodes.length + queueExtraChecked };
   }
 
   isSyncing() {

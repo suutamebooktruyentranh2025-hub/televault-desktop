@@ -46,6 +46,7 @@ function repairQueuedPaths(db, item) {
 
 function planRepairs(svc) {
   const entries = svc._vaultEntries();
+  if (!Array.isArray(entries)) return { items: [], total: 0 };
   const broken = entries.filter((e) => e.messageId > 0 && damaged(e.path) && !isInTrash(e.path));
   const items = [];
   if (!broken.length) return { items, total: 0 };

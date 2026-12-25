@@ -22,10 +22,13 @@ const scannerMethods = {
   },
 
   async startPolling() {
-    try {
-      await this._syncTargetReady;
-    } catch {
-      // _applySavedSyncTarget already handles fallback
+    const pendingTarget = this.waitForSyncTarget?.() ?? this._syncTargetReady;
+    if (pendingTarget) {
+      try {
+        await pendingTarget;
+      } catch {
+        // _applySavedSyncTarget already handles fallback
+      }
     }
 
     if (this._disposed || this._pollTimer || this._pollIntervalMs <= 0) return;
@@ -54,13 +57,71 @@ const scannerMethods = {
     }
   },
 
-  _requeueOrphanManifests() {
-    if (typeof this.db?.gdriveManifestAll !== 'function') return 0;
-    const vault_paths = new Set(
-      this._vaultEntries()
+  _checkVaultIndexSanity({ allowMassRequeue = false } = {}) {
+    if (typeof this._isVaultAlignedWithActiveDb === 'function' && !this._isVaultAlignedWithActiveDb()) {
+      return { ok: false, reason: 'misaligned' };
+    }
+    const vaultEntries = this._vaultEntries();
+    if (!Array.isArray(vaultEntries)) {
+      return { ok: false, reason: 'unavailable' };
+    }
+
+    const manifests = typeof this.db?.gdriveManifestAll === 'function' ? this.db.gdriveManifestAll() : [];
+    const vaultPaths = new Set(
+      vaultEntries
         .filter((entry_item) => !isInTrash(entry_item.path))
-        .map((entry_item) => entry_item.path),
+        .map((entry_item) => nfcPath(entry_item.path)),
     );
+
+    if (manifests.length === 0) {
+      return { ok: true, vaultEntries, vaultPaths, manifests, orphans: [] };
+    }
+
+    if (vaultPaths.size === 0 && manifests.length >= 5 && !allowMassRequeue) {
+      return {
+        ok: false,
+        reason: 'empty_vault',
+        manifestCount: manifests.length,
+        orphanCount: manifests.length,
+      };
+    }
+
+    const orphans = manifests.filter((manifest) => !vaultPaths.has(nfcPath(manifest.vaultPath)));
+    if (manifests.length >= 20 && orphans.length / manifests.length >= 0.8 && !allowMassRequeue) {
+      return {
+        ok: false,
+        reason: 'mass_orphan',
+        manifestCount: manifests.length,
+        orphanCount: orphans.length,
+      };
+    }
+
+    return { ok: true, vaultEntries, vaultPaths, manifests, orphans };
+  },
+
+  _requeueOrphanManifests({ allowMassRequeue = false } = {}) {
+    if (typeof this.db?.gdriveManifestAll !== 'function') return 0;
+    const sanity = this._checkVaultIndexSanity({ allowMassRequeue });
+    if (!sanity.ok) {
+      if (sanity.reason === 'misaligned') {
+        console.warn('[GDriveSyncService] Skipping orphan manifest check: vault is misaligned with active sync DB');
+      } else if (sanity.reason === 'unavailable') {
+        console.warn('[GDriveSyncService] Skipping orphan manifest check: vault index unavailable');
+      } else if (sanity.reason === 'empty_vault') {
+        console.warn(
+          `[GDriveSyncService] Skipping orphan requeue: vault index has 0 visible entries while manifest has ${sanity.manifestCount} entries`,
+        );
+      } else if (sanity.reason === 'mass_orphan') {
+        console.warn(
+          `[GDriveSyncService] Refusing mass orphan requeue (${sanity.orphanCount}/${sanity.manifestCount}) without verified full rescan`,
+        );
+      }
+      return 0;
+    }
+
+    const { orphans } = sanity;
+    if (orphans.length === 0) return 0;
+
     const already_queued = new Set(
       (typeof this.db.gdriveSyncQueueGetAll === 'function'
         ? this.db.gdriveSyncQueueGetAll()
@@ -68,36 +129,48 @@ const scannerMethods = {
       ).map((item) => item.driveFileId),
     );
     let requeued = 0;
-    for (const manifest of this.db.gdriveManifestAll()) {
-      if (vault_paths.has(manifest.vaultPath)) continue;
-      this.db.gdriveManifestDelete(manifest.driveFileId);
-      if (!already_queued.has(manifest.driveFileId)) {
-        const leaf = String(manifest.drivePath || '').split('/').pop() || manifest.drivePath;
-        if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(leaf, manifest.drivePath)) {
-          continue;
+    const apply = () => {
+      for (const manifest of orphans) {
+        this.db.gdriveManifestDelete(manifest.driveFileId);
+        if (!already_queued.has(manifest.driveFileId)) {
+          const leaf = String(manifest.drivePath || '').split('/').pop() || manifest.drivePath;
+          if (typeof this._shouldSyncFile === 'function' && !this._shouldSyncFile(leaf, manifest.drivePath)) {
+            continue;
+          }
+          this.db.gdriveSyncQueueAdd({
+            driveFileId: manifest.driveFileId,
+            fileName: leaf,
+            drivePath: manifest.drivePath,
+            vaultPath: manifest.vaultPath,
+            size: manifest.size,
+            modifiedTime: manifest.driveModifiedTime,
+            md5Checksum: manifest.md5 || null,
+          });
+          already_queued.add(manifest.driveFileId);
         }
-        this.db.gdriveSyncQueueAdd({
-          driveFileId: manifest.driveFileId,
-          fileName: leaf,
-          drivePath: manifest.drivePath,
-          vaultPath: manifest.vaultPath,
-          size: manifest.size,
-          modifiedTime: manifest.driveModifiedTime,
-          md5Checksum: manifest.md5 || null,
-        });
-        already_queued.add(manifest.driveFileId);
+        requeued += 1;
       }
-      requeued += 1;
+    };
+    if (typeof this.db?.gdriveTransaction === 'function') {
+      this.db.gdriveTransaction(apply);
+    } else {
+      apply();
+    }
+    if (requeued > 0 && typeof this.db?.gdriveManifestAll === 'function') {
+      this.syncedCount = this.db.gdriveManifestAll().length;
     }
     return requeued;
   },
 
   async rescanSyncTargetVault(onProgress, opts = {}) {
     const signal = opts?.signal;
-    try {
-      await this._syncTargetReady;
-    } catch {
-      // Fallback handled in _applySavedSyncTarget
+    const pendingTarget = this.waitForSyncTarget?.() ?? this._syncTargetReady;
+    if (pendingTarget) {
+      try {
+        await pendingTarget;
+      } catch {
+        // Fallback handled in _applySavedSyncTarget
+      }
     }
     const vault = this.vault;
     if (!vault?.channel || typeof vault.channel.scanHistory !== 'function' || vault.chatId == null) {
@@ -124,7 +197,18 @@ const scannerMethods = {
           console.warn('[GDriveSyncService] Reconcile after vault rescan error:', recErr);
         }
       }
-      const fileCount = this._vaultEntries().filter(
+      // After a verified full Telegram rescan, allow clearing legitimately deleted manifests
+      if (typeof this._requeueOrphanManifests === 'function') {
+        try {
+          const requeued = this._requeueOrphanManifests({ allowMassRequeue: true });
+          if (requeued > 0 && typeof this.db?.gdriveSyncQueueCount === 'function') {
+            this.pendingCount = this.db.gdriveSyncQueueCount();
+          }
+        } catch (orphanErr) {
+          console.warn('[GDriveSyncService] Orphan cleanup after vault rescan error:', orphanErr);
+        }
+      }
+      const fileCount = (this._vaultEntries() || []).filter(
         (entry) => !isInTrash(entry.path) && !String(entry.path).endsWith('/'),
       ).length;
       return { ok: true, scanned, fileCount, chatId };
@@ -142,7 +226,8 @@ const scannerMethods = {
 
   async scanNow(opts = {}) {
     const { forceIndex = false } = opts;
-    if (this._syncTargetReady) await this._syncTargetReady;
+    const pendingTarget = this.waitForSyncTarget?.() ?? this._syncTargetReady;
+    if (pendingTarget) await pendingTarget;
     if (this._disposed) return;
     const captured_generation = this._lifecycleGeneration || 0;
     if (!this.auth.isConnected()) {
@@ -213,6 +298,22 @@ const scannerMethods = {
       this._stopActiveWorkersAndClaims();
     }
 
+    const preScanSanity = this._checkVaultIndexSanity();
+    if (!preScanSanity.ok) {
+      this._activeAbortController = null;
+      this._syncInProgress = false;
+      this.scanPhase = null;
+      this.scanInfo = null;
+      this.status = 'error';
+      const errMsg =
+        preScanSanity.reason === 'misaligned' || preScanSanity.reason === 'unavailable'
+          ? 'Index Vault đích chưa sẵn sàng hoặc không khớp. Vui lòng thử lại hoặc quét lại TeleVault.'
+          : 'Phát hiện chênh lệch lớn giữa index TeleVault và lịch sử đồng bộ. Hãy bấm "Quét lại Televault" trước khi quét Google Drive để tránh tải trùng.';
+      this.lastError = errMsg;
+      if (typeof this.onChange === 'function') this.onChange();
+      throw new Error(errMsg);
+    }
+
     const requeued = this._requeueOrphanManifests();
     if (requeued > 0) {
       this.pendingCount = this.db.gdriveSyncQueueCount();
@@ -271,7 +372,11 @@ const scannerMethods = {
         }
       }
 
-      const vaultLookup = buildVaultLookupIndex(this._vaultEntries());
+      const scanVaultEntries = this._vaultEntries();
+      if (!Array.isArray(scanVaultEntries)) {
+        throw new Error('Index Vault đích không khả dụng.');
+      }
+      const vaultLookup = buildVaultLookupIndex(scanVaultEntries);
 
       for (const sub of subs) {
         if (isMacOSMetadata(sub.drivePath?.replace(/\/$/, ''))) continue;
@@ -691,9 +796,15 @@ const scannerMethods = {
         applyChangesToCache(changes, this.db);
       }
 
+      const pollSanity = this._checkVaultIndexSanity();
+      if (!pollSanity.ok) {
+        console.warn(`[GDriveSyncService] Skipping poll enqueue due to vault index sanity check (${pollSanity.reason})`);
+        return;
+      }
+
       const subs = this.db.gdriveSubscriptionsAll().filter(s => s.enabled);
       const filesToSync = [];
-      const vaultLookup = buildVaultLookupIndex(this._vaultEntries());
+      const vaultLookup = buildVaultLookupIndex(pollSanity.vaultEntries);
 
       for (const change of changes) {
         if (change.removed || change.file?.trashed) {

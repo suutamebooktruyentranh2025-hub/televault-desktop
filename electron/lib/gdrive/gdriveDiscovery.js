@@ -157,9 +157,11 @@ function buildVaultLookupIndex(vaultEntries, isTrashFn = isInTrash) {
       if (!targetPath) return [];
       return byExactPathList.get(nfcPath(targetPath)) || [];
     },
-    findMatch({ targetPath, drivePath, fileName, size }) {
+    findMatch({ targetPath, drivePath, fileName, size, strict = false, claimedPaths = null }) {
       const numSize = Number(size);
       if (!Number.isFinite(numSize) || numSize <= 0) return null;
+
+      const isClaimed = (entry) => Boolean(claimedPaths && claimedPaths.has(nfcPath(entry.path)));
 
       const normTarget = nfcPath(targetPath);
       const normDrive = nfcPath(drivePath);
@@ -167,20 +169,23 @@ function buildVaultLookupIndex(vaultEntries, isTrashFn = isInTrash) {
 
       // 1. Exact target path & size match (100% confidence)
       if (normTarget) {
-        const exact = byExactPath.get(normTarget);
-        if (exact && Number(exact.size) === numSize) {
+        const exactList = byExactPathList.get(normTarget) || [];
+        const exact = exactList.find((e) => Number(e.size) === numSize && !isClaimed(e));
+        if (exact) {
           return exact;
         }
       }
 
-      // 2. Candidates matching exact fileName & exact byte size
+      // 2. Candidates matching exact fileName & exact byte size (excluding already-claimed vault paths)
       const effectiveName = normFile || (normDrive ? normDrive.split('/').pop() : null);
       if (!effectiveName) return null;
 
-      const candidates = byNameAndSize.get(`${effectiveName}::${numSize}`);
-      if (!candidates || candidates.length === 0) return null;
+      const rawCandidates = byNameAndSize.get(`${effectiveName}::${numSize}`);
+      if (!rawCandidates || rawCandidates.length === 0) return null;
+      const candidates = claimedPaths ? rawCandidates.filter((c) => !isClaimed(c)) : rawCandidates;
+      if (candidates.length === 0) return null;
 
-      // If only 1 candidate in the entire vault with this exact name and size:
+      // If only 1 unclaimed candidate in the entire vault with this exact name and size:
       if (candidates.length === 1) {
         return candidates[0];
       }
@@ -188,24 +193,30 @@ function buildVaultLookupIndex(vaultEntries, isTrashFn = isInTrash) {
       // 3. If multiple candidates, try path suffix matching
       if (normDrive) {
         const cleanDrive = normDrive.replace(/^\/+/, '');
-        for (const c of candidates) {
-          const cleanVault = nfcPath(c.path).replace(/^\/+/, '');
-          if (cleanVault.endsWith(cleanDrive)) {
-            return c;
-          }
+        const suffixMatches = candidates.filter((c) => nfcPath(c.path).replace(/^\/+/, '').endsWith(cleanDrive));
+        if (suffixMatches.length === 1) {
+          return suffixMatches[0];
+        }
+        if (!strict && suffixMatches.length > 0) {
+          return suffixMatches[0];
         }
 
         // 4. Try parent folder matching
         const segments = cleanDrive.split('/').filter(Boolean);
         if (segments.length > 1) {
           const parent = segments[segments.length - 2];
-          for (const c of candidates) {
-            if (nfcPath(c.path).includes(`/${parent}/`)) {
-              return c;
-            }
+          const parentMatches = candidates.filter((c) => nfcPath(c.path).includes(`/${parent}/`));
+          if (parentMatches.length === 1) {
+            return parentMatches[0];
+          }
+          if (!strict && parentMatches.length > 0) {
+            return parentMatches[0];
           }
         }
       }
+
+      // In strict mode (bulk/auto-reconcile), never blindly pick an ambiguous candidate
+      if (strict) return null;
 
       // Default to first candidate
       return candidates[0];

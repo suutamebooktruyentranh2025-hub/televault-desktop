@@ -4,6 +4,7 @@ const path = require('path');
 const Database = require('better-sqlite3');
 const { createZipFromDirectory, extractZipToDirectory } = require('./zipStore');
 const { getSharedGDriveDbPath } = require('../gdrive/sharedGDriveStore');
+const { getSharedVaultIndexDbPath } = require('../vault/vaultIndexStore');
 
 const MANIFEST_NAME = 'manifest.json';
 const BACKUP_FORMAT = 'televault-backup-v1';
@@ -88,6 +89,15 @@ async function createAppBackupArchive(opts) {
       gdriveVaultChatIds.push(chatId);
     }
 
+    const vaultIndexChatIds = [];
+    for (const chatId of new Set((opts.vaultIndexChatIds || []).map(normalizeVaultChatId))) {
+      const source = getSharedVaultIndexDbPath(opts.userDataPath, chatId);
+      if (!fs.existsSync(source)) continue;
+      const staged = getSharedVaultIndexDbPath(staging_dir, chatId);
+      await copyIndexDb(source, staged);
+      vaultIndexChatIds.push(chatId);
+    }
+
     if (include_sessions) {
       const td_source = path.join(opts.accountDir, 'td');
       if (fs.existsSync(td_source)) {
@@ -106,6 +116,7 @@ async function createAppBackupArchive(opts) {
       createdAt: new Date().toISOString(),
       includesSessions: include_sessions,
       ...(gdriveVaultChatIds.length > 0 ? { gdriveVaultChatIds } : {}),
+      ...(vaultIndexChatIds.length > 0 ? { vaultIndexChatIds } : {}),
     };
     fs.writeFileSync(path.join(staging_dir, MANIFEST_NAME), JSON.stringify(manifest, null, 2), 'utf8');
 
@@ -147,7 +158,19 @@ async function restoreAppBackupArchive(opts) {
       source: getSharedGDriveDbPath(extract_dir, chatId),
       dest: getSharedGDriveDbPath(opts.userDataPath, chatId),
     }));
-    for (const dbPath of [staged_db, ...stagedVaults.map(({ source }) => source)]) {
+
+    const indexChatIds = manifest.vaultIndexChatIds ?? [];
+    if (!Array.isArray(indexChatIds)) throw new Error('backup_invalid_vault_chat_ids');
+    const stagedIndexes = [...new Set(indexChatIds.map(normalizeVaultChatId))].map((chatId) => ({
+      source: getSharedVaultIndexDbPath(extract_dir, chatId),
+      dest: getSharedVaultIndexDbPath(opts.userDataPath, chatId),
+    }));
+
+    for (const dbPath of [
+      staged_db,
+      ...stagedVaults.map(({ source }) => source),
+      ...stagedIndexes.map(({ source }) => source),
+    ]) {
       const db = new Database(dbPath, { readonly: true, fileMustExist: true });
       try {
         if (db.pragma('quick_check', { simple: true }) !== 'ok') throw new Error('backup_db_invalid');
@@ -166,7 +189,7 @@ async function restoreAppBackupArchive(opts) {
     }
     fs.copyFileSync(staged_db, dest_db);
 
-    for (const { source, dest } of stagedVaults) {
+    for (const { source, dest } of [...stagedVaults, ...stagedIndexes]) {
       await copyIndexDb(source, dest);
     }
 
