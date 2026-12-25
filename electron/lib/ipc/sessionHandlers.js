@@ -73,6 +73,10 @@ function registerSessionHandlers(ctx) {
     if (!accountManager.setActiveAccount(accountId)) return false;
     await runLifecycle(() => stopBackgroundServices());
     await telegram.shutdown();
+    return startSelectedAccount();
+  }
+
+  async function startSelectedAccount() {
     uploadHealthMonitor.reset();
     telegram.userDataPath = getActiveUserDataPath();
     telegramApi = null;
@@ -323,6 +327,7 @@ function registerSessionHandlers(ctx) {
     onChange: () => {
       if (telegram.getSnapshot().authState === 'ready') {
         telegramRestartRecommended = false;
+        accountManager.finishAccountAddition();
       }
       void runLifecycle(async () => {
         await recomputePhase();
@@ -648,13 +653,30 @@ function registerSessionHandlers(ctx) {
   ipcMain.handle('session:addAccount', async () => {
     await runLifecycle(() => stopBackgroundServices());
     await telegram.shutdown();
-    const acc = accountManager.addOrUpdateAccount(null, { name: 'Mới' });
-    accountManager.setActiveAccount(acc.id);
+    accountManager.beginAccountAddition();
     telegram.userDataPath = getActiveUserDataPath();
     telegramApi = null;
     phase = 'telegramApiSetup';
     authError = null;
     await recomputePhase();
+    return buildState();
+  });
+
+  ipcMain.handle('session:cancelAddAccount', async (_evt, draftId) => {
+    const draft = accountManager.getAccount(accountManager.getActiveAccountId());
+    const previousId = draft?.previousAccountId;
+    if (!previousId || draft.id !== draftId || !accountManager.getAccount(previousId) ||
+        telegramSnapshot().authState === 'ready') return buildState();
+
+    await runLifecycle(() => stopBackgroundServices());
+    await telegram.shutdown();
+    // Login may have completed while shutdown was queued.
+    if (accountManager.cancelAccountAddition(draftId, previousId)) {
+      tgApiStore.clear({ userDataPath: ctx.userDataPath, userId: draftId });
+      accountManager.removeAccountData(draftId);
+      accountRotationManager.removeAccount?.(draftId);
+    }
+    await startSelectedAccount();
     return buildState();
   });
 

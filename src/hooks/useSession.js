@@ -144,12 +144,14 @@ export function useSession() {
     applyState(next);
   }, [applyState]);
 
-  const switchAccount = useCallback(async (accountId, accountName = '') => {
+  const switchAccount = useCallback(async (accountId, accountName = '', draftId = null) => {
     if (!api || switchingRef.current) return;
     switchingRef.current = true;
     setSwitchingAccount({ id: accountId, name: accountName || '' });
     try {
-      const next = await api.switchAccount(accountId);
+      const next = draftId
+        ? await api.cancelAddAccount(draftId)
+        : await api.switchAccount(accountId);
       applyState(next);
     } finally {
       switchingRef.current = false;

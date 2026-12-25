@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useSession } from './hooks/useSession';
 import { BootScreen } from './screens/BootScreen';
 import { TelegramAuthScreen } from './screens/TelegramAuthScreen';
-import { TelegramBootScreen } from './screens/TelegramBootScreen';
 import { SyncingScreen } from './screens/SyncingScreen';
 import { VaultShell } from './components/VaultShell';
 import { useI18n } from './context/I18nContext';
@@ -11,49 +10,69 @@ export default function App() {
   const { state, switchingAccount, saveTelegramApi, submitPhone, submitEmail, submitEmailCode, submitRegistration, submitCode, submitPassword, signOut, switchAccount, addAccount, removeAccount, resetTelegramApi, factoryReset } =
     useSession();
   const { t } = useI18n();
-  let content;
+  const [adding, setAdding] = useState(false);
+  const accounts = state.accounts || [];
+  const active = accounts.find(account => account.id === state.activeAccountId);
+  const previous = accounts.find(account => account.id === active?.previousAccountId);
+  const authenticating = ['telegramApiSetup', 'auth', 'telegramBooting'].includes(state.phase);
+  const canCancel = previous && state.authState !== 'ready';
+  const otherAccounts = accounts.filter(account => account.id !== active?.id && !account.previousAccountId);
 
+  async function startAddition(apiId, apiHash) {
+    await addAccount();
+    setAdding(false);
+    return saveTelegramApi(apiId, apiHash);
+  }
+
+  let content;
   if (state.loading || state.phase === 'booting') {
     content = <BootScreen />;
-  } else if (state.phase === 'telegramApiSetup' || state.phase === 'auth' || state.phase === 'telegramBooting') {
-    content = (
-      <TelegramAuthScreen
-        phase={state.phase}
-        authState={state.authState || 'waitPhone'}
-        authDetail={state.authDetail || {}}
-        error={state.authError === 'telegram_api_invalid' ? t('invalidApi') : state.authError}
-        syncError={state.syncError}
-        restartRecommended={Boolean(state.telegramRestartRecommended)}
-        onSubmitApiAndPhone={saveTelegramApi}
-        onSubmitPhone={submitPhone}
-        onSubmitEmail={submitEmail}
-        onSubmitEmailCode={submitEmailCode}
-        onSubmitRegistration={submitRegistration}
-        onSubmitCode={submitCode}
-        onSubmitPassword={submitPassword}
-        onResetApi={resetTelegramApi}
-        onFactoryReset={factoryReset}
-      />
-    );
+  } else if (authenticating) {
+    content = null;
   } else if (state.phase === 'syncing') {
     content = <SyncingScreen scannedCount={state.scannedCount || 0} floodWaitSec={state.floodWaitSec || 0} />;
   } else {
     content = (
-      <VaultShell
-        accounts={state.accounts || []}
-        activeAccountId={state.activeAccountId}
-        onSignOut={signOut}
-        onSwitchAccount={switchAccount}
-        onAddAccount={addAccount}
-        onRemoveAccount={removeAccount}
-        floodWaitSec={state.floodWaitSec || 0}
-      />
+      <div className="h-full" inert={adding}>
+        <VaultShell
+          accounts={accounts}
+          activeAccountId={state.activeAccountId}
+          onSignOut={signOut}
+          onSwitchAccount={switchAccount}
+          onAddAccount={() => setAdding(true)}
+          onRemoveAccount={removeAccount}
+          floodWaitSec={state.floodWaitSec || 0}
+        />
+      </div>
     );
   }
 
   return (
     <>
       {content}
+      {(adding || authenticating) && (
+        <TelegramAuthScreen
+          overlay={adding}
+          onReturn={adding ? () => setAdding(false) : canCancel ? () => switchAccount(previous.id, previous.name, active.id) : undefined}
+          recoveryAccounts={!adding && !previous && state.authState !== 'ready' ? otherAccounts : []}
+          onSwitchAccount={switchAccount}
+          phase={adding ? 'telegramApiSetup' : state.phase}
+          authState={adding ? 'waitPhone' : state.authState || 'waitPhone'}
+          authDetail={adding ? {} : state.authDetail || {}}
+          error={adding ? null : state.authError === 'telegram_api_invalid' ? t('invalidApi') : state.authError}
+          syncError={adding ? null : state.syncError}
+          restartRecommended={!adding && Boolean(state.telegramRestartRecommended)}
+          onSubmitApiAndPhone={adding ? startAddition : saveTelegramApi}
+          onSubmitPhone={submitPhone}
+          onSubmitEmail={submitEmail}
+          onSubmitEmailCode={submitEmailCode}
+          onSubmitRegistration={submitRegistration}
+          onSubmitCode={submitCode}
+          onSubmitPassword={submitPassword}
+          onResetApi={resetTelegramApi}
+          onFactoryReset={adding || previous ? undefined : factoryReset}
+        />
+      )}
       {switchingAccount && (
         <div
           role="status"

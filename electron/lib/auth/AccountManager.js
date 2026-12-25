@@ -72,8 +72,18 @@ class AccountManager {
     return this.state.accounts[id] || null;
   }
 
+  _isSelectable(account) {
+    if (!account || account.previousAccountId) return false;
+    // Earlier versions saved just { id, name: 'Mới' } before login.
+    // Telegram profiles include additional fields even when the username is empty.
+    return account.name !== 'Mới' || Object.keys(account).some(key => key !== 'id' && key !== 'name');
+  }
+
   getAccounts() {
-    return Object.values(this.state.accounts);
+    // The active draft is needed by the login screen to cancel an in-progress addition.
+    return Object.values(this.state.accounts).filter(account =>
+      account.id === this.state.activeId || this._isSelectable(account)
+    );
   }
 
   addOrUpdateAccount(id, payload = {}) {
@@ -87,8 +97,37 @@ class AccountManager {
     return this.state.accounts[accountId];
   }
 
+  beginAccountAddition() {
+    const previousAccountId = this.getActiveAccountId();
+    const current = this.getAccount(previousAccountId);
+    if (current?.previousAccountId) return current;
+    const draft = { id: randomUUID(), name: 'Mới', previousAccountId };
+    this.state.accounts[draft.id] = draft;
+    this.state.activeId = draft.id;
+    this._save();
+    return draft;
+  }
+
+  finishAccountAddition() {
+    const current = this.getAccount(this.getActiveAccountId());
+    if (!current || current.loginCompleted) return;
+    if (!current.previousAccountId && current.name !== 'Mới') return;
+    delete current.previousAccountId;
+    current.loginCompleted = true;
+    this._save();
+  }
+
+  cancelAccountAddition(draftId, previousId) {
+    if (!previousId || previousId === draftId || this.getActiveAccountId() !== draftId ||
+        this.getAccount(draftId)?.previousAccountId !== previousId || !this.getAccount(previousId)) {
+      return false;
+    }
+    this.state.activeId = previousId;
+    return this.deleteAccount(draftId);
+  }
+
   setActiveAccount(id) {
-    if (this.state.accounts[id]) {
+    if (this._isSelectable(this.state.accounts[id])) {
       this.state.activeId = id;
       this._save();
       return true;
@@ -100,8 +139,7 @@ class AccountManager {
     if (this.state.accounts[id]) {
       delete this.state.accounts[id];
       if (this.state.activeId === id) {
-        const remaining = Object.keys(this.state.accounts);
-        this.state.activeId = remaining.length > 0 ? remaining[0] : null;
+        this.state.activeId = this.getAccounts()[0]?.id ?? null;
       }
       this._save();
       return true;

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../context/I18nContext';
-import { IconDriveLogo } from '../components/DriveIcons';
+import { TooltipButton } from '../components/TooltipButton';
+import { IconClose, IconDriveLogo } from '../components/DriveIcons';
+import { SettingsSelect } from '../components/SettingsSelect';
 import { PhoneCountryInput } from '../components/PhoneCountryInput';
 import { DEFAULT_PHONE_COUNTRY_ISO, formatInternationalPhone, getPhoneCountry } from '../utils/phoneCountries';
 import { isPhoneAuthStep, shouldResetPhoneFields, shouldResetTextInput } from '../utils/telegramAuthSteps';
@@ -30,6 +32,10 @@ export function TelegramAuthScreen({
   error,
   syncError,
   restartRecommended = false,
+  overlay = false,
+  onReturn,
+  recoveryAccounts = [],
+  onSwitchAccount,
   onSubmitApiAndPhone,
   onSubmitPhone,
   onSubmitEmail,
@@ -76,6 +82,18 @@ export function TelegramAuthScreen({
       setValue('');
     }
   }, [authState]);
+
+  useEffect(() => {
+    if (!onReturn || busy) return;
+    function handleEscape(event) {
+      if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector('[role="listbox"], [role="dialog"]:not([data-add-account]), [role="alertdialog"]')) return;
+      event.preventDefault();
+      void onReturn();
+    }
+    window.addEventListener('keydown', handleEscape, true);
+    return () => window.removeEventListener('keydown', handleEscape, true);
+  }, [onReturn, busy]);
 
   const labels = {
     waitPhone: [t('authPhoneLabel'), t('authPhoneHint'), false],
@@ -146,11 +164,32 @@ export function TelegramAuthScreen({
   }
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto items-center justify-center-safe bg-[var(--gd-bg)] p-4">
+    <div
+      role={overlay ? 'dialog' : undefined}
+      aria-modal={overlay || undefined}
+      aria-label={overlay ? t('authTitle') : undefined}
+      data-add-account={overlay || undefined}
+      onClick={event => {
+        if (overlay && !busy && event.target === event.currentTarget) onReturn();
+      }}
+      className={`flex flex-col h-full overflow-y-auto items-center justify-center-safe px-4 py-3 ${
+        overlay ? 'fixed inset-0 z-50 bg-black/45 backdrop-blur-xs' : 'bg-[var(--gd-bg)]'
+      }`}
+    >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md shrink-0 rounded-lg bg-[var(--gd-surface)] px-6 py-5 shadow-[var(--gd-shadow-md)]"
+        className="relative w-full max-w-md shrink-0 rounded-lg bg-[var(--gd-surface)] px-6 py-5 shadow-[var(--gd-shadow-md)]"
       >
+        {onReturn && (
+          <TooltipButton
+            tooltip={t('close')}
+            disabled={busy}
+            onClick={onReturn}
+            className="absolute right-3 top-3 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)]"
+          >
+            <IconClose className="h-4 w-4" />
+          </TooltipButton>
+        )}
         <div className="mb-3 flex items-center justify-center gap-3">
           <IconDriveLogo className="h-8 w-8" />
           <span className="text-2xl text-[var(--gd-text)]">{t('appName')}</span>
@@ -288,49 +327,71 @@ export function TelegramAuthScreen({
             {busy ? t('signingIn') : t('continue')}
           </button>
         ) : null}
-      </form>
-
-      {/* Add Reset API Button */}
-      <div className="mt-4 flex shrink-0 flex-col items-center gap-2 text-center">
-        {phase === 'auth' && authState === 'waitPhone' && onResetApi && (
+        {onReturn && (
           <button
             type="button"
-            onClick={onResetApi}
-            className="text-sm font-medium text-[var(--gd-primary)] hover:underline"
+            disabled={busy}
+            onClick={onReturn}
+            className="mt-2 w-full cursor-pointer truncate rounded-md px-3 py-2 text-sm font-medium text-[var(--gd-primary)] transition-colors hover:bg-[var(--gd-primary-light)] disabled:opacity-60"
           >
-            {t('authChangeApiConfig')}
+            {t('cancelAddAccount')}
           </button>
         )}
-        
-        <button
-          type="button"
-          onClick={async () => {
-            if (!(await confirm(t('settingsBackupImportConfirm')))) return;
-            const result = await window.televault?.backup?.import();
-            if (result && !result.ok && !result.cancelled) {
-              // Keep auth screen usable if import fails before relaunch.
-              console.error('[backup:import]', result.error);
-            }
-          }}
-          className="text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-primary)] hover:underline"
-        >
-          {t('settingsBackupImport')}
-        </button>
+        {!onReturn && recoveryAccounts.length > 0 && (
+          <SettingsSelect
+            className="mt-2 w-full"
+            menuPlacement="top"
+            disabled={busy}
+            value={t('switchAccount')}
+            ariaLabel={t('switchAccount')}
+            options={recoveryAccounts.map(account => ({ value: account.id, label: account.name || t('defaultUserName') }))}
+            onChange={id => onSwitchAccount(id, recoveryAccounts.find(account => account.id === id)?.name)}
+          />
+        )}
+      </form>
 
-        {onFactoryReset && (
+      {!overlay && (
+        <div className="mt-4 flex shrink-0 flex-col items-center gap-2 text-center">
+          {phase === 'auth' && authState === 'waitPhone' && onResetApi && (
+            <button
+              type="button"
+              onClick={onResetApi}
+              className="text-sm font-medium text-[var(--gd-primary)] hover:underline"
+            >
+              {t('authChangeApiConfig')}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={async () => {
-              if (await confirm(t('factoryResetConfirm'))) {
-                onFactoryReset();
+              if (!(await confirm(t('settingsBackupImportConfirm')))) return;
+              const result = await window.televault?.backup?.import();
+              if (result && !result.ok && !result.cancelled) {
+                // Keep auth screen usable if import fails before relaunch.
+                console.error('[backup:import]', result.error);
               }
             }}
-            className="text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-danger)] hover:underline"
+            className="text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-primary)] hover:underline"
           >
-            {t('authWipeAllData')}
+            {t('settingsBackupImport')}
           </button>
-        )}
-      </div>
+
+          {onFactoryReset && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (await confirm(t('factoryResetConfirm'))) {
+                  onFactoryReset();
+                }
+              }}
+              className="text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-danger)] hover:underline"
+            >
+              {t('authWipeAllData')}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

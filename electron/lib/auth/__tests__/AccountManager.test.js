@@ -63,3 +63,61 @@ test('removeAccountData deletes accounts/<id> and rejects traversal ids', () => 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('cancelling an unfinished addition restores the exact previous account after restart', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-add-account-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mgr = new AccountManager(dir);
+  mgr.addOrUpdateAccount('one');
+  mgr.addOrUpdateAccount('two');
+  mgr.setActiveAccount('two');
+  const draft = mgr.beginAccountAddition();
+  const restored = new AccountManager(dir);
+  assert.equal(restored.getActiveAccountId(), draft.id);
+  assert.equal(restored.cancelAccountAddition(draft.id, 'one'), false);
+  assert.equal(restored.cancelAccountAddition('one', 'two'), false);
+  assert.equal(restored.cancelAccountAddition(draft.id, 'two'), true);
+  assert.equal(new AccountManager(dir).getActiveAccountId(), 'two');
+  assert.deepEqual(restored.getAccounts().map(a => a.id), ['one', 'two']);
+  assert.equal(restored.cancelAccountAddition(draft.id, 'two'), false);
+});
+
+test('first login and completed additions cannot be cancelled', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-add-account-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mgr = new AccountManager(dir);
+  mgr.addOrUpdateAccount('one');
+  assert.equal(mgr.cancelAccountAddition('one', 'one'), false);
+  const draft = mgr.beginAccountAddition();
+  mgr.finishAccountAddition();
+  assert.equal(new AccountManager(dir).cancelAccountAddition(draft.id, 'one'), false);
+  assert.equal(mgr.getActiveAccountId(), draft.id);
+});
+
+test('legacy empty entries are excluded from switching and automatic promotion without deleting data', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-legacy-add-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mgr = new AccountManager(dir);
+  mgr.addOrUpdateAccount('current', { name: 'Current' });
+  mgr.addOrUpdateAccount('empty1', { name: 'Mới' });
+  mgr.addOrUpdateAccount('empty2', { name: 'Mới' });
+  mgr.addOrUpdateAccount('real', { name: 'Mới', username: '', phone: '' });
+  const restored = new AccountManager(dir);
+  assert.deepEqual(restored.getAccounts().map(a => a.id), ['current', 'real']);
+  assert.equal(restored.setActiveAccount('empty1'), false);
+  restored.deleteAccount('current');
+  assert.equal(restored.getActiveAccountId(), 'real');
+  assert.ok(restored.getAccount('empty1'));
+  assert.ok(restored.getAccount('empty2'));
+});
+
+test('a completed account remains selectable while its profile is loading', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-complete-add-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mgr = new AccountManager(dir);
+  mgr.addOrUpdateAccount('current');
+  const draft = mgr.beginAccountAddition();
+  mgr.finishAccountAddition();
+  mgr.setActiveAccount('current');
+  assert.equal(mgr.setActiveAccount(draft.id), true);
+});
