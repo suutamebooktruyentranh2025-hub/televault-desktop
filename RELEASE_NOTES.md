@@ -1,3 +1,27 @@
+# Release Notes - TeleVault Desktop v2.1.0
+
+**Ngày phát hành / Release Date** 2026-12-25
+
+Bạn có thể quản lý nhiều Vault trong cùng một tài khoản Telegram, tải tệp lên kho chia sẻ và duyệt thư viện bằng ảnh bìa.
+
+## Tính năng chính
+
+- **Quản lý nhiều Vault.** Tạo và chuyển giữa các kho trong mục Vault của tôi. Ảnh đại diện kênh Telegram giúp phân biệt các kho, còn nhãn đồng bộ cho biết Google Drive đang gửi tệp vào đâu.
+- **Tải lên kho chia sẻ.** Nếu có quyền ghi, bạn có thể tạo thư mục, tải từng tệp hoặc cả thư mục lên kho ngay trong mục Chia sẻ với tôi.
+- **Duyệt bằng ảnh bìa.** Chế độ lưới trong Vault và Google Drive tự chọn ảnh bìa thư mục và hiển thị định dạng như CBZ, MOBI hoặc PDF. Bạn có thể tải trước ảnh bìa, theo dõi tiến trình và hủy khi cần.
+
+## Cải tiến và sửa lỗi
+
+- Chuyển giữa danh sách và lưới trong Vault bằng một nút. Thẻ thư mục gọn hơn, với thông tin chi tiết vẫn có trong danh sách.
+- Giữ phiên đăng nhập Google Drive khi đổi kho đích và bổ sung hướng dẫn khôi phục kết nối.
+- Tách dữ liệu theo từng Vault để tránh hiển thị nhầm thư mục hoặc ảnh bìa khi chuyển kho.
+- Cập nhật ảnh bìa khi Drive ghi nhận phiên bản mới. Duyệt, tải trước và đồng bộ đúng nhánh thư mục kể cả khi tên trùng nhau hoặc chứa ký tự `_` và `%`.
+- Khắc phục trường hợp tải ảnh bìa quá thời gian chờ làm gián đoạn lượt tải tệp đang chạy.
+
+[Toàn bộ thay đổi từ v2.0.0 đến v2.1.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v2.0.0...v2.1.0)
+
+---
+
 # Release Notes - TeleVault Desktop v2.0.0
 
 **Ngày phát hành / Release Date:** 2026-12-24

@@ -150,9 +150,13 @@ describe('gdriveCacheFolderChildren cover & format enrichment', () => {
 
 test('Drive prefetch follows folder IDs despite wildcard names, duplicate paths and trashed ancestors', (t) => {
   const tmp = makeTempDir();
-  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const db = openIndexDb(path.join(tmp, 'drive.db'));
-  t.after(() => db.close());
+  let db;
+  t.after(() => {
+    // Windows keeps SQLite files locked until the connection closes.
+    db?.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  db = openIndexDb(path.join(tmp, 'drive.db'));
   const folders = [
     ['selected', 'root', 'A_B%'], ['other', 'root', 'AxB9'], ['duplicate', 'root', 'A_B%'],
     ['nested', 'selected', 'Series'], ['trash', 'selected', 'Trash'], ['hidden', 'trash', 'Hidden'],
