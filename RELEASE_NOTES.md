@@ -1,3 +1,29 @@
+# Release Notes - TeleVault Desktop v2.2.0
+
+**Ngày phát hành dự kiến / Planned Release Date** 2026-12-26
+
+Bạn có thể khôi phục bản cũ của tệp đồng bộ, quay lại đúng thư mục sau khi chuyển tab và theo dõi riêng từng bước chuyển tệp từ Google Drive sang Telegram.
+
+## Tính năng chính
+
+- **Phiên bản cũ.** Khi đồng bộ thay thế tệp hoặc xác nhận tệp đã bị xóa ở nguồn, TeleVault giữ lại bản trước trên Telegram cho đến khi bạn xóa. Tìm theo tên hoặc đường dẫn, lọc theo nguồn, lý do và ngày để tải xuống, khôi phục hoặc xóa vĩnh viễn.
+- **Ghi nhớ vị trí từng tab.** Trong cùng phiên làm việc, bạn có thể chuyển sang tab khác rồi trở lại Vault của tôi mà vẫn giữ thư mục đang mở, vị trí cuộn và các tệp đã chọn. Dùng nút lùi và tiến trên chuột để di chuyển giữa các thư mục.
+- **Tìm kiếm thư mục.** Tìm thư mục trong Vault và mục Trùng lặp, mở thư mục rồi quay lại kết quả tìm kiếm. Lịch sử tìm kiếm và bộ lọc theo thẻ giúp tìm lại nội dung nhanh hơn.
+- **Theo dõi đồng bộ Google Drive.** Tab Hoạt động hiển thị riêng tiến độ tải từ Drive và tải lên Telegram. Bạn có thể xem tốc độ, lọc tác vụ và chọn chế độ hiển thị gọn.
+
+**Lưu ý khi khôi phục.** Thao tác này chỉ thay đổi kho Telegram. Nếu đường dẫn đích đã có tệp, TeleVault giữ tệp đó trong Phiên bản cũ. Tệp nguồn trên máy hoặc Google Drive vẫn giữ nguyên.
+
+## Cải tiến và sửa lỗi
+
+- Sắp xếp lại tệp trong Vault theo cấu trúc Google Drive mà không cần tải lên lại. Bạn có thể xem số tệp khớp tên và kích thước trước khi xác nhận di chuyển.
+- Sửa lỗi mở nhầm thư mục lồng nhau hoặc trùng tên trên Drive và loại bỏ tác vụ đồng bộ đã lỗi thời khi quét lại.
+- Hiển thị tiến độ từng bước khi xuất bản sao lưu, kể cả lúc nén tệp ZIP.
+- Khi hủy thêm tài khoản, ứng dụng quay lại tài khoản trước đó. Đăng xuất vẫn giữ dữ liệu tài khoản trên thiết bị. Ứng dụng đã bỏ các tùy chọn xóa tài khoản và khôi phục cài đặt gốc.
+
+[Toàn bộ thay đổi từ v2.1.0 đến v2.2.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v2.1.0...v2.2.0)
+
+---
+
 # Release Notes - TeleVault Desktop v2.1.0
 
 **Ngày phát hành / Release Date** 2026-12-25
