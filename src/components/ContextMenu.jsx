@@ -1,9 +1,7 @@
+import { FloatingMenu } from './FloatingMenu';
 import { createPortal } from 'react-dom';
-import { getMenuPosition } from '../utils/menuPosition';
 
-export function ContextMenu({ x, y, anchor, items, onClose }) {
-  const { x: left, y: top } = getMenuPosition({ items, anchor, x, y });
-
+export function ContextMenu({ x, y, anchor, align = 'right', items, onClose }) {
   return createPortal(
     <>
       <button
@@ -12,7 +10,7 @@ export function ContextMenu({ x, y, anchor, items, onClose }) {
         onClick={onClose}
         aria-label="close menu"
       />
-      <div className="gd-menu gd-context-menu fixed min-w-[220px] py-1" style={{ left, top }}>
+      <FloatingMenu anchor={anchor} x={x} y={y} align={align} gap={4} minWidth={220} className="gd-menu gd-context-menu py-1">
         {items.map((item, index) => {
           if (item.separator) {
             return <div key={`sep-${index}`} className="my-1 border-t border-[var(--gd-border)]" role="separator" />;
@@ -41,7 +39,7 @@ export function ContextMenu({ x, y, anchor, items, onClose }) {
             </button>
           );
         })}
-      </div>
+      </FloatingMenu>
     </>,
     document.body,
   );

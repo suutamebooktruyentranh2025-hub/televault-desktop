@@ -1,3 +1,4 @@
+import { FloatingMenu } from './FloatingMenu';
 import { useEffect, useRef, useState } from 'react';
 import { IconChevronDown, IconChevronUp } from './DriveIcons';
 import {
@@ -80,7 +81,7 @@ export function PhoneCountryInput({
             )}
           </button>
           {open && (
-            <div className="gd-phone-country-menu" role="listbox">
+            <FloatingMenu gap={4} minWidth={240} maxHeight={280} className="gd-phone-country-menu" role="listbox">
               {PHONE_COUNTRIES.map((country) => {
                 const isSelected = country.iso === selected.iso;
                 return (
@@ -99,7 +100,7 @@ export function PhoneCountryInput({
                   </button>
                 );
               })}
-            </div>
+            </FloatingMenu>
           )}
         </div>
         <input

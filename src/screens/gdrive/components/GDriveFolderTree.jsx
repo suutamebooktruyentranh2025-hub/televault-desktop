@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { FloatingMenu } from '../../../components/FloatingMenu';
+import React, { useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { IconFolder, IconChevronRight } from '../../../components/DriveIcons';
 
@@ -36,65 +37,12 @@ export function GDriveFolderTree({
   handleToggleHideIgnored,
 }) {
   const [contextMenu, setContextMenu] = useState(null);
-  const contextMenuRef = useRef(null);
-
-  // Close context menu on click outside
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target)) {
-        setContextMenu(null);
-      }
-    };
-    if (contextMenu) {
-      document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
-    }
-  }, [contextMenu]);
-
   const handleContextMenu = useCallback((e, folder) => {
     e.preventDefault();
-    const menuWidth = 220;
-    const menuHeight = 140;
-    const padding = 12;
-
-    let x = e.clientX;
-    let y = e.clientY;
-
-    if (y + menuHeight > window.innerHeight - padding) {
-      y = Math.max(padding, y - menuHeight);
-    }
-    if (x + menuWidth > window.innerWidth - padding) {
-      x = Math.max(padding, window.innerWidth - menuWidth - padding);
-    }
-
-    setContextMenu({
-      x,
-      y,
-      folder,
-    });
+    setContextMenu(e.type === 'click'
+      ? { anchor: e.currentTarget, folder }
+      : { x: e.clientX, y: e.clientY, folder });
   }, []);
-
-  useLayoutEffect(() => {
-    if (!contextMenu || !contextMenuRef.current) return;
-    const el = contextMenuRef.current;
-    const rect = el.getBoundingClientRect();
-    const padding = 12;
-
-    let adjustedX = contextMenu.x;
-    let adjustedY = contextMenu.y;
-
-    if (adjustedX + rect.width > window.innerWidth - padding) {
-      adjustedX = Math.max(padding, window.innerWidth - rect.width - padding);
-    }
-    if (adjustedY + rect.height > window.innerHeight - padding) {
-      adjustedY = Math.max(padding, window.innerHeight - rect.height - padding);
-    }
-
-    if (adjustedX !== contextMenu.x || adjustedY !== contextMenu.y) {
-      el.style.left = `${adjustedX}px`;
-      el.style.top = `${adjustedY}px`;
-    }
-  }, [contextMenu]);
 
   const rootFolders = treeData['root'] || [];
 
@@ -219,10 +167,7 @@ export function GDriveFolderTree({
                       className="shrink-0 w-4 h-4 flex items-center justify-center rounded opacity-0 group-hover:opacity-60 hover:!opacity-100 hover:bg-[var(--gd-surface-hover)] cursor-pointer transition-opacity"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleContextMenu(
-                          { preventDefault: () => {}, clientX: e.clientX, clientY: e.clientY },
-                          folder
-                        );
+                        handleContextMenu(e, folder);
                       }}
                     >
                       <span className="text-[10px]">⋯</span>
@@ -274,11 +219,7 @@ export function GDriveFolderTree({
               setContextMenu(null);
             }}
           />
-          <div
-            ref={contextMenuRef}
-            className="fixed z-50 min-w-[210px] bg-[var(--gd-surface-elevated)] border border-[var(--gd-border)] rounded-xl shadow-xl py-1.5 animate-in fade-in zoom-in-95 duration-100"
-            style={{ left: contextMenu.x, top: contextMenu.y }}
-          >
+          <FloatingMenu anchor={contextMenu.anchor} x={contextMenu.x} y={contextMenu.y} minWidth={210} className="bg-[var(--gd-surface-elevated)] border border-[var(--gd-border)] rounded-xl shadow-xl py-1.5">
             <ContextMenuItem
               icon="🔄"
               label={t('gdriveSyncThisFolder')}
@@ -311,7 +252,7 @@ export function GDriveFolderTree({
                 setContextMenu(null);
               }}
             />
-          </div>
+          </FloatingMenu>
         </>,
         document.body
       )}
@@ -447,10 +388,7 @@ const FolderNode = React.memo(function FolderNode({
             className="shrink-0 w-4 h-4 flex items-center justify-center rounded opacity-0 group-hover:opacity-60 hover:!opacity-100 hover:bg-[var(--gd-surface-hover)] cursor-pointer transition-opacity"
             onClick={(e) => {
               e.stopPropagation();
-              onContextMenu(
-                { preventDefault: () => {}, clientX: e.clientX, clientY: e.clientY },
-                folder
-              );
+              onContextMenu(e, folder);
             }}
           >
             <span className="text-[10px]">⋯</span>

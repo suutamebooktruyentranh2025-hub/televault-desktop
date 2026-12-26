@@ -1,3 +1,4 @@
+import { FloatingMenu } from './FloatingMenu';
 import { useEffect, useRef, useState } from 'react';
 import { TooltipButton } from './TooltipButton';
 import { useI18n } from '../context/I18nContext';
@@ -170,7 +171,7 @@ export function DriveSidebar({
             </div>
           )}
           {newOpen && !newButtonDisabled && (
-            <div className="gd-menu absolute left-2 top-[52px] z-50 min-w-[220px] py-1">
+            <FloatingMenu minWidth={220} className="gd-menu py-1">
               <MenuItem
                 icon={<IconNewFolder className="h-5 w-5" />}
                 label={t('newFolder')}
@@ -196,7 +197,7 @@ export function DriveSidebar({
                   onUploadFolder();
                 }}
               />
-            </div>
+            </FloatingMenu>
           )}
         </div>
 
@@ -489,7 +490,7 @@ export function DriveSidebar({
           </button>
           
           {accountOpen && (
-            <div className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-full min-w-[240px] rounded-2xl bg-[var(--gd-surface)] py-2 shadow-lg border border-[var(--gd-border)]">
+            <FloatingMenu placement="top" gap={8} matchWidth minWidth={240} className="rounded-2xl bg-[var(--gd-surface)] py-2 shadow-lg border border-[var(--gd-border)]">
               <div className="px-4 py-2 border-b border-[var(--gd-border)]">
                 <div className="text-[10px] font-semibold text-[var(--gd-text-secondary)] uppercase tracking-wider">
                   {t('accountStatus')}
@@ -581,7 +582,7 @@ export function DriveSidebar({
                   onSignOut();
                 }}
               />
-            </div>
+            </FloatingMenu>
           )}
         </div>
       </div>

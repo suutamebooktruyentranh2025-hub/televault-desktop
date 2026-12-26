@@ -1,3 +1,4 @@
+import { FloatingMenu } from './FloatingMenu';
 import { useEffect, useRef, useState } from 'react';
 import { IconCheck, IconChevronDown, IconChevronUp } from './DriveIcons';
 
@@ -49,9 +50,6 @@ export function SettingsSelect({
       ? 'gd-settings-select--xs'
       : '';
 
-  const alignClass = menuAlign === 'right' ? 'gd-settings-select-menu--right' : '';
-  const placementClass = menuPlacement === 'top' ? 'gd-settings-select-menu--top' : '';
-
   function handleTruncationTooltip(event, text) {
     const el = event.currentTarget;
     const isOverflowing = el.scrollWidth > el.clientWidth;
@@ -86,7 +84,16 @@ export function SettingsSelect({
         )}
       </button>
       {open && (
-        <div className={`gd-settings-select-menu ${alignClass} ${placementClass} ${menuClassName}`.trim()} role="listbox">
+        <FloatingMenu
+          align={menuAlign}
+          placement={menuPlacement}
+          gap={4}
+          minWidth="trigger"
+          maxWidth={360}
+          maxHeight={280}
+          className={`gd-settings-select-menu ${menuClassName}`.trim()}
+          role="listbox"
+        >
           {options.map((opt) => {
             const isSelected = opt.value === value;
             return (
@@ -110,7 +117,7 @@ export function SettingsSelect({
               </button>
             );
           })}
-        </div>
+        </FloatingMenu>
       )}
     </div>
   );

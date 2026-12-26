@@ -1,3 +1,4 @@
+import { FloatingMenu } from './FloatingMenu';
 import { useState, useRef, useEffect } from 'react';
 import { TooltipButton } from './TooltipButton';
 import { useI18n } from '../context/I18nContext';
@@ -123,9 +124,7 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
 
       {/* Sync Details Popover */}
       {isOpen && (
-        <div
-          className={`absolute ${align === 'left' ? 'left-0' : 'right-0'} top-full z-50 mt-2 w-88 rounded-2xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-4 shadow-xl`}
-        >
+        <FloatingMenu align={align} gap={8} className="w-88 rounded-2xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-4 shadow-xl">
           {/* Header */}
           <div className="flex items-center justify-between border-b border-[var(--gd-border)] pb-3">
             <div>
@@ -290,7 +289,7 @@ export function DriveSyncIndicator({ syncStatus, onNavigateSection, align = 'rig
               )}
             </div>
           </div>
-        </div>
+        </FloatingMenu>
       )}
     </div>
   );

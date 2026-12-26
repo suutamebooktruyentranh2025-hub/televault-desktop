@@ -1,3 +1,4 @@
+import { FloatingMenu } from './FloatingMenu';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../context/I18nContext';
@@ -90,7 +91,7 @@ function FolderSelect2({
 
       {/* Dropdown panel */}
       {open && (
-        <div className="absolute left-0 right-0 top-full mt-1.5 z-50 flex flex-col rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-2xl overflow-hidden max-h-72">
+        <FloatingMenu matchWidth maxHeight={288} className="flex flex-col rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-2xl">
           {/* Search box header */}
           <div className="flex items-center gap-2 border-b border-[var(--gd-border)] bg-[var(--gd-bg)] px-3 py-2">
             <IconSearch className="h-4 w-4 shrink-0 text-[var(--gd-text-secondary)]" />
@@ -175,7 +176,7 @@ function FolderSelect2({
               })
             )}
           </div>
-        </div>
+        </FloatingMenu>
       )}
     </div>
   );

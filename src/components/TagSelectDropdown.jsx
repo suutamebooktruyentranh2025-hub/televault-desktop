@@ -1,3 +1,4 @@
+import { FloatingMenu } from './FloatingMenu';
 import { useState, useRef, useEffect } from 'react';
 import { useI18n } from '../context/I18nContext';
 import { IconLabel } from './DriveIcons';
@@ -84,7 +85,7 @@ export function TagSelectDropdown({ tagFilter, onCreateTag }) {
 
       {/* Dropdown panel */}
       {isOpen && (
-        <div className="absolute right-0 top-full mt-1.5 z-50 min-w-[220px] max-w-[280px] rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-lg py-2 select-none">
+        <FloatingMenu align="right" minWidth={220} maxWidth={280} className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-lg py-2 select-none">
           {/* Header */}
           <div className="flex items-center justify-between px-3 pb-2 border-b border-[var(--gd-border)]">
             <div className="flex items-center gap-1.5 font-semibold text-xs text-[var(--gd-text)]">
@@ -174,7 +175,7 @@ export function TagSelectDropdown({ tagFilter, onCreateTag }) {
               </button>
             </div>
           )}
-        </div>
+        </FloatingMenu>
       )}
     </div>
   );

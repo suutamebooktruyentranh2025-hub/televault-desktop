@@ -8,7 +8,10 @@ release/
 RELEASE_BODY.md
 
 # Superpowers skills
-.agents/
+.agents/*
+!.agents/rules/
+.agents/rules/*
+!.agents/rules/dropdown.md
 .agent/
 GEMINI.md
 gemini-extension.json

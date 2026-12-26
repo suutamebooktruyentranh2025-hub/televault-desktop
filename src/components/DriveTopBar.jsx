@@ -1,3 +1,4 @@
+import { FloatingMenu } from './FloatingMenu';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TooltipButton } from './TooltipButton';
 import { useI18n } from '../context/I18nContext';
@@ -140,7 +141,7 @@ function VaultSearchForm({
       </form>
 
       {dropdownOpen && hasDropdownContent && (
-        <div className="absolute left-0 right-0 top-full mt-1.5 z-50 overflow-hidden rounded-2xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xl">
+        <FloatingMenu matchWidth className="rounded-2xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xl">
           {tagNames.length > 0 && (
             <div className="border-b border-[var(--gd-border)]/70 px-3 py-2.5">
               <div className="mb-2 flex items-center justify-between gap-2">
@@ -243,7 +244,7 @@ function VaultSearchForm({
               </ul>
             </div>
           )}
-        </div>
+        </FloatingMenu>
       )}
     </div>
   );

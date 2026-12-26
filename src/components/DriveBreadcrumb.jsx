@@ -21,10 +21,8 @@ export function DriveBreadcrumb({ crumbs = [], onNavigate, showSingle = false })
   };
 
   const handleEllipsisClick = (e) => {
-    const rect = e.currentTarget.getBoundingClientRect();
     setMenu({
-      x: rect.left,
-      y: rect.bottom + 4,
+      anchor: e.currentTarget,
       items: collapsedCrumbs.map((c) => ({
         label: getCrumbLabel(c),
         icon: <IconFolder className="h-4 w-4 shrink-0 text-[var(--gd-text-secondary)]" />,
@@ -106,8 +104,8 @@ export function DriveBreadcrumb({ crumbs = [], onNavigate, showSingle = false })
       {/* ContextMenu dropdown when ellipsis is clicked */}
       {menu && (
         <ContextMenu
-          x={menu.x}
-          y={menu.y}
+          anchor={menu.anchor}
+          align="left"
           items={menu.items}
           onClose={() => setMenu(null)}
         />

@@ -1,3 +1,4 @@
+import { FloatingMenu } from './FloatingMenu';
 import React, { useState, useRef, useEffect } from 'react';
 import { useI18n } from '../context/I18nContext';
 import { TooltipButton } from './TooltipButton';
@@ -91,9 +92,7 @@ export function BrowseScopeDropdown({ scope = 'folders', onSelectScope, isTrash 
 
       {/* Dropdown Menu Popup */}
       {isOpen && (
-        <div
-          className="absolute left-0 top-full mt-1.5 w-64 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] p-1.5 shadow-xl z-50 animate-in fade-in zoom-in-95 duration-100"
-        >
+        <FloatingMenu align="right" className="w-64 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] p-1.5 shadow-xl">
           <div className="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--gd-text-secondary)] border-b border-[var(--gd-border)]/50 mb-1">
             {t('scopeDropdownTitle')}
           </div>
@@ -124,7 +123,7 @@ export function BrowseScopeDropdown({ scope = 'folders', onSelectScope, isTrash 
                         <span className="text-[var(--gd-primary)] text-xs">✓</span>
                       )}
                     </div>
-                    <div className="text-[10px] text-[var(--gd-text-secondary)] font-normal leading-normal mt-0.5 truncate">
+                    <div className="text-[10px] text-[var(--gd-text-secondary)] font-normal leading-normal mt-0.5 whitespace-normal">
                       {opt.hint}
                     </div>
                   </div>
@@ -132,7 +131,7 @@ export function BrowseScopeDropdown({ scope = 'folders', onSelectScope, isTrash 
               );
             })}
           </div>
-        </div>
+        </FloatingMenu>
       )}
     </div>
   );

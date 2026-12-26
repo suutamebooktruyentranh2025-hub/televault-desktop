@@ -1957,32 +1957,12 @@ body,
 }
 
 .gd-settings-select-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: auto;
-  min-width: 100%;
   width: max-content;
-  max-width: 360px;
-  z-index: 50;
-  overflow-x: hidden;
-  overflow-y: auto;
-  max-height: 280px;
   border-radius: 8px;
   border: 1px solid var(--gd-border);
   background: var(--gd-surface);
   box-shadow: var(--gd-shadow-md);
   padding: 4px 0;
-}
-
-.gd-settings-select-menu--right {
-  left: auto;
-  right: 0;
-}
-
-.gd-settings-select-menu--top {
-  top: auto;
-  bottom: calc(100% + 4px);
 }
 
 .gd-settings-select-option {
@@ -2491,13 +2471,6 @@ body,
 }
 
 .gd-phone-country-menu {
-  position: absolute;
-  z-index: 40;
-  top: calc(100% + 4px);
-  left: 0;
-  min-width: 240px;
-  max-height: 280px;
-  overflow-y: auto;
   border: 1px solid var(--gd-border);
   border-radius: 10px;
   background: var(--gd-surface);
