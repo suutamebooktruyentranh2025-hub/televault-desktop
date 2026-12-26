@@ -377,61 +377,65 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
     const unique_ids = [...new Set(message_ids)].filter((message_id) => message_id != null);
     if (unique_ids.length === 0 || actions_busy || busy_ref.current) return;
 
-    const confirmed = await confirm(
-      unique_ids.length > 1
-        ? `${t('duplicatesDeleteConfirmTitle')}\n${t('duplicatesDeleteConfirmBody')} (${unique_ids.length} file)`
-        : `${t('duplicatesDeleteConfirmTitle')}\n${t('duplicatesDeleteConfirmBody')}`,
-    );
-    if (!confirmed) return;
+    const message = unique_ids.length > 1
+      ? `${t('duplicatesDeleteConfirmBody')} (${unique_ids.length} file)`
+      : t('duplicatesDeleteConfirmBody');
 
-    busy_ref.current = true;
-    set_deleting_message_ids(unique_ids);
-    set_delete_progress({ done: 0, total: unique_ids.length, percent: 0 });
-    set_error_text('');
+    await confirm(message, {
+      title: t('duplicatesDeleteConfirmTitle'),
+      confirmLabel: t('deleteForever'),
+      busyLabel: t('duplicatesDeleting'),
+      variant: 'danger',
+      onConfirm: async () => {
+        busy_ref.current = true;
+        set_deleting_message_ids(unique_ids);
+        set_delete_progress({ done: 0, total: unique_ids.length, percent: 0 });
+        set_error_text('');
 
-    try {
-      const result_data = await vault_api?.deletePermanent(unique_ids, []);
-      if (!result_data?.ok && (!result_data?.deletedCount || result_data.deletedCount === 0)) {
-        set_error_text(result_data?.error || t('duplicatesError'));
-        return;
-      }
+        try {
+          const result_data = await vault_api?.deletePermanent(unique_ids, []);
+          if (!result_data?.ok && (!result_data?.deletedCount || result_data.deletedCount === 0)) {
+            set_error_text(result_data?.error || t('duplicatesError'));
+            return;
+          }
 
-      const actually_deleted = result_data?.deletedIds || (result_data?.ok ? unique_ids : []);
-      if (actually_deleted.length > 0) {
-        const removed_id_set = new Set(actually_deleted);
-        set_selected_message_ids((previous_ids) => previous_ids.filter((id) => !removed_id_set.has(id)));
-        set_group_list((previous_groups) => {
-          const next_groups = remove_members_from_groups(previous_groups, actually_deleted);
-          set_summary_state(build_summary(next_groups));
-          const remaining_id_set = new Set(next_groups.map((group_item) => group_item.id));
-          set_expanded_group_ids((previous_ids) =>
-            previous_ids.filter((id) => remaining_id_set.has(id)),
-          );
-          return next_groups;
-        });
-        showToast(t('duplicatesDeleteSuccess', { count: actually_deleted.length }), { variant: 'success' });
-      }
+          const actually_deleted = result_data?.deletedIds || (result_data?.ok ? unique_ids : []);
+          if (actually_deleted.length > 0) {
+            const removed_id_set = new Set(actually_deleted);
+            set_selected_message_ids((previous_ids) => previous_ids.filter((id) => !removed_id_set.has(id)));
+            set_group_list((previous_groups) => {
+              const next_groups = remove_members_from_groups(previous_groups, actually_deleted);
+              set_summary_state(build_summary(next_groups));
+              const remaining_id_set = new Set(next_groups.map((group_item) => group_item.id));
+              set_expanded_group_ids((previous_ids) =>
+                previous_ids.filter((id) => remaining_id_set.has(id)),
+              );
+              return next_groups;
+            });
+            showToast(t('duplicatesDeleteSuccess', { count: actually_deleted.length }), { variant: 'success' });
+          }
 
-      if (result_data?.failedCount > 0) {
-        set_error_text(
-          t('duplicatesDeletePartialSuccess', {
-            deletedCount: result_data.deletedCount,
-            total: unique_ids.length,
-            failedCount: result_data.failedCount,
-            error: result_data.error || t('duplicatesError'),
-          }),
-        );
-      } else if (actually_deleted.length > 0) {
-        set_delete_progress({ done: actually_deleted.length, total: unique_ids.length, percent: 100 });
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-    } catch (error_object) {
-      set_error_text(String(error_object?.message || error_object || t('duplicatesError')));
-    } finally {
-      busy_ref.current = false;
-      set_deleting_message_ids([]);
-      set_delete_progress(null);
-    }
+          if (result_data?.failedCount > 0) {
+            set_error_text(
+              t('duplicatesDeletePartialSuccess', {
+                deletedCount: result_data.deletedCount,
+                total: unique_ids.length,
+                failedCount: result_data.failedCount,
+                error: result_data.error || t('duplicatesError'),
+              }),
+            );
+          } else if (actually_deleted.length > 0) {
+            set_delete_progress({ done: actually_deleted.length, total: unique_ids.length, percent: 100 });
+          }
+        } catch (error_object) {
+          set_error_text(String(error_object?.message || error_object || t('duplicatesError')));
+        } finally {
+          busy_ref.current = false;
+          set_deleting_message_ids([]);
+          set_delete_progress(null);
+        }
+      },
+    });
   }
 
   return (

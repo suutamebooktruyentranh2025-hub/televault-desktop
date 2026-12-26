@@ -131,6 +131,9 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
     handleAddGDriveSubs,
     folderExplorer,
     repairBusy,
+    alignBusy,
+    alignProgress,
+    handleAlignVaultPaths,
     scanBusy,
     liveScannedItems,
     handleAbortScan,
@@ -196,11 +199,17 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
   );
 
   const handleClearQueue = useCallback(async () => {
-    if (await confirm(t('gdriveSyncQueueClearAllConfirm'))) {
-      await window.televault?.gdrive?.clearQueue?.();
-      setSelectedQueueIds(new Set());
-      if (lastSelectedRef) lastSelectedRef.current = null;
-    }
+    await confirm(t('gdriveSyncQueueClearAllConfirm'), {
+      title: t('gdriveBtnClearAll'),
+      confirmLabel: t('gdriveBtnClearAll'),
+      busyLabel: t('processing'),
+      variant: 'danger',
+      onConfirm: async () => {
+        await window.televault?.gdrive?.clearQueue?.();
+        setSelectedQueueIds(new Set());
+        if (lastSelectedRef) lastSelectedRef.current = null;
+      },
+    });
   }, [confirm, t, setSelectedQueueIds, lastSelectedRef]);
 
   const queueSelection = useMemo(
@@ -694,11 +703,17 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
                           type="button"
                           className="h-8 px-2.5 rounded-lg border border-[var(--gd-border)] hover:bg-red-500/10 hover:border-red-500/30 text-red-500 font-semibold transition-colors cursor-pointer"
                           onClick={async () => {
-                            if (await confirm(t('gdriveClearAllErrorsConfirm'))) {
-                              await window.televault?.gdrive?.clearErrors();
-                              setSelectedErrorIds(new Set());
-                              if (lastSelectedErrorRef) lastSelectedErrorRef.current = null;
-                            }
+                            await confirm(t('gdriveClearAllErrorsConfirm'), {
+                              title: t('gdriveBtnClearAll'),
+                              confirmLabel: t('gdriveBtnClearAll'),
+                              busyLabel: t('processing'),
+                              variant: 'danger',
+                              onConfirm: async () => {
+                                await window.televault?.gdrive?.clearErrors();
+                                setSelectedErrorIds(new Set());
+                                if (lastSelectedErrorRef) lastSelectedErrorRef.current = null;
+                              },
+                            });
                           }}
                         >
                           {t('gdriveBtnClearAll')}
@@ -711,11 +726,17 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
                         type="button"
                         className="h-8 px-2.5 rounded-lg border border-[var(--gd-border)] hover:bg-red-500/10 hover:border-red-500/30 text-red-500 font-semibold transition-colors cursor-pointer"
                         onClick={async () => {
-                          if (await confirm(t('gdriveClearAllHistoryConfirm'))) {
-                            await window.televault?.gdrive?.clearHistory();
-                            setSelectedHistoryIds(new Set());
-                            if (lastSelectedHistoryRef) lastSelectedHistoryRef.current = null;
-                          }
+                          await confirm(t('gdriveClearAllHistoryConfirm'), {
+                            title: t('gdriveBtnClearAll'),
+                            confirmLabel: t('gdriveBtnClearAll'),
+                            busyLabel: t('processing'),
+                            variant: 'danger',
+                            onConfirm: async () => {
+                              await window.televault?.gdrive?.clearHistory();
+                              setSelectedHistoryIds(new Set());
+                              if (lastSelectedHistoryRef) lastSelectedHistoryRef.current = null;
+                            },
+                          });
                         }}
                       >
                         {t('gdriveBtnClearAll')}
@@ -900,6 +921,9 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
             removeSub={removeSub}
             disconnectGDrive={disconnectGDrive}
             gdriveDisconnecting={gdriveDisconnecting}
+            alignBusy={alignBusy}
+            alignProgress={alignProgress}
+            handleAlignVaultPaths={handleAlignVaultPaths}
           />
         </>
       )}

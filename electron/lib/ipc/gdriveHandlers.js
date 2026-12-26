@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { isInTrash } = require('@televault/core');
 const { planRepairs, applyRepairs } = require('../gdrive/pathRepair');
+const { planVaultPathAlignment, applyVaultPathAlignment } = require('../gdrive/vaultPathAligner');
 const { readVaultGDriveAuthSummary } = require('../gdrive/sharedGDriveStore');
 const { resolveTargetVaultPath } = require('../gdrive/vaultPathResolver');
 const { broadcastVaultChanged } = require('./vault/vaultShared');
@@ -178,6 +179,48 @@ function registerGDriveHandlers(ipcMain, ctx) {
   });
 
   let repairing = false;
+  let aligning = false;
+  ipcMain.handle('gdrive:alignVaultPaths', async (_evt, token) => {
+    const svc = ctx.getGDriveSyncService();
+    if (!svc) return { skipped: true, reason: 'service_unavailable' };
+    if (!svc.vault) return { skipped: true, reason: 'vault_not_ready' };
+    if (aligning || repairing) return { busy: true, reason: 'aligning' };
+    if (svc._syncInProgress) return { busy: true, reason: 'sync_in_progress' };
+    const plan = planVaultPathAlignment(svc);
+    const digest = createHash('sha256')
+      .update(JSON.stringify([
+        ctx.getActiveAccountId?.(),
+        svc.vault.chatId,
+        plan.items.map((i) => [i.messageId, i.fromPath, i.toPath]),
+      ]))
+      .digest('hex');
+    if (!token) {
+      return {
+        ok: true,
+        token: digest,
+        count: plan.items.length,
+        skippedDuplicates: plan.skippedDuplicates,
+      };
+    }
+    if (token !== digest) return { ok: false, stale: true };
+    aligning = true;
+    try {
+      const result = await applyVaultPathAlignment(svc, plan, (progress) => {
+        safeBroadcast('gdrive:alignProgress', progress);
+      });
+      if (result.completed > 0) {
+        broadcastVaultChanged();
+        broadcastGDriveChanged(true);
+      }
+      return {
+        ok: !result.error,
+        ...result,
+        skippedDuplicates: plan.skippedDuplicates,
+      };
+    } finally {
+      aligning = false;
+    }
+  });
   ipcMain.handle('gdrive:repairPaths', async (_evt, token) => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { skipped: true, reason: 'service_unavailable' };

@@ -1476,6 +1476,23 @@ function openIndexDb(dbPath) {
       return row ? row.count : 0;
     },
 
+    gdriveCacheNodesListFiles() {
+      const rows = db.prepare(
+        'SELECT id, parent_id, name, size, md5_checksum, modified_time, drive_path, is_folder, trashed FROM gdrive_cache_nodes WHERE is_folder = 0 AND (trashed = 0 OR trashed IS NULL)',
+      ).all();
+      return rows.map((r) => ({
+        id: r.id,
+        parentId: r.parent_id,
+        name: r.name,
+        size: r.size,
+        md5Checksum: r.md5_checksum,
+        modifiedTime: r.modified_time,
+        drivePath: r.drive_path,
+        isFolder: r.is_folder === 1,
+        trashed: r.trashed === 1,
+      }));
+    },
+
     gdriveCacheNodesClear() {
       invalidateFolderRollupCache();
       db.prepare('DELETE FROM gdrive_cache_nodes').run();

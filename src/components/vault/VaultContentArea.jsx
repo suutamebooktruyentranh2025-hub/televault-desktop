@@ -111,12 +111,18 @@ export function VaultContentArea({
   }
 
   async function handleDeleteTag(tag) {
-    const ok = await confirm(t('tagDeleteConfirm', { name: tag }));
-    if (!ok) return;
-    const res = await tagFilter?.deleteTag?.(tag);
-    if (!res) {
-      showToast(t('errorGeneric'), { variant: 'error' });
-    }
+    await confirm(t('tagDeleteConfirm', { name: tag }), {
+      title: t('confirmTitle'),
+      confirmLabel: t('deleteConfirmAction'),
+      busyLabel: t('processing'),
+      variant: 'danger',
+      onConfirm: async () => {
+        const res = await tagFilter?.deleteTag?.(tag);
+        if (!res) {
+          showToast(t('errorGeneric'), { variant: 'error' });
+        }
+      },
+    });
   }
 
   async function handleSaveNewTag(tagName, folderPath) {

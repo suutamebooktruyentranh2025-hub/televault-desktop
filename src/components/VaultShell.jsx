@@ -187,7 +187,11 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
 
   const handlePrefetchCovers = useCallback(async () => {
     if (coverPrefetch?.running) return;
-    const confirmed = await confirm(t('coverPrefetchConfirm'));
+    const confirmed = await confirm(t('coverPrefetchConfirm'), {
+      title: t('coverPrefetchButton'),
+      confirmLabel: t('coverPrefetchButton'),
+      variant: 'primary',
+    });
     if (!confirmed) return;
     const isShared = navigation.section === 'shared-vault';
     const targetChatId = isShared ? sharedVaults.activeVaultId : null;
@@ -249,7 +253,11 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
 
   const handleRescanVault = async () => {
     if (vaultRescanBusy) return;
-    const confirmed = await confirm(t('rescanVaultConfirm'));
+    const confirmed = await confirm(t('rescanVaultConfirm'), {
+      title: t('rescanVaultButton'),
+      confirmLabel: t('rescanVaultButton'),
+      variant: 'primary',
+    });
     if (!confirmed) return;
 
     setVaultRescanBusy(true);
@@ -647,10 +655,10 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           void actions.handleDownloadSelected();
         }
       }}
-      onMove={isSharedSection || actions.delete_forever_busy || actions.trashBusy ? undefined : () => void actions.handleMoveSelected()}
-      onTrash={isSharedSection || actions.delete_forever_busy || actions.trashBusy ? undefined : () => void actions.handleTrashSelected()}
-      onRestore={isSharedSection || actions.delete_forever_busy || actions.trashBusy ? undefined : () => void actions.handleRestoreSelected()}
-      onDeleteForever={isSharedSection || actions.delete_forever_busy || actions.trashBusy ? undefined : () => void actions.handleDeleteForeverSelected()}
+      onMove={isSharedSection || actions.delete_forever_busy || actions.trashBusy || actions.restoreBusy ? undefined : () => void actions.handleMoveSelected()}
+      onTrash={isSharedSection || actions.delete_forever_busy || actions.trashBusy || actions.restoreBusy ? undefined : () => void actions.handleTrashSelected()}
+      onRestore={isSharedSection || actions.delete_forever_busy || actions.trashBusy || actions.restoreBusy ? undefined : () => void actions.handleRestoreSelected()}
+      onDeleteForever={isSharedSection || actions.delete_forever_busy || actions.trashBusy || actions.restoreBusy ? undefined : () => void actions.handleDeleteForeverSelected()}
       readonly={isSharedSection}
       deleteForeverBusy={actions.delete_forever_busy}
       deleteProgress={actions.deleteProgress}

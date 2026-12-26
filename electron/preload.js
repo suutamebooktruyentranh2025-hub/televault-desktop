@@ -219,6 +219,12 @@ contextBridge.exposeInMainWorld('televault', {
     getSubscriptions: () => ipcRenderer.invoke('gdrive:getSubscriptions'),
     checkConnection: () => ipcRenderer.invoke('gdrive:checkConnection'),
     repairPaths: (token) => ipcRenderer.invoke('gdrive:repairPaths', token),
+    alignVaultPaths: (token) => ipcRenderer.invoke('gdrive:alignVaultPaths', token),
+    onAlignProgress: (callback) => {
+      const listener = (_evt, payload) => callback(payload);
+      ipcRenderer.on('gdrive:alignProgress', listener);
+      return () => ipcRenderer.removeListener('gdrive:alignProgress', listener);
+    },
     scanNow: (opts) => ipcRenderer.invoke('gdrive:scanNow', opts),
     abortScan: () => ipcRenderer.invoke('gdrive:abortScan'),
     startSync: () => ipcRenderer.invoke('gdrive:startSync'),

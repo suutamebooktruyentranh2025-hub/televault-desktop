@@ -380,12 +380,19 @@ export function TelegramAuthScreen({
           <button
             type="button"
             onClick={async () => {
-              if (!(await confirm(t('settingsBackupImportConfirm')))) return;
-              const result = await window.televault?.backup?.import();
-              if (result && !result.ok && !result.cancelled) {
-                // Keep auth screen usable if import fails before relaunch.
-                console.error('[backup:import]', result.error);
-              }
+              await confirm(t('settingsBackupImportConfirm'), {
+                title: t('settingsBackupImport'),
+                confirmLabel: t('settingsBackupImport'),
+                busyLabel: t('processing'),
+                variant: 'danger',
+                onConfirm: async () => {
+                  const result = await window.televault?.backup?.import();
+                  if (result && !result.ok && !result.cancelled) {
+                    // Keep auth screen usable if import fails before relaunch.
+                    console.error('[backup:import]', result.error);
+                  }
+                },
+              });
             }}
             className="text-xs text-[var(--gd-text-secondary)] hover:text-[var(--gd-primary)] hover:underline"
           >

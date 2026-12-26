@@ -126,9 +126,16 @@ export function UploadBoostSettings() {
 
   const handleRemoveBot = async (botId) => {
     if (!boostApi?.removeBot) return;
-    if (!(await confirm(t('uploadBoostBotDeleteConfirm')))) return;
-    const res = await boostApi.removeBot(botId);
-    if (res?.ok && res.state?.ok) setState(res.state);
+    await confirm(t('uploadBoostBotDeleteConfirm'), {
+      title: t('confirmTitle'),
+      confirmLabel: t('deleteConfirmAction'),
+      busyLabel: t('processing'),
+      variant: 'danger',
+      onConfirm: async () => {
+        const res = await boostApi.removeBot(botId);
+        if (res?.ok && res.state?.ok) setState(res.state);
+      },
+    });
   };
 
   const handleTestBot = async (botId) => {

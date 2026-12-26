@@ -71,6 +71,8 @@ export function useGDriveSyncState() {
   const [telegramFloodWaitSec, setTelegramFloodWaitSec] = useState(0);
   const [checkConnBusy, setCheckConnBusy] = useState(false);
   const [repairBusy, setRepairBusy] = useState(false);
+  const [alignBusy, setAlignBusy] = useState(false);
+  const [alignProgress, setAlignProgress] = useState(null);
   const [scanBusy, setScanBusy] = useState(false);
   const [liveScannedItems, setLiveScannedItems] = useState([]);
   const [activeSyncTab, setActiveSyncTab] = useState('cache');
@@ -83,6 +85,70 @@ export function useGDriveSyncState() {
     (Array.isArray(gdriveActiveTasks) && gdriveActiveTasks.length > 0) ||
     Boolean(gdriveCurrentSyncFile)
   ));
+
+  useEffect(() => {
+    const unsub = window.televault?.gdrive?.onAlignProgress?.((payload) => {
+      setAlignProgress(payload);
+    });
+    return () => unsub?.();
+  }, []);
+
+  const handleAlignVaultPaths = useCallback(async () => {
+    if (alignBusy || repairBusy || scanBusy || Boolean(gdriveScanPhase) || isSyncing) {
+      showToast(t('gdriveAlignVaultBusyErr'), { variant: 'error' });
+      return;
+    }
+    const align = window.televault?.gdrive?.alignVaultPaths;
+    if (typeof align !== 'function') return;
+    setAlignBusy(true);
+    setAlignProgress(null);
+    try {
+      const plan = await align();
+      if (plan?.busy) {
+        showToast(t('gdriveAlignVaultBusyErr'), { variant: 'error' });
+        return;
+      }
+      if (plan?.skipped) {
+        showToast(t('errorGeneric'), { variant: 'error' });
+        return;
+      }
+      if (!plan?.count) {
+        showToast(t('gdriveAlignVaultNone'), { variant: 'info' });
+        return;
+      }
+      await confirm(
+        t('gdriveAlignVaultConfirm', { count: plan.count, skipped: plan.skippedDuplicates || 0 }),
+        {
+          title: t('gdriveAlignVaultTitle'),
+          confirmLabel: t('gdriveAlignVaultBtn'),
+          busyLabel: t('gdriveAlignVaultRunning'),
+          variant: 'primary',
+          onConfirm: async () => {
+            setAlignProgress({ completed: 0, total: plan.count });
+            const result = await align(plan.token);
+            if (result?.busy) {
+              showToast(t('gdriveAlignVaultBusyErr'), { variant: 'error' });
+              return;
+            }
+            if (result?.stale) {
+              showToast(t('errorGeneric'), { variant: 'error' });
+              return;
+            }
+            if (result?.error) {
+              showToast(`${t('gdriveAlignVaultDone', { completed: result.completed || 0, total: result.total || plan.count })} (${result.error})`, { variant: 'error' });
+              return;
+            }
+            showToast(t('gdriveAlignVaultDone', { completed: result?.completed || 0, total: result?.total || plan.count }), { variant: 'success' });
+          },
+        },
+      );
+    } catch (err) {
+      showToast(String(err?.message || err), { variant: 'error' });
+    } finally {
+      setAlignBusy(false);
+      setAlignProgress(null);
+    }
+  }, [alignBusy, repairBusy, scanBusy, gdriveScanPhase, isSyncing, confirm, showToast, t]);
 
   const [selectedQueueIds, setSelectedQueueIds] = useState(new Set());
   const [selectedErrorIds, setSelectedErrorIds] = useState(new Set());
@@ -493,21 +559,36 @@ export function useGDriveSyncState() {
           await load();
           return;
         }
-        if (decision.action === 'prompt' && await confirm(t('gdriveRepairPrompt', plan))) {
-          try {
-            const result = await repair(plan.token);
-            if (result?.stale || result?.busy) {
-              alert(t('gdriveRepairTitle'), t('gdriveRepairStale'));
-              return;
-            }
-            const summary = t('gdriveRepairSummary', { count: result.completed, total: plan.total });
-            const reason = result.error && formatVaultEditError(t, result.error);
-            alert(t('gdriveRepairTitle'), [summary, reason].filter(Boolean).join('\n'));
-            if (result.error) return;
-          } catch (err) {
-            alert(t('gdriveRepairTitle'), String(err?.message || err));
-            return;
+        if (decision.action === 'prompt') {
+          let repairAlertMessage = null;
+          let shouldAbortScan = false;
+          await confirm(t('gdriveRepairPrompt', plan), {
+            title: t('gdriveRepairTitle'),
+            confirmLabel: t('confirmAction'),
+            busyLabel: t('processing'),
+            variant: 'primary',
+            onConfirm: async () => {
+              try {
+                const result = await repair(plan.token);
+                if (result?.stale || result?.busy) {
+                  repairAlertMessage = t('gdriveRepairStale');
+                  shouldAbortScan = true;
+                  return;
+                }
+                const summary = t('gdriveRepairSummary', { count: result.completed, total: plan.total });
+                const reason = result.error && formatVaultEditError(t, result.error);
+                repairAlertMessage = [summary, reason].filter(Boolean).join('\n');
+                if (result.error) shouldAbortScan = true;
+              } catch (err) {
+                repairAlertMessage = String(err?.message || err);
+                shouldAbortScan = true;
+              }
+            },
+          });
+          if (repairAlertMessage) {
+            alert(t('gdriveRepairTitle'), repairAlertMessage);
           }
+          if (shouldAbortScan) return;
         }
       }
     } finally {
@@ -932,6 +1013,9 @@ export function useGDriveSyncState() {
     checkConnBusy,
     handleCheckConnection,
     repairBusy,
+    alignBusy,
+    alignProgress,
+    handleAlignVaultPaths,
     scanBusy,
     liveScannedItems,
     setLiveScannedItems,

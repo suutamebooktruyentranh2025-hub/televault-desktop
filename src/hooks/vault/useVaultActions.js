@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { appLog } from '../../utils/logger';
 import { shouldOpenFilePreview } from '../../utils/filePreview';
 import { formatVaultEditError } from '../../utils/vaultEditError';
+import { buildTrashConfirmMessage, buildRestoreConfirmMessage, buildDeleteForeverConfirmMessage } from '../../utils/trashConfirm';
 import { folderLabelFromPath, parentFolderOfPath } from './useVaultNavigation';
 
 const vaultApi = window.televault?.vault;
@@ -29,6 +30,7 @@ export function useVaultActions({
   const [deleteProgress, setDeleteProgress] = useState(null);
   const [trashBusy, setTrashBusy] = useState(false);
   const [trashProgress, setTrashProgress] = useState(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
 
   const reportMoveFailure = useCallback(({ completed, total, failedPath, error } = {}) => {
     const status = total > 0 && Number.isInteger(completed)
@@ -93,6 +95,9 @@ export function useVaultActions({
       showToast(result.completed > 0
         ? t('moveResultSuccess', { completed: result.completed })
         : t('moveResultNoChanges'));
+      if (result.completed > 0) {
+        await vault?.refresh?.();
+      }
       return result.completed > 0;
     } catch (error) {
       reportMoveFailure({ error: String(error?.message || error) });
@@ -130,33 +135,44 @@ export function useVaultActions({
     else await vault?.refresh?.();
   }
 
-  async function moveToTrash(ids, folders, selected = false) {
-    if (trashBusy) return;
-    setTrashBusy(true);
-    setTrashProgress({ done: 0, total: folders.length ? 0 : ids.length, percent: 0 });
-    try {
-      const result = await vaultApi?.trash(ids, folders);
-      if (!result?.ok) {
-        const reason = formatVaultEditError(t, result?.error);
-        const detail = result?.failedPath
-          ? t('moveResultFailedItem', { path: result.failedPath, reason })
-          : reason;
-        alert(t('trashFailedTitle'), detail);
-      } else {
-        if (selected) clearSelection();
-        showToast(t('trashSuccess'), { variant: 'success' });
-      }
-    } catch (err) {
-      alert(t('trashFailedTitle'), formatVaultEditError(t, err));
-    } finally {
-      setTrashBusy(false);
-      setTrashProgress(null);
-      await vault?.refresh?.();
+  async function moveToTrash(ids, folders, { selected = false, itemName = '' } = {}) {
+    if (trashBusy || (ids.length === 0 && folders.length === 0)) return;
+    const message = buildTrashConfirmMessage({ ids, folders, itemName, t });
+    let trashError = null;
+    await confirm(message, {
+      title: t('trashConfirmTitle'),
+      confirmLabel: t('trashConfirmAction'),
+      busyLabel: t('trashProgress'),
+      onConfirm: async () => {
+        setTrashBusy(true);
+        setTrashProgress({ done: 0, total: folders.length ? 0 : ids.length, percent: 0 });
+        try {
+          const result = await vaultApi?.trash(ids, folders);
+          if (!result?.ok) {
+            const reason = formatVaultEditError(t, result?.error);
+            trashError = result?.failedPath
+              ? t('moveResultFailedItem', { path: result.failedPath, reason })
+              : reason;
+          } else {
+            if (selected) clearSelection();
+            showToast(t('trashSuccess'), { variant: 'success' });
+          }
+        } catch (err) {
+          trashError = formatVaultEditError(t, err);
+        } finally {
+          setTrashBusy(false);
+          setTrashProgress(null);
+          await vault?.refresh?.();
+        }
+      },
+    });
+    if (trashError) {
+      alert(t('trashFailedTitle'), trashError);
     }
   }
 
   function handleTrashSelected() {
-    return moveToTrash([...selectedIds], [...selectedFolders], true);
+    return moveToTrash([...selectedIds], [...selectedFolders], { selected: true });
   }
 
   async function handleMoveSelected() {
@@ -226,14 +242,44 @@ export function useVaultActions({
     }
   }
 
-  async function handleRestoreSelected() {
-    const result = await vaultApi?.restore([...selectedIds], [...selectedFolders]);
-    if (!result?.ok) {
-      showToast(result?.error || t('errorGeneric'), { variant: 'error' });
-      return;
+  async function restoreItems(ids, folders, { selected = false, itemName = '' } = {}) {
+    if (restoreBusy || (ids.length === 0 && folders.length === 0)) return;
+    const message = buildRestoreConfirmMessage({ ids, folders, itemName, t });
+    let restoreError = null;
+    await confirm(message, {
+      title: t('restoreConfirmTitle'),
+      confirmLabel: t('restoreConfirmAction'),
+      busyLabel: t('restoreProgress'),
+      variant: 'primary',
+      icon: 'restore',
+      onConfirm: async () => {
+        setRestoreBusy(true);
+        try {
+          const result = await vaultApi?.restore(ids, folders);
+          if (!result?.ok) {
+            const reason = formatVaultEditError(t, result?.error);
+            restoreError = result?.failedPath
+              ? t('moveResultFailedItem', { path: result.failedPath, reason })
+              : reason;
+          } else {
+            if (selected) clearSelection();
+            showToast(t('restoreSuccess'), { variant: 'success' });
+          }
+        } catch (err) {
+          restoreError = formatVaultEditError(t, err);
+        } finally {
+          setRestoreBusy(false);
+          await vault?.refresh?.();
+        }
+      },
+    });
+    if (restoreError) {
+      alert(t('restoreFailedTitle'), restoreError);
     }
-    clearSelection();
-    await vault?.refresh?.();
+  }
+
+  function handleRestoreSelected() {
+    return restoreItems([...selectedIds], [...selectedFolders], { selected: true });
   }
 
   async function run_delete_forever(message_ids, folder_paths) {
@@ -257,7 +303,6 @@ export function useVaultActions({
           { variant: 'warning' },
         );
       }
-      await vault?.refresh?.();
       return true;
     } catch (error_object) {
       showToast(String(error_object?.message || error_object || t('errorGeneric')), { variant: 'error' });
@@ -266,36 +311,57 @@ export function useVaultActions({
       set_delete_forever_busy(false);
       set_delete_forever_target_keys([]);
       setDeleteProgress(null);
+      await vault?.refresh?.();
     }
   }
 
   async function handleEmptyTrash() {
     if (delete_forever_busy) return;
-    if (!(await confirm(t('confirmEmptyTrashDesc')))) return;
-    set_delete_forever_busy(true);
-    setDeleteProgress({ done: 0, total: 0, percent: 0 });
-    try {
-      const result = await vaultApi?.emptyTrash?.();
-      if (!result?.ok && result?.error) {
-        showToast(result?.error || t('errorGeneric'), { variant: 'error' });
-        return;
-      }
-      clearSelection();
-      showToast(t('emptyTrashSuccess'), { variant: 'success' });
-      await vault?.refresh?.();
-    } catch (e) {
-      showToast(String(e?.message || e || t('errorGeneric')), { variant: 'error' });
-    } finally {
-      set_delete_forever_busy(false);
-      set_delete_forever_target_keys([]);
-      setDeleteProgress(null);
-    }
+    await confirm(t('confirmEmptyTrashDesc'), {
+      title: t('confirmEmptyTrashTitle'),
+      confirmLabel: t('emptyTrashButton'),
+      busyLabel: t('deleteForeverProgress'),
+      variant: 'danger',
+      onConfirm: async () => {
+        set_delete_forever_busy(true);
+        setDeleteProgress({ done: 0, total: 0, percent: 0 });
+        try {
+          const result = await vaultApi?.emptyTrash?.();
+          if (!result?.ok && result?.error) {
+            showToast(result?.error || t('errorGeneric'), { variant: 'error' });
+            return;
+          }
+          clearSelection();
+          showToast(t('emptyTrashSuccess'), { variant: 'success' });
+        } catch (e) {
+          showToast(String(e?.message || e || t('errorGeneric')), { variant: 'error' });
+        } finally {
+          set_delete_forever_busy(false);
+          set_delete_forever_target_keys([]);
+          setDeleteProgress(null);
+          await vault?.refresh?.();
+        }
+      },
+    });
   }
 
-  async function handleDeleteForeverSelected() {
-    if (!(await confirm(t('deleteForever')))) return;
-    const ok = await run_delete_forever([...selectedIds], [...selectedFolders]);
-    if (ok) clearSelection();
+  async function deleteForeverItems(ids, folders, { selected = false, itemName = '' } = {}) {
+    if (delete_forever_busy || (ids.length === 0 && folders.length === 0)) return;
+    const message = buildDeleteForeverConfirmMessage({ ids, folders, itemName, t });
+    await confirm(message, {
+      title: t('deleteForeverConfirmTitle'),
+      confirmLabel: t('deleteForever'),
+      busyLabel: t('deleteForeverProgress'),
+      variant: 'danger',
+      onConfirm: async () => {
+        const ok = await run_delete_forever(ids, folders);
+        if (ok && selected) clearSelection();
+      },
+    });
+  }
+
+  function handleDeleteForeverSelected() {
+    return deleteForeverItems([...selectedIds], [...selectedFolders], { selected: true });
   }
 
   async function handleOpenFile(file) {
@@ -398,35 +464,27 @@ export function useVaultActions({
   }
 
   function handleTrashFile(file) {
-    return moveToTrash([file.messageId], []);
+    return moveToTrash([file.messageId], [], { itemName: file?.name || '' });
   }
 
   function handleTrashFolder(name, explicitPath = null) {
-    return moveToTrash([], [explicitPath || `${vault.currentFolder}${name}/`]);
+    return moveToTrash([], [explicitPath || `${vault.currentFolder}${name}/`], { itemName: name || '' });
   }
 
-  async function handleRestoreFile(file) {
-    const result = await vaultApi?.restore([file.messageId], []);
-    if (!result?.ok) showToast(result?.error || t('errorGeneric'), { variant: 'error' });
-    else await vault?.refresh?.();
+  function handleRestoreFile(file) {
+    return restoreItems([file.messageId], [], { itemName: file?.name || '' });
   }
 
-  async function handleRestoreFolder(name, explicitPath = null) {
-    const folderPath = explicitPath || `${vault.currentFolder}${name}/`;
-    const result = await vaultApi?.restore([], [folderPath]);
-    if (!result?.ok) showToast(result?.error || t('errorGeneric'), { variant: 'error' });
-    else await vault?.refresh?.();
+  function handleRestoreFolder(name, explicitPath = null) {
+    return restoreItems([], [explicitPath || `${vault.currentFolder}${name}/`], { itemName: name || '' });
   }
 
-  async function handleDeleteForeverFile(file) {
-    if (!(await confirm(t('deleteForever')))) return;
-    await run_delete_forever([file.messageId], []);
+  function handleDeleteForeverFile(file) {
+    return deleteForeverItems([file.messageId], [], { itemName: file?.name || '' });
   }
 
-  async function handleDeleteForeverFolder(name, explicitPath = null) {
-    if (!(await confirm(t('deleteForever')))) return;
-    const folderPath = explicitPath || `${vault.currentFolder}${name}/`;
-    await run_delete_forever([], [folderPath]);
+  function handleDeleteForeverFolder(name, explicitPath = null) {
+    return deleteForeverItems([], [explicitPath || `${vault.currentFolder}${name}/`], { itemName: name || '' });
   }
 
   return {
@@ -447,6 +505,7 @@ export function useVaultActions({
     deleteProgress,
     trashBusy,
     trashProgress,
+    restoreBusy,
     handleEmptyTrash,
     uploadPaths,
     handleUploadFiles,

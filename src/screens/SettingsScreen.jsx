@@ -221,26 +221,39 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
 
   async function handleImportBackup() {
     if (backup_busy) return;
-    if (!(await confirm(t('settingsBackupImportConfirm')))) return;
-    setBackupBusy(true);
-    try {
-      const result = await backupApi?.import();
-      if (result?.cancelled) return;
-      if (!result?.ok) {
-        showToast(t('settingsBackupError', { error: result?.error || t('errorGeneric') }), {
-          variant: 'error',
-        });
-      }
-      // Successful import relaunches the app.
-    } finally {
-      setBackupBusy(false);
-    }
+    await confirm(t('settingsBackupImportConfirm'), {
+      title: t('settingsBackupImport'),
+      confirmLabel: t('settingsBackupImport'),
+      busyLabel: t('processing'),
+      variant: 'danger',
+      onConfirm: async () => {
+        setBackupBusy(true);
+        try {
+          const result = await backupApi?.import();
+          if (result?.cancelled) return;
+          if (!result?.ok) {
+            showToast(t('settingsBackupError', { error: result?.error || t('errorGeneric') }), {
+              variant: 'error',
+            });
+          }
+          // Successful import relaunches the app.
+        } finally {
+          setBackupBusy(false);
+        }
+      },
+    });
   }
 
   async function handleSignOutTelegram() {
-    if (await confirm(t('signOutTelegramConfirm'))) {
-      void sessionApi?.signOutTelegram();
-    }
+    await confirm(t('signOutTelegramConfirm'), {
+      title: t('signOutTelegram'),
+      confirmLabel: t('signOutTelegram'),
+      busyLabel: t('processing'),
+      variant: 'danger',
+      onConfirm: async () => {
+        await sessionApi?.signOutTelegram?.();
+      },
+    });
   }
 
   const tabs = [

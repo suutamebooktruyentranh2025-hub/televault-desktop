@@ -33,6 +33,9 @@ export function GDriveSettingsTab({
   removeSub,
   disconnectGDrive,
   gdriveDisconnecting,
+  alignBusy = false,
+  alignProgress = null,
+  handleAlignVaultPaths,
 }) {
   const { showSelector, selectableSharedTargets } = resolveGDriveSyncTargetSelector(
     syncTargetChatId,
@@ -324,6 +327,32 @@ export function GDriveSettingsTab({
           </div>
         )}
       </div>
+
+      {/* Section 3b: Sắp xếp lại theo cấu trúc Google Drive */}
+      {typeof handleAlignVaultPaths === 'function' && (
+        <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-[var(--gd-text)]">
+              {t('gdriveAlignVaultTitle')}
+            </div>
+            <div className="text-[11px] text-[var(--gd-text-secondary)] mt-0.5 leading-relaxed">
+              {t('gdriveAlignVaultDesc')}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={alignBusy}
+            onClick={() => void handleAlignVaultPaths()}
+            className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-[var(--gd-primary)]/35 bg-[var(--gd-primary-light)] px-3.5 text-xs font-semibold text-[var(--gd-primary)] hover:bg-[var(--gd-primary)]/20 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {alignBusy
+              ? (alignProgress?.total > 0
+                ? t('gdriveAlignVaultBusy', { completed: alignProgress.completed || 0, total: alignProgress.total })
+                : t('gdriveAlignVaultChecking'))
+              : t('gdriveAlignVaultBtn')}
+          </button>
+        </div>
+      )}
 
       {/* Section 4: Tài khoản & Ngắt kết nối */}
       <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-4 flex flex-wrap items-center justify-between gap-3">

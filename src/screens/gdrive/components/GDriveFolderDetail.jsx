@@ -210,7 +210,11 @@ export function GDriveFolderDetail({
 
   const handlePrefetchDriveCovers = useCallback(async () => {
     if (coverPrefetch?.running) return;
-    const confirmed = await confirm(t('coverPrefetchConfirm'));
+    const confirmed = await confirm(t('coverPrefetchConfirm'), {
+      title: t('coverPrefetchButton'),
+      confirmLabel: t('coverPrefetchButton'),
+      variant: 'primary',
+    });
     if (!confirmed) return;
     try {
       const targetParent = selectedFolderId && selectedFolderId !== 'root' ? selectedFolderId : null;

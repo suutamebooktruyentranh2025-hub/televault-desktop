@@ -1211,6 +1211,11 @@ body,
   color: #d93025;
 }
 
+.gd-dialog-icon--primary {
+  background: rgba(26, 115, 232, 0.1);
+  color: var(--gd-primary);
+}
+
 .gd-dialog-title {
   margin: 0 0 8px;
   font-size: 1rem;

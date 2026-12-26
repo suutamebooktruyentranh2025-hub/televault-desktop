@@ -535,9 +535,15 @@ export function DriveSidebar({
                     onClick={async () => {
                       setAccountOpen(false);
                       if (!shouldConfirmAccountSwitch(activeAccountId, acc.id)) return;
-                      if (await confirm(t('switchAccountConfirm', { name: accDisplayName }))) {
-                        void onSwitchAccount(acc.id, accDisplayName);
-                      }
+                      await confirm(t('switchAccountConfirm', { name: accDisplayName }), {
+                        title: t('switchAccount'),
+                        confirmLabel: t('switchAccount'),
+                        busyLabel: t('processing'),
+                        variant: 'primary',
+                        onConfirm: async () => {
+                          await onSwitchAccount(acc.id, accDisplayName);
+                        },
+                      });
                     }}
                     className="flex w-full min-w-0 items-center gap-3 px-4 py-2 text-left cursor-pointer hover:bg-[var(--gd-hover)]"
                   >
