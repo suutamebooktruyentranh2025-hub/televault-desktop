@@ -4,6 +4,7 @@ const path = require('path');
 const { isInTrash } = require('@televault/core');
 const { planRepairs, applyRepairs } = require('../gdrive/pathRepair');
 const { readVaultGDriveAuthSummary } = require('../gdrive/sharedGDriveStore');
+const { resolveTargetVaultPath } = require('../gdrive/vaultPathResolver');
 const { broadcastVaultChanged } = require('./vault/vaultShared');
 const { createHash } = require('node:crypto');
 const { safeBroadcast } = require('./vaultHandlers');
@@ -975,44 +976,6 @@ function registerGDriveHandlers(ipcMain, ctx) {
       return { ok: false, error: err.message || String(err) };
     }
   });
-
-  function resolveTargetVaultPath(node, subs, db) {
-    let targetVaultPath = null;
-    let relativePath = null;
-
-    const rawDrivePath = node.drivePath || node.name || '';
-    const normalizedNodePath = rawDrivePath.startsWith('/') ? rawDrivePath : `/${rawDrivePath}`;
-
-    for (const sub of subs) {
-      if (sub.isFolder) {
-        let subDrivePath = sub.drivePath;
-        if (typeof db?.gdriveCacheNodesGet === 'function') {
-          const folderNode = db.gdriveCacheNodesGet(sub.driveId);
-          if (folderNode?.drivePath) subDrivePath = folderNode.drivePath;
-        }
-        if (subDrivePath) {
-          if (!subDrivePath.startsWith('/')) subDrivePath = `/${subDrivePath}`;
-          if (!subDrivePath.endsWith('/')) subDrivePath = `${subDrivePath}/`;
-        }
-        if (subDrivePath && normalizedNodePath.startsWith(subDrivePath)) {
-          relativePath = normalizedNodePath.slice(subDrivePath.length);
-          targetVaultPath = `${sub.vaultPath}${relativePath}`.replace(/\/+/g, '/');
-          break;
-        }
-      } else if (sub.driveId === node.id) {
-        relativePath = node.name;
-        targetVaultPath = sub.vaultPath;
-        break;
-      }
-    }
-
-    if (!targetVaultPath) {
-      targetVaultPath = `/GoogleDrive${normalizedNodePath}`.replace(/\/+/g, '/');
-      relativePath = node.name;
-    }
-
-    return { targetVaultPath, relativePath: relativePath || node.name };
-  }
 
   ipcMain.handle('gdrive:requeueCacheFile', async (_evt, { driveFileId } = {}) => {
     const db = ctx.getDb();
