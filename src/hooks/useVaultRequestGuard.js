@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from 'react';
-import { createVaultRequestGuard } from '../utils/vaultRequests';
+import { createVaultRequestGuard } from '../utils/vaultRequests.js';
 
 export function useVaultRequestGuard(scope) {
   const [guard] = useState(createVaultRequestGuard);

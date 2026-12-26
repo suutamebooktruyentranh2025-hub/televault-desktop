@@ -28,6 +28,7 @@ import {
   fileTypeIcon,
   IconChevronRight,
   IconDeleteForever,
+  IconVersions,
   IconDownload,
   IconDuplicate,
   IconFolder,
@@ -109,6 +110,9 @@ function formatFolderTooltip(folder, t) {
 }
 
 const EMPTY_SET = new Set();
+// A shared browser can unmount while showing search results. Its history lives
+// until the account session ends, independently of the rendered DOM.
+const tabPositions = new WeakMap();
 const ROW_HEIGHT = 60;
 const OVERSCAN = 10;
 
@@ -138,6 +142,7 @@ export function BrowserScreen({
   pagination,
   onChangePage,
   folderHistory,
+  active = true,
   historyActive = false,
   duplicatesActive = false,
   vaultSearch,
@@ -164,6 +169,7 @@ export function BrowserScreen({
   onDeleteForeverFile,
   onDeleteForeverFolder,
   onDownload,
+  onVersions,
   onDownloadFolder,
   onSaveAs,
   onPreview,
@@ -211,6 +217,12 @@ export function BrowserScreen({
   const scrollContainer = useRef(null);
   const returnPositions = useRef(new Map());
   const listingKey = JSON.stringify([vaultId, currentFolder, browseScope, viewMode, sortField, sortDirection, pagination?.page]);
+  useLayoutEffect(() => {
+    const saved = tabPositions.get(folderHistory);
+    if (saved?.key === listingKey && !returnPositions.current.has(listingKey)) {
+      returnPositions.current.set(listingKey, saved);
+    }
+  }, [folderHistory, listingKey]);
   const rememberScroll = useFolderHistory({
     history: folderHistory,
     active: historyActive,
@@ -344,8 +356,12 @@ export function BrowserScreen({
 
   const handleListScroll = (e) => {
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
-    if (historyActive && !duplicatesActive && !vaultSearch && !loading && e.currentTarget === scrollContainer.current) {
-      rememberScroll?.({ top: scrollTop, folderCount: visibleFolderCount, fileCount: visibleFileCount });
+    if (active && !loading && e.currentTarget === scrollContainer.current) {
+      if (folderHistory) tabPositions.set(folderHistory, {
+        key: listingKey, top: scrollTop, folderCount: visibleFolderCount, fileCount: visibleFileCount,
+        path: '', index: -1, offset: null,
+      });
+      if (historyActive) rememberScroll?.({ top: scrollTop, folderCount: visibleFolderCount, fileCount: visibleFileCount });
     }
     if (viewMode === 'list') {
       if (e.currentTarget === scrollContainer.current) updateWindow(scrollTop);
@@ -378,6 +394,7 @@ export function BrowserScreen({
     selectedIds,
     selectedFolders,
     orderedKeys,
+    onApplyItemSelection,
   });
   latestInteractionRef.current = {
     loading,
@@ -387,6 +404,7 @@ export function BrowserScreen({
     selectedIds,
     selectedFolders,
     orderedKeys,
+    onApplyItemSelection,
   };
 
   function createDragGhost(count, label) {
@@ -514,7 +532,7 @@ export function BrowserScreen({
   }
 
   function handleItemClick(e, key) {
-    const curOrderedKeys = latestInteractionRef.current.orderedKeys;
+    const { orderedKeys: curOrderedKeys, onApplyItemSelection: applySelection } = latestInteractionRef.current;
     const additive = e.ctrlKey || e.metaKey;
     const range = e.shiftKey;
     const modifiers = { additive, range };
@@ -522,11 +540,11 @@ export function BrowserScreen({
     if (additive || range) {
       e.preventDefault();
       window.getSelection()?.removeAllRanges();
-      onApplyItemSelection(key, modifiers, curOrderedKeys);
+      applySelection(key, modifiers, curOrderedKeys);
       return;
     }
 
-    onApplyItemSelection(key, { additive: false, range: false }, curOrderedKeys);
+    applySelection(key, { additive: false, range: false }, curOrderedKeys);
   }
 
   function handleOpen(openFn) {
@@ -535,6 +553,7 @@ export function BrowserScreen({
   }
 
   useEffect(() => {
+    if (!active) return;
     function onKeyDown(e) {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'a') return;
       if (isEditableTarget(e.target)) return;
@@ -547,7 +566,7 @@ export function BrowserScreen({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [loading, empty, onSelectAll]);
+  }, [active, loading, empty, onSelectAll]);
 
   function showEmptyMenu(e) {
     if (!canUpload || isTrash) return;
@@ -616,6 +635,11 @@ export function BrowserScreen({
             icon: <IconDownload className={menuIconClass} />,
             action: () => onDownload(file),
           },
+          ...(onVersions ? [{
+            label: t('versionsHistory'),
+            icon: <IconVersions />,
+            action: () => onVersions(file),
+          }] : []),
           {
             label: t('rename'),
             icon: <IconRename className={menuIconClass} />,
@@ -784,11 +808,12 @@ export function BrowserScreen({
           )}
           {viewMode === 'grid' ? (
             <div key={listingKey} ref={scrollContainer} onScroll={handleListScroll} className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-5">
-              <div className="gd-grid">
+              <div className="gd-grid gd-grid--vault">
           {visibleFolders.map((folder) => {
             const folderPath = folder.path || sanitizeFolderPath(`${currentFolder}${folder.name}/`);
             return (
               <FolderGridCard
+                active={active}
                 key={folder.path || folder.name}
                 folder={folder}
                 name={folder.name}
@@ -853,6 +878,7 @@ export function BrowserScreen({
           )}
           {visibleFiles.map((file) => (
             <FileGridCard
+              active={active}
               key={file.messageId}
               file={file}
               vaultId={vaultId}
@@ -938,6 +964,7 @@ export function BrowserScreen({
                 const folderPath = folder.path || sanitizeFolderPath(`${currentFolder}${folder.name}/`);
                 return (
                   <FolderTableRow
+                    active={active}
                     key={folder.path || folder.name}
                     folder={folder}
                     folderPath={folderPath}
@@ -969,6 +996,7 @@ export function BrowserScreen({
               })}
               {visibleFiles.map((file) => (
                 <FileTableRow
+                  active={active}
                   key={file.messageId}
                   file={file}
                   currentFolder={currentFolder}
@@ -1115,20 +1143,38 @@ function SortHeader({ active, direction, onClick, label, children }) {
   );
 }
 
-function GridMenuButton({ onClick }) {
+function GridCardActions({ isTrash, onMenu, onRestore, onDeleteForever, actionsDisabled, actionsBusy }) {
   const { t } = useI18n();
+  if (isTrash ? !onRestore && !onDeleteForever : !onMenu) return null;
   return (
-    <TooltipButton
-      type="button"
-      className="gd-grid-menu"
-      tooltip={t('moreActions')}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick(e);
-      }}
+    <div
+      className="absolute right-1.5 top-1.5 z-10 flex items-center gap-1"
+      onClick={(e) => e.stopPropagation()}
     >
-      <IconMoreVert className="h-5 w-5" />
-    </TooltipButton>
+      {isTrash ? (
+        <div className="rounded-lg bg-[var(--gd-surface)]/92 backdrop-blur-xs px-1 py-0.5 shadow-sm border border-[var(--gd-border)]/60">
+          <GridTrashActions
+            onRestore={onRestore}
+            onDeleteForever={onDeleteForever}
+            disabled={actionsDisabled}
+            busy={actionsBusy}
+          />
+        </div>
+      ) : (
+        <TooltipButton
+          type="button"
+          tooltip={t('moreActions')}
+          aria-label={t('moreActions')}
+          onClick={(e) => {
+            e.stopPropagation();
+            onMenu(e);
+          }}
+          className="flex h-7 w-7 items-center justify-center rounded-lg bg-black/55 text-white backdrop-blur-xs opacity-0 group-hover/card:opacity-100 group-[.selected]/card:opacity-100 focus-visible:opacity-100 hover:bg-black/75 transition-opacity cursor-pointer shadow-sm"
+        >
+          <IconMoreVert className="h-4 w-4" />
+        </TooltipButton>
+      )}
+    </div>
   );
 }
 
@@ -1279,6 +1325,7 @@ const FolderTableRow = memo(function FolderTableRow({
   return (
     prev.folder === next.folder &&
     prev.folderPath === next.folderPath &&
+    prev.active === next.active &&
     prev.selected === next.selected &&
     prev.isDropTarget === next.isDropTarget &&
     prev.isDragging === next.isDragging &&
@@ -1388,6 +1435,7 @@ const FileTableRow = memo(function FileTableRow({
   return (
     prev.file === next.file &&
     prev.currentFolder === next.currentFolder &&
+    prev.active === next.active &&
     prev.selected === next.selected &&
     prev.isDragging === next.isDragging &&
     prev.readonly === next.readonly &&
@@ -1483,27 +1531,28 @@ const FolderGridCard = memo(function FolderGridCard({
             alt=""
             loading="lazy"
             onError={onImgError}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover/card:scale-[1.03] pointer-events-none"
+            className="pointer-events-none"
           />
         ) : (
           <div
-            className={`flex h-full w-full flex-col items-center justify-center gap-2.5 p-4 text-center pointer-events-none ${coverLoading ? 'animate-pulse' : ''}`}
+            className={`flex h-full w-full items-center justify-center pointer-events-none ${coverLoading ? 'animate-pulse' : ''}`}
             style={{
               background:
                 'linear-gradient(145deg, var(--gd-grid-card) 0%, color-mix(in srgb, var(--gd-primary-light) 55%, var(--gd-grid-card)) 100%)',
             }}
           >
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--gd-surface)]/80 text-[var(--gd-primary)] shadow-2xs border border-[var(--gd-border)]/50">
-              <IconFolderGrid className="h-5 w-5" />
+              <IconFolderGrid className="h-5 w-5 [&>path]:fill-[var(--gd-text-secondary)]" />
             </div>
-            <span className="line-clamp-3 text-xs font-medium leading-snug text-[var(--gd-text-secondary)] px-1">
-              {name}
-            </span>
           </div>
         )}
 
-        {/* Top-left: Selection checkbox + Format badge (CBZ · MOBI) */}
-        <div className="absolute left-2 top-2 z-10 flex items-center gap-1.5 max-w-[76%]">
+        {/* Leave space for restore/delete controls in the trash. */}
+        <div
+          className={`absolute left-2 top-2 z-10 flex gap-1.5 ${
+            isTrash ? 'bottom-2 right-2 flex-col items-start justify-between' : 'right-10 items-center'
+          }`}
+        >
           {onToggleFolderSelect && (
             <button
               type="button"
@@ -1530,45 +1579,24 @@ const FolderGridCard = memo(function FolderGridCard({
             </button>
           )}
           {formatBadge ? (
-            <span className="pointer-events-none rounded-md bg-black/68 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/95 shadow-2xs truncate">
+            <span className="pointer-events-none max-w-full truncate rounded-md bg-black/68 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/95 shadow-2xs">
               {formatBadge}
             </span>
           ) : null}
         </div>
 
-        {/* Top-right: Trash actions or More menu */}
-        <div
-          className="absolute right-1.5 top-1.5 z-10 flex items-center gap-1"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {isTrash ? (
-            <div className="rounded-lg bg-[var(--gd-surface)]/92 backdrop-blur-xs px-1 py-0.5 shadow-sm border border-[var(--gd-border)]/60">
-              <GridTrashActions
-                onRestore={onRestore}
-                onDeleteForever={onDeleteForever}
-                disabled={actionsDisabled}
-                busy={actionsBusy}
-              />
-            </div>
-          ) : onMenu ? (
-            <TooltipButton
-              type="button"
-              tooltip={t('moreActions')}
-              aria-label={t('moreActions')}
-              onClick={(e) => {
-                e.stopPropagation();
-                onMenu(e);
-              }}
-              className="flex h-7 w-7 items-center justify-center rounded-lg bg-black/55 text-white backdrop-blur-xs opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100 hover:bg-black/75 transition-opacity cursor-pointer shadow-sm"
-            >
-              <IconMoreVert className="h-4 w-4" />
-            </TooltipButton>
-          ) : null}
-        </div>
+        <GridCardActions
+          isTrash={isTrash}
+          onMenu={onMenu}
+          onRestore={onRestore}
+          onDeleteForever={onDeleteForever}
+          actionsDisabled={actionsDisabled}
+          actionsBusy={actionsBusy}
+        />
       </div>
 
       {/* Metadata & Quick Actions Footer */}
-      <div className="flex flex-auto flex-col justify-between gap-1 p-2">
+      <div className="flex shrink-0 flex-col gap-1 p-2">
         <div className="min-w-0 space-y-0.5">
           <div
             onMouseEnter={(e) => applyConditionalTruncationTitle(e, name)}
@@ -1647,6 +1675,7 @@ const FolderGridCard = memo(function FolderGridCard({
     prev.path === next.path &&
     prev.vaultId === next.vaultId &&
     prev.browseScope === next.browseScope &&
+    prev.active === next.active &&
     prev.selected === next.selected &&
     prev.hasSelection === next.hasSelection &&
     prev.readonly === next.readonly &&
@@ -1697,7 +1726,7 @@ const FileGridCard = memo(function FileGridCard({
       id={`vault-file-${file.messageId}`}
       role="button"
       tabIndex={0}
-      className={`gd-grid-file ${selected ? 'selected' : ''} ${isDragging ? 'gd-drag-source' : ''}`}
+      className={`relative group/card gd-grid-file ${selected ? 'selected' : ''} ${isDragging ? 'gd-drag-source' : ''}`}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -1735,13 +1764,14 @@ const FileGridCard = memo(function FileGridCard({
             </div>
           ) : null}
         </div>
-        <GridTrashActions
+        <GridCardActions
+          isTrash={isTrash}
+          onMenu={onMenu}
           onRestore={onRestore}
           onDeleteForever={onDeleteForever}
-          disabled={actionsDisabled}
-          busy={actionsBusy}
+          actionsDisabled={actionsDisabled}
+          actionsBusy={actionsBusy}
         />
-        {onMenu && <GridMenuButton onClick={onMenu} />}
       </div>
       {thumbSrc ? (
         <div className="gd-grid-file-preview">
@@ -1759,6 +1789,7 @@ const FileGridCard = memo(function FileGridCard({
     prev.file === next.file &&
     prev.vaultId === next.vaultId &&
     prev.currentFolder === next.currentFolder &&
+    prev.active === next.active &&
     prev.selected === next.selected &&
     prev.isDragging === next.isDragging &&
     prev.actionsDisabled === next.actionsDisabled &&

@@ -379,6 +379,9 @@ function registerSessionHandlers(ctx) {
   }
 
   registerVaultHandlers(ipcMain, {
+    versionBusy: () => Boolean(accountTransitionInProgress || syncService?._syncInProgress || gdriveSyncService?._scanPending
+      || gdriveSyncService?._syncInProgress || gdriveSyncService?._pathMaintenance
+      || gdriveSyncService?.vaultRescanBusy || gdriveSyncService?._activeWorkersMap?.size),
     getAccountDb: () => telegram.db,
     getDb: () => telegram.getActiveVaultDb(),
     getVault: () => telegram.getActiveVault(),

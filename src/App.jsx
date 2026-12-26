@@ -37,6 +37,7 @@ export default function App() {
     content = (
       <div className="h-full" inert={adding}>
         <VaultShell
+          key={state.activeAccountId}
           accounts={accounts}
           activeAccountId={state.activeAccountId}
           onSignOut={signOut}

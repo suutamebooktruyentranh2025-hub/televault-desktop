@@ -1,4 +1,5 @@
 const path = require('path');
+const { PREFIX: VERSION_PREFIX } = require('../vault/versionArchive');
 const Database = require('better-sqlite3');
 const { createDriveFileFilter, createIgnoredFormatFilter } = require('../gdrive/fileFilters');
 const {
@@ -484,7 +485,7 @@ function openIndexDb(dbPath) {
       const rows = db.prepare(`
         SELECT message_id AS messageId, path, size, mtime 
         FROM files 
-        WHERE message_id > 0 AND path NOT LIKE '/Rác/%' AND path NOT LIKE '%/'
+        WHERE message_id > 0 AND path NOT LIKE '/Rác/%' AND path NOT GLOB '${VERSION_PREFIX}*' AND path NOT LIKE '%/'
       `).all();
       return rows.map((r) => ({
         messageId: r.messageId,
@@ -498,7 +499,7 @@ function openIndexDb(dbPath) {
       const rows = db.prepare(`
         SELECT message_id AS messageId, path, size, mtime 
         FROM files 
-        WHERE message_id > 0 AND path NOT LIKE '/Rác/%' AND path NOT LIKE '%/'
+        WHERE message_id > 0 AND path NOT LIKE '/Rác/%' AND path NOT GLOB '${VERSION_PREFIX}*' AND path NOT LIKE '%/'
           AND mtime >= ? AND mtime <= ? 
         ORDER BY size DESC 
         LIMIT ?
@@ -506,7 +507,7 @@ function openIndexDb(dbPath) {
       const countRow = db.prepare(`
         SELECT COUNT(*) AS count, COALESCE(SUM(size), 0) AS totalBytes 
         FROM files 
-        WHERE message_id > 0 AND path NOT LIKE '/Rác/%' AND path NOT LIKE '%/'
+        WHERE message_id > 0 AND path NOT LIKE '/Rác/%' AND path NOT GLOB '${VERSION_PREFIX}*' AND path NOT LIKE '%/'
           AND mtime >= ? AND mtime <= ?
       `).get(startUtc, endUtc);
       return {
@@ -540,13 +541,23 @@ function openIndexDb(dbPath) {
       return entries.filter((_, index) => paths[index].startsWith(prefix));
     },
 
+    getCachedEntries() {
+      return db.prepare(`SELECT message_id AS messageId, local_path AS localPath,
+        COALESCE(last_used, mtime) AS lastUsed FROM files WHERE local_path IS NOT NULL`).all();
+    },
+
+    getArchivedEntries() {
+      return db.prepare(`SELECT message_id AS messageId, path, size, sha256, mtime FROM files
+        WHERE message_id > 0 AND path GLOB '${VERSION_PREFIX}*'`).all();
+    },
+
     getAll() {
       const rows = db.prepare(`
         SELECT f.* FROM files f
         INNER JOIN (
           SELECT path, MAX(message_id) AS max_id
           FROM files
-          WHERE message_id > 0
+          WHERE message_id > 0 AND path NOT GLOB '${VERSION_PREFIX}*'
           GROUP BY path
         ) latest ON f.path = latest.path AND f.message_id = latest.max_id
       `).all();
@@ -649,7 +660,7 @@ function openIndexDb(dbPath) {
       return db
         .prepare(
           `SELECT COUNT(DISTINCT path) AS c FROM files
-           WHERE path NOT LIKE '/Rác/%' AND path NOT LIKE '%/'`,
+           WHERE path NOT LIKE '/Rác/%' AND path NOT GLOB '${VERSION_PREFIX}*' AND path NOT LIKE '%/'`,
         )
         .get().c;
     },
@@ -870,7 +881,7 @@ function openIndexDb(dbPath) {
       while (db.open && !isCancelled?.()) {
         const rows = batch.all(after, ...baseFilterParams, batchSize);
         for (const row of rows) {
-          if (row.path.endsWith('/') || isInTrash(row.path) || isIgnored(row.path)) continue;
+          if (row.path.startsWith(VERSION_PREFIX) || row.path.endsWith('/') || isInTrash(row.path) || isIgnored(row.path)) continue;
           const searchKey = isLiteralQuery
             ? normalizeForSearch(row.path)
             : (row.search_text ?? normalizeSearchKey(row.path));
@@ -912,7 +923,7 @@ function openIndexDb(dbPath) {
     },
 
     findBySha(sha256) {
-      const r = db.prepare('SELECT * FROM files WHERE sha256 = ? LIMIT 1').get(sha256);
+      const r = db.prepare('SELECT * FROM files WHERE sha256 = ? AND path NOT GLOB ? LIMIT 1').get(sha256, VERSION_PREFIX + '*');
       return r ? rowToEntry(db, r) : null;
     },
 
@@ -1147,6 +1158,10 @@ function openIndexDb(dbPath) {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(driveFileId, drivePath, vaultPath, md5, sha256, size, driveModifiedTime, new Date().toISOString());
     },
+    gdriveManifestHasOtherOwner(id, path) {
+      return Boolean(db.prepare('SELECT 1 FROM gdrive_manifest WHERE vault_path = ? AND drive_file_id <> ? LIMIT 1').get(path, id));
+    },
+
     gdriveManifestGet(driveFileId) {
       const r = db.prepare('SELECT * FROM gdrive_manifest WHERE drive_file_id = ?').get(driveFileId);
       if (!r) return null;

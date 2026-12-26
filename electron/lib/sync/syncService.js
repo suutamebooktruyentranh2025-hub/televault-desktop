@@ -2,8 +2,14 @@ const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
 const { LocalWatcher } = require('./localWatcher');
-const { computeSyncActions } = require('./syncEngine');
 const { conflictName } = require('./conflictResolver');
+const { versionActions } = require('./versionActions');
+const { archiveEntry, stage, publish, relocate, pinned } = require('../vault/versionArchive');
+
+function rootIdentity(config, vault) {
+  const stat = fs.statSync(config.syncFolder);
+  return JSON.stringify([config.syncFolder, config.syncVaultFolder, vault.chatId, stat.dev, stat.ino]);
+}
 
 /**
  * @typedef {'idle'|'syncing'|'paused'|'error'|'conflict'} SyncStatus
@@ -83,6 +89,7 @@ class SyncService {
   }
 
   async _runSync() {
+    if (this.vault.versionOperation) await this.vault.versionOperation;
     if (this._syncInProgress) return;
     this._syncInProgress = true;
     this.status = 'syncing';
@@ -93,27 +100,29 @@ class SyncService {
       const config = this.db.getSyncConfig();
       if (!config.syncFolder || !config.syncEnabled) return;
 
-      // 1. Scan local files
+      const identity = rootIdentity(config, this.vault);
+      const saved = this.db.getSetting('syncRootIdentity');
+      if (saved && saved !== identity) {
+        throw new Error('sync_root_changed');
+      }
       const localFiles = this._scanLocalFiles(config.syncFolder);
-
-      // 2. Get remote files from DB under sync vault folder
       const remoteFiles = this._getRemoteFiles(config.syncVaultFolder);
-
-      // 3. Get manifest
       const manifest = this.db.syncManifestAll();
-
-      // 4. Compute actions
-      const actions = computeSyncActions({
-        localFiles,
-        remoteFiles,
-        manifest,
-        mode: config.syncMode,
-      });
+      // Older indexes have no root identity. Missing paths on the first scan
+      // could mean a replacement directory, not confirmed source deletions.
+      if (!saved && manifest.length) {
+        const present = new Set(localFiles.map(file => file.relPath));
+        if (manifest.some(file => !present.has(file.relPath))) throw new Error('sync_root_changed');
+      }
+      const actions = versionActions(
+        this.vault, localFiles, remoteFiles, manifest, config.syncMode, saved === identity, config.syncVaultFolder,
+      );
+      this.db.setSetting('syncRootIdentity', identity);
+      config.identity = identity;
 
       this.pendingCount = actions.length;
       this.onChange();
 
-      // 5. Execute actions
       const newConflicts = [];
       for (const action of actions) {
         try {
@@ -122,6 +131,7 @@ class SyncService {
           this.onChange();
         } catch (e) {
           console.error(`[SyncService] Failed action ${action.action} for ${action.relPath}:`, e);
+          this.lastError = String(e.message || e);
           if (action.action === 'conflict') newConflicts.push(action.relPath);
         }
       }
@@ -129,7 +139,7 @@ class SyncService {
       this.conflicts = newConflicts;
       this.conflictCount = newConflicts.length;
       this.lastSyncAt = new Date().toISOString();
-      this.status = newConflicts.length > 0 ? 'conflict' : 'idle';
+      this.status = newConflicts.length > 0 ? 'conflict' : this.lastError ? 'error' : 'idle';
     } catch (e) {
       this.status = 'error';
       this.lastError = String(e.message || e);
@@ -178,7 +188,7 @@ class SyncService {
       if (entry.path.endsWith('/')) continue; // skip folders
       if (!entry.path.startsWith(syncVaultFolder)) continue;
       const relPath = entry.path.slice(syncVaultFolder.length);
-      files.push({ relPath, sha256: entry.sha256, messageId: entry.messageId });
+      files.push({ relPath, path: entry.path, sha256: entry.sha256, messageId: entry.messageId });
     }
     return files;
   }
@@ -195,8 +205,14 @@ class SyncService {
         // Pause watcher to avoid re-triggering
         this._watcher?.pause();
         try {
-          const { done } = await this.vault.enqueueUpload(localPath, destPath);
-          await done;
+          const old = this.vault.db.getEntriesByPath(destPath)[0];
+          const target = old && old.sha256 !== action.sha256 ? stage(destPath, 'local') : destPath;
+          const upload = await this.vault.enqueueUpload(localPath, target, { persist: target === destPath });
+          await upload.done;
+          if (upload.reason === 'already_queued' || ['failed', 'cancelled'].includes(upload.task?.status)) {
+            throw new Error('archive_upload_incomplete');
+          }
+          if (target !== destPath) await publish(this.vault, old, target, action.sha256);
         } finally {
           this._watcher?.resume();
         }
@@ -234,8 +250,20 @@ class SyncService {
         break;
       }
 
-      case 'delete-remote': {
-        await this.vault.deleteEntries([action.messageId]);
+      case 'archive':
+      case 'rename': {
+        if (rootIdentity(config, this.vault) !== config.identity || fs.existsSync(path.join(syncFolder, action.relPath))) {
+          throw new Error('sync_root_changed');
+        }
+        if (action.target) {
+          if (this._sha256Of(path.join(syncFolder, action.target.relPath)) !== action.remote.sha256) {
+            throw new Error('sync_source_changed');
+          }
+          await relocate(this.vault, action.remote, syncVaultFolder + action.target.relPath);
+          this.db.syncManifestUpsert(action.target.relPath, { ...action.target, side: 'both' });
+        } else {
+          await archiveEntry(this.vault, action.remote, 'local', 'deleted');
+        }
         this.db.syncManifestDelete(action.relPath);
         break;
       }
@@ -316,18 +344,28 @@ class SyncService {
    * @param {'merge'|'local-source'|'remote-source'} strategy
    */
   async runInitialSync(strategy) {
+    if (this.vault.versionOperation) await this.vault.versionOperation;
     const config = this.db.getSyncConfig();
     if (!config.syncFolder) throw new Error('No sync folder configured');
+    if (this._syncInProgress) throw new Error('sync_busy');
+    this._syncInProgress = true;
 
     this.status = 'syncing';
     this.onChange();
 
     try {
-      // Clear existing manifest
+      const identity = rootIdentity(config, this.vault);
+      const files = this._getRemoteFiles(config.syncVaultFolder);
+      const restored = files.filter(entry => pinned(this.vault, entry));
+      const protectedPaths = new Set(restored.map(entry => entry.relPath));
+      const prior = this.db.syncManifestAll().filter(entry => protectedPaths.has(entry.relPath));
       this.db.syncManifestClear();
+      for (const entry of prior) this.db.syncManifestUpsert(entry.relPath, entry);
+      this.db.setSetting('syncRootIdentity', identity);
 
-      const localFiles = this._scanLocalFiles(config.syncFolder);
-      const remoteFiles = this._getRemoteFiles(config.syncVaultFolder);
+      const unpinned = entry => !protectedPaths.has(entry.relPath);
+      const localFiles = this._scanLocalFiles(config.syncFolder).filter(unpinned);
+      const remoteFiles = files.filter(unpinned);
 
       switch (strategy) {
         case 'merge': {
@@ -389,14 +427,8 @@ class SyncService {
         }
 
         case 'local-source': {
-          // Upload everything from local, ignore remote
           for (const lf of localFiles) {
-            const { done } = await this.vault.enqueueUpload(
-              path.join(config.syncFolder, lf.relPath),
-              `${config.syncVaultFolder}${lf.relPath}`,
-            );
-            await done;
-            this.db.syncManifestUpsert(lf.relPath, { sha256: lf.sha256, mtime: lf.mtime, side: 'both' });
+            await this._executeAction({ ...lf, action: 'upload' }, config);
           }
           break;
         }
@@ -425,6 +457,7 @@ class SyncService {
       this.lastError = String(e.message || e);
       throw e;
     } finally {
+      this._syncInProgress = false;
       this.onChange();
     }
   }

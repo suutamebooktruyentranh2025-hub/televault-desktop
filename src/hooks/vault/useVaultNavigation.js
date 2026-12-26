@@ -1,16 +1,19 @@
+import { useTabState } from '../useTabState.js';
+import { useVaultSelection } from './useVaultSelection.js';
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../../constants/vaultConstants';
-import { folderSearchDraft } from '../../utils/folderNavigation';
-import { searchFolderPage } from '../../utils/vaultFolderSearch';
+import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../../constants/vaultConstants.js';
+import { folderSearchDraft } from '../../utils/folderNavigation.js';
+import { searchFolderPage } from '../../utils/vaultFolderSearch.js';
 import {
   addSearchHistory,
   loadSearchHistory,
   removeSearchHistoryItem,
   saveSearchHistory,
-} from '../../utils/searchHistory';
-import { normalizeSettingsTab } from '../../utils/settingsTabs';
+} from '../../utils/searchHistory.js';
+import { normalizeSettingsTab } from '../../utils/settingsTabs.js';
 
 export function sectionTitle(section, t, isTrash, vaultView = 'files') {
+  if (section === 'versions') return t('versionsTitle');
   if (section === 'dashboard') return t('dashboardTitle');
   if (section === 'gdrive') return t('gdriveSection');
   if (section === 'transfers') return t('transfersTitle');
@@ -31,9 +34,16 @@ export function parentFolderOfPath(path) {
   return lastSlash <= 0 ? '/' : `${trimmed.slice(0, lastSlash + 1)}`;
 }
 
-export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
+export function useVaultNavigation({ t, vault, sharedVaults }) {
   const [section, setSectionState] = useState(() => localStorage.getItem('televault_section') || 'vault');
-  const [vaultView, setVaultView] = useState('files'); // 'files' | 'duplicates'
+  const ownedScope = 'vault:' + vault.ownedChatId;
+  const searchScope = section === 'shared-vault' ? 'shared:' + sharedVaults.activeVaultId : ownedScope;
+  const selection = useVaultSelection(section !== 'shared-vault' && isTrashPath(vault.currentFolder)
+    ? 'trash:' + vault.ownedChatId : searchScope);
+  const { clearSelection, clearScope } = selection;
+  const [versionMemory] = useTabState(ownedScope, () => ({ current: null }));
+  const [versionPath, setVersionPath] = useTabState(ownedScope, null);
+  const [vaultView, setVaultView] = useTabState(ownedScope, 'files'); // 'files' | 'duplicates'
   const [settingsTab, setSettingsTabState] = useState(() => {
     try {
       return normalizeSettingsTab(localStorage.getItem('televault_settings_tab'));
@@ -51,20 +61,20 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
   }, []);
 
   const setSection = useCallback((nextSection, options) => {
+    if (options && 'versionPath' in options) setVersionPath(options.versionPath);
     setSectionState(nextSection);
-    setVaultView('files');
     if (nextSection === 'settings' && options?.settingsTab) {
       setSettingsTab(options.settingsTab);
     }
-  }, [setSettingsTab]);
+  }, [setSettingsTab, setVersionPath]);
 
   useEffect(() => {
     localStorage.setItem('televault_section', section);
   }, [section]);
 
-  const [submittedSearch, setSubmittedSearch] = useState(null);
-  const [completedSearch, setCompletedSearch] = useState(null);
-  const [draft, setDraft] = useState(null);
+  const [submittedSearch, setSubmittedSearch] = useTabState(searchScope, null);
+  const [completedSearch, setCompletedSearch] = useTabState(searchScope, null);
+  const [draft, setDraft] = useTabState(searchScope, null);
   const [searchHistory, setSearchHistory] = useState(() => {
     try {
       return loadSearchHistory(window.localStorage);
@@ -257,7 +267,7 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
 
   const showSearch = (section === 'vault' && !isTrash && vaultView !== 'duplicates') || section === 'shared-vault';
   const sharedChatId = section === 'shared-vault' ? sharedVaults.activeVaultId : null;
-  const searchScope = section === 'shared-vault' ? `shared:${sharedChatId}` : `${section}:${vault.ownedChatId}`;
+
   const search = showSearch && submittedSearch?.scope === searchScope ? submittedSearch : null;
   const input = showSearch && draft?.scope === searchScope ? draft : null;
   const folderPage = useMemo(() => {
@@ -271,7 +281,16 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
   const clearSearch = useCallback(() => {
     setSubmittedSearch(null);
     setDraft(null);
-  }, []);
+  }, [setSubmittedSearch, setDraft]);
+
+  const openOwnedFolder = useCallback((folder, targetPath = null) => {
+    setSection('vault');
+    setVaultView('files');
+    setSubmittedSearch(null, ownedScope);
+    setDraft(null, ownedScope);
+    clearScope(ownedScope);
+    vault.goTo(folder, targetPath);
+  }, [setSection, setVaultView, setSubmittedSearch, setDraft, clearScope, ownedScope, vault.goTo]);
 
   function submitSearch(value, foldersOnly = section === 'vault') {
     const query = value.trim();
@@ -344,13 +363,18 @@ export function useVaultNavigation({ t, vault, sharedVaults, clearSelection }) {
   }, [search, sharedChatId, folderPage, activeTagsKey]);
 
   return {
+    selection,
+    openOwnedFolder,
     section,
     setSection,
+    versionMemory,
+    versionPath,
     settingsTab,
     setSettingsTab,
-    vaultView,
+    vaultView: isTrash ? 'files' : vaultView,
     setVaultView,
     vaultSearch: section === 'vault' ? search : null,
+    sharedSearch: section === 'shared-vault' ? search : null,
     restoreSearch(saved) {
       // The saved request can still match a file page from before navigation.
       setCompletedSearch(null);

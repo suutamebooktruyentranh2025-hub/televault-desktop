@@ -79,12 +79,16 @@ export function IconVideo({ className = 'h-5 w-5' }) {
   );
 }
 
-export function IconArchive({ className = 'h-5 w-5' }) {
+export function IconArchive({ className = 'h-5 w-5', fill = '#FBBC04' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" aria-hidden>
-      <path d="M4 4h16v4H4V4zm0 6h16v10H4V10z" fill="#FBBC04" />
+      <path d="M4 4h16v4H4V4zm0 6h16v10H4V10z" fill={fill} />
     </svg>
   );
+}
+
+export function IconVersions({ className = 'h-5 w-5' }) {
+  return <IconArchive className={className} fill="currentColor" />;
 }
 
 export function fileTypeIcon(name, className = 'h-5 w-5') {

@@ -1,10 +1,11 @@
+import { useTabState } from './useTabState.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { sanitizeFolderPath } from '../utils/pathUtils';
-import { createFolderHistory } from '../utils/folderNavigation';
-import { vaultListingNamespace } from '../utils/vaultRequests';
-import { shouldPaginateListing } from '../utils/listingPagination';
-import { useVaultRequestGuard } from './useVaultRequestGuard';
-import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../constants/vaultConstants';
+import { sanitizeFolderPath } from '../utils/pathUtils.js';
+import { createFolderHistory } from '../utils/folderNavigation.js';
+import { vaultListingNamespace } from '../utils/vaultRequests.js';
+import { shouldPaginateListing } from '../utils/listingPagination.js';
+import { useVaultRequestGuard } from './useVaultRequestGuard.js';
+import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../constants/vaultConstants.js';
 
 const vaultApi = window.televault?.vault;
 const sharedApi = window.televault?.sharedVault;
@@ -14,30 +15,38 @@ function listingKey(scope, folder, field, direction) {
   return `${location}:${field}:${direction}`;
 }
 
-export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, sharedId, sharedViewMode } = {}) {
+export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, sharedId } = {}) {
   const shared = sharedId !== undefined;
   const source = shared ? sharedApi : vaultApi;
   const storageKey = shared ? 'televault_shared_current_folder' : 'televault_current_folder';
-  const [currentFolder, setCurrentFolder] = useState(() => {
+  const id = shared ? sharedId : ownedChatId;
+  const [trashActive, openTrash] = useState(false);
+  const tab = trashActive ? 'trash:' + id : 'files:' + id;
+  const resolved = id != null && Number.isFinite(Number(id));
+  const readFolder = useCallback(() => {
+    if (trashActive) return DEFAULT_TRASH_FOLDER;
+    const previousId = localStorage.getItem(storageKey + '_chat');
+    if (previousId && previousId !== String(id)) return '/';
     const saved = localStorage.getItem(storageKey) || '/';
     const sanitized = sanitizeFolderPath(saved);
     if (!sanitized || isTrashPath(sanitized)) {
       return '/';
     }
     return sanitized;
-  });
+  }, [trashActive, storageKey, id]);
+  const [currentFolder, setCurrentFolder] = useTabState(tab, readFolder);
   useEffect(() => {
-    if (currentFolder && !isTrashPath(currentFolder)) {
+    if (resolved && !trashActive) {
       localStorage.setItem(storageKey, currentFolder);
+      localStorage.setItem(storageKey + '_chat', String(id));
     }
-  }, [currentFolder, storageKey]);
+  }, [currentFolder, storageKey, resolved, id, trashActive]);
 
-  const [browseScope, setBrowseScopeState] = useState('folders');
-  const [sortField, setSortField] = useState('name');
-  const [sortDirection, setSortDirection] = useState('asc');
-  const [personalViewMode, setViewMode] = useState('list');
-  const viewMode = sharedViewMode ?? personalViewMode;
-  const folderHistory = useMemo(() => createFolderHistory(), [ownedChatId, sharedId]);
+  const [browseScope, setBrowseScopeState] = useTabState(tab, 'folders');
+  const [sortField, setSortField] = useTabState(tab, 'name');
+  const [sortDirection, setSortDirection] = useTabState(tab, 'asc');
+  const [viewMode, setViewMode] = useTabState(tab, 'list');
+  const [folderHistory] = useTabState(tab, () => createFolderHistory());
   const namespace = vaultListingNamespace(ownedChatId, sharedId, viewMode);
   const expectedChatId = !shared && Number.isFinite(Number(ownedChatId)) ? ownedChatId : undefined;
   const metadataGuard = useVaultRequestGuard(ownedChatId);
@@ -65,15 +74,13 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
 
   const setBrowseScope = useCallback((newScope) => {
     setRequest(null);
-    setBrowseScopeState((prev) => {
-      if (prev === newScope) return prev;
-      if (newScope !== 'folders' && sortField === 'name') {
-        setSortField('size');
-        setSortDirection('desc');
-      }
-      return newScope;
-    });
-  }, [sortField]);
+    if (newScope === browseScope) return;
+    if (newScope !== 'folders' && sortField === 'name') {
+      setSortField('size');
+      setSortDirection('desc');
+    }
+    setBrowseScopeState(newScope);
+  }, [browseScope, sortField, setBrowseScopeState, setSortField, setSortDirection]);
 
   const breadcrumbs = useMemo(() => {
     if (browseScope === 'stories') {
@@ -175,10 +182,11 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
   }, [reloadMetadata]);
 
   useEffect(() => {
-    const navigation = request?.key === cacheKey ? request : null;
+    const navigation = request?.key === cacheKey || (request?.tab === tab && request.folder === currentFolder)
+      ? request : null;
     if (!folderListingCache.has(cacheKey)) setLoading(true);
     void reloadListing(navigation);
-  }, [cacheKey, reloadListing, request, folderListingCache]);
+  }, [cacheKey, reloadListing, request, folderListingCache, tab, currentFolder]);
 
   // When backend database changes, clear cache and reload all (debounced to avoid event storming)
   useEffect(() => {
@@ -203,11 +211,14 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
     if (nextFolder === currentFolder && browseScope === 'folders' && !targetPath) return;
     listingGuard.begin(cacheKey); // Invalidate any response still in flight.
     const key = namespace + listingKey('folders', nextFolder, sortField, sortDirection);
-    setBrowseScopeState('folders');
-    setRequest(targetPath ? { key, targetPath } : null);
+    const trash = !shared && isTrashPath(nextFolder);
+    const target = (trash ? 'trash:' : 'files:') + id;
+    openTrash(trash);
+    setBrowseScopeState('folders', target);
+    setRequest(targetPath ? { tab: target, folder: nextFolder, targetPath } : null);
     setLoading(Boolean(targetPath) || !folderListingCache.has(key));
-    setCurrentFolder(nextFolder);
-  }, [currentFolder, sortField, sortDirection, browseScope, namespace, folderListingCache, listingGuard, cacheKey]);
+    setCurrentFolder(nextFolder, target);
+  }, [currentFolder, sortField, sortDirection, browseScope, namespace, folderListingCache, listingGuard, cacheKey, shared, id, setBrowseScopeState, setCurrentFolder]);
 
   function navigateHistory(entry) {
     const { folder, scope, field, direction, viewMode: mode, page } = entry;
@@ -229,12 +240,12 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
       setSortField(field);
       setSortDirection('asc');
     }
-  }, [sortField]);
+  }, [sortField, setSortField, setSortDirection]);
 
   const toggleViewMode = useCallback(() => {
     setRequest(null);
     setViewMode((m) => (m === 'list' ? 'grid' : 'list'));
-  }, []);
+  }, [setViewMode]);
 
   const reloadAll = useCallback(async () => {
     folderListingCache.clear();
@@ -243,6 +254,7 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
 
   return {
     ownedChatId,
+    openTrash,
     expectedChatId,
     currentFolder,
     browseScope,

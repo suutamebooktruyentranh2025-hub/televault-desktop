@@ -57,6 +57,7 @@ function registerVaultHandlers(ipcMain, ctx) {
     }
   });
 
+  require('./versionHandlers').registerVersionHandlers(ipcMain, ctx, requireVault);
   registerBrowseHandlers(ipcMain, ctx);
   registerFileOpHandlers(ipcMain, ctx, requireVault);
   registerDuplicateHandlers(ipcMain, ctx);

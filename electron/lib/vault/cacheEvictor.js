@@ -19,7 +19,7 @@ function evictCacheIfNeeded({ db, settingsDb = db, activeLocalPaths = new Set() 
 
   const candidates = [];
   let totalBytes = 0;
-  for (const entry of db.getAll()) {
+  for (const entry of db.getCachedEntries?.() ?? db.getAll()) {
     if (!entry.localPath || !fs.existsSync(entry.localPath)) continue;
     if (activeLocalPaths.has(entry.localPath)) continue;
     let size = 0;

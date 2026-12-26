@@ -189,7 +189,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
   }
 
   function maintenanceBlocker(svc) {
-    if (activeVaultRescanAbortController || svc.vaultRescanBusy) return 'sync_in_progress';
+    if (svc.vault?.versionOperation || activeVaultRescanAbortController || svc.vaultRescanBusy) return 'sync_in_progress';
     if (svc._pathMaintenance) return svc._pathMaintenance;
     if (svc._scanPending || svc._syncInProgress || svc.status === 'syncing' || svc._activeWorkersMap?.size) {
       return 'sync_in_progress';
@@ -265,7 +265,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
   ipcMain.handle('gdrive:scanNow', async (_evt, opts = {}) => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'Service not available' };
-    if (activeVaultRescanAbortController || svc._pathMaintenance || svc._scanPending || svc._syncInProgress) {
+    if (svc.vault?.versionOperation || activeVaultRescanAbortController || svc._pathMaintenance || svc._scanPending || svc._syncInProgress) {
       return { ok: false, error: 'Đang trong quá trình quét hoặc đồng bộ Google Drive.' };
     }
 
@@ -385,7 +385,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
   ipcMain.handle('gdrive:startSync', async () => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'Service not available' };
-    if (activeVaultRescanAbortController || svc._pathMaintenance || svc._scanPending) return { ok: false, busy: true };
+    if (svc.vault?.versionOperation || activeVaultRescanAbortController || svc._pathMaintenance || svc._scanPending) return { ok: false, busy: true };
     const res = svc.startSync();
     broadcastGDriveChanged();
     return res;
@@ -736,7 +736,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
   ipcMain.handle('gdrive:rescanSyncTargetVault', async () => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'Service not available' };
-    if (activeVaultRescanAbortController || svc._pathMaintenance || svc._scanPending || svc.vaultRescanBusy) {
+    if (svc.vault?.versionOperation || activeVaultRescanAbortController || svc._pathMaintenance || svc._scanPending || svc.vaultRescanBusy) {
       return { ok: false, busy: true };
     }
     const abortController = new AbortController();
@@ -1074,9 +1074,9 @@ function registerGDriveHandlers(ipcMain, ctx) {
 
   ipcMain.handle('gdrive:requeueAllPending', async (_evt, opts = {}) => {
     const svc = ctx.getGDriveSyncService();
-    if (svc?._pathMaintenance || activeVaultRescanAbortController) return { ok: false, busy: true };
+    if (svc?.vault?.versionOperation || svc?._pathMaintenance || activeVaultRescanAbortController) return { ok: false, busy: true };
     await svc?.waitForSyncTarget?.();
-    if (svc?._pathMaintenance || activeVaultRescanAbortController) return { ok: false, busy: true };
+    if (svc?.vault?.versionOperation || svc?._pathMaintenance || activeVaultRescanAbortController) return { ok: false, busy: true };
     const db = svc?.db || ctx.getDb();
     if (!db) return { ok: false, error: 'Database not available' };
 
@@ -1164,9 +1164,9 @@ function registerGDriveHandlers(ipcMain, ctx) {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'GDrive service unavailable' };
     try {
-      if (svc?._pathMaintenance || activeVaultRescanAbortController) return { ok: false, busy: true };
+      if (svc?.vault?.versionOperation || svc?._pathMaintenance || activeVaultRescanAbortController) return { ok: false, busy: true };
       await svc.waitForSyncTarget?.();
-      if (svc?._pathMaintenance || activeVaultRescanAbortController) return { ok: false, busy: true };
+      if (svc?.vault?.versionOperation || svc?._pathMaintenance || activeVaultRescanAbortController) return { ok: false, busy: true };
       const res = svc.reconcileExistingVaultFiles();
       broadcastGDriveChanged(true);
       return res;

@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   encodeCaption,
+  encodePartCaption,
   decodeCaption,
   dirMarker,
   copyEntry,
@@ -256,6 +257,25 @@ class VaultService {
     else await this._editCaption(entry.messageId, payload);
   }
 
+  async verifyVersion(entry) {
+    const message = await this.client.invoke({ _: 'getMessage', chat_id: this.chatId, message_id: entry.messageId });
+    const remote = this.channel.entryFromMessage(message);
+    if (!remote || encodeCaption(remote) !== encodeCaption(entry)) throw new Error('rename_source_changed');
+    // The first message only describes the remaining parts. Verify their
+    // attachment and ownership before displacing a live file or deleting IDs.
+    for (const [index, part] of (entry.parts || []).entries()) {
+      const piece = index === 0 ? message : await this.client.invoke({
+        _: 'getMessage', chat_id: this.chatId, message_id: part.messageId,
+      });
+      const content = piece?.content;
+      if (content?._ !== 'messageDocument' || Number(content.document?.document?.size) !== part.size
+          || (index === 0 ? part.messageId !== entry.messageId
+            : content.caption?.text !== encodePartCaption(entry.messageId, index))) {
+        throw new Error('archive_upload_incomplete');
+      }
+    }
+  }
+
   async renameFile(messageId, newPath, expected = null) {
     const entries = expected && this.db.getEntriesByPath
       ? [...this.db.getEntriesByPath(expected.vaultPath), ...this.db.getEntriesByPath(newPath)]
@@ -266,12 +286,8 @@ class VaultService {
     }
     if (entry.path === newPath) return false;
     if (entries.some((other) => other.path === newPath)) throw new Error('rename_target_exists');
-    if (expected) {
-      // A shared Vault index can lag behind edits made on another device.
-      const message = await this.client.invoke({ _: 'getMessage', chat_id: this.chatId, message_id: messageId });
-      const remote = this.channel.entryFromMessage(message);
-      if (!remote || encodeCaption(remote) !== encodeCaption(entry)) throw new Error('rename_source_changed');
-    }
+    if (expected) await this.verifyVersion(entry);
+    if (this.db.getEntriesByPath?.(newPath).length) throw new Error('rename_target_exists');
     const updated = copyEntry(entry, { path: newPath });
     await this._editWithRecovery(messageId, () => this._syncEntryMetadata(updated));
     this.db.upsert(updated);
@@ -327,7 +343,7 @@ class VaultService {
       return { ok: true, deletedCount: 0, failedCount: 0, deletedIds: [], failedIds: [], error: null };
     }
 
-    const all = this.db.getAll();
+    const all = this.db.getByMessageId ? [] : this.db.getAll();
     const entryMap = new Map();
     for (const e of all) {
       entryMap.set(e.messageId, e);
@@ -335,7 +351,7 @@ class VaultService {
 
     // Map each messageId to its required Telegram IDs (including multipart pieces)
     const items = messageIds.map((id) => {
-      const entry = entryMap.get(id);
+      const entry = entryMap.get(id) || this.db.getByMessageId?.(id);
       const tgIds = entry ? this._telegramIdsForEntry(entry) : [id];
       return { entryId: id, telegramIds: tgIds };
     });
@@ -1552,7 +1568,7 @@ class VaultService {
       }
 
       if (p.kind === 'download' && p.messageId != null) {
-        const entry = this.db.getAll().find((e) => e.messageId === p.messageId);
+        const entry = this.db.getByMessageId?.(p.messageId) ?? this.db.getAll().find((e) => e.messageId === p.messageId);
         if (!entry) {
           this.db.transferRemove(p.id);
           continue;
@@ -1620,7 +1636,7 @@ class VaultService {
         .then(({ done }) => done)
         .catch(() => {});
     } else if (task.kind === 'download' && task.messageId != null) {
-      const entry = this.db.getAll().find((e) => e.messageId === task.messageId);
+      const entry = this.db.getByMessageId?.(task.messageId) ?? this.db.getAll().find((e) => e.messageId === task.messageId);
       if (entry) {
         const { done } = this.enqueueDownload(entry);
         void Promise.resolve(done).catch(() => {});

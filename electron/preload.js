@@ -27,6 +27,9 @@ contextBridge.exposeInMainWorld('televault', {
     },
   },
   vault: {
+    versions: path => ipcRenderer.invoke('vault:versions', path),
+    applyVersions: (chatId, rows, action) => ipcRenderer.invoke('vault:applyVersions', { chatId, rows, action }),
+    downloadVersion: (chatId, row) => ipcRenderer.invoke('vault:download', { messageId: row.messageId, version: { chatId, path: row.path } }),
     listOwned: () => ipcRenderer.invoke('vault:listOwned'),
     switchOwned: (chatId) => ipcRenderer.invoke('vault:switchOwned', { chatId }),
     createOwned: (title) => ipcRenderer.invoke('vault:createOwned', { title }),

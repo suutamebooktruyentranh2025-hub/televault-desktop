@@ -19,7 +19,14 @@ function createConflictService({ policy, tempPath, upload_skipped = true }) {
   sync_service.api = {
     downloadFile: async () => tempPath,
   };
+  const entries = [{ messageId: 101, path: '/GDrive/a.pdf', sha256: 'old-sha', size: 10 }];
   sync_service.vault = {
+    async verifyVersion() {},
+    renameFile: async (id, path) => {
+      entries.find(e => e.messageId === id).path = path;
+      operation_events.push(id === 101 ? 'archived' : 'published');
+      return true;
+    },
     enqueueUpload: async (_local_path, vault_path) => {
       uploaded_paths.push(vault_path);
       return {
@@ -28,7 +35,10 @@ function createConflictService({ policy, tempPath, upload_skipped = true }) {
           id: 'upload-1',
           onProgress: () => () => {},
         },
-        done: Promise.resolve().then(() => operation_events.push('upload-finished')),
+        done: Promise.resolve().then(() => {
+          entries.push({ messageId: 102, path: vault_path, sha256: 'new-sha', size: 11 });
+          operation_events.push('upload-finished');
+        }),
       };
     },
     queue: {
@@ -39,6 +49,8 @@ function createConflictService({ policy, tempPath, upload_skipped = true }) {
       trashed_ids.push(...message_ids);
     },
     db: {
+      setSetting() {},
+      getEntriesByPath: path => entries.filter(e => e.path === path),
       getAll: () => [{
         messageId: 101,
         path: '/GDrive/a.pdf',
@@ -131,7 +143,7 @@ test('_syncFile uploads a dated path under keep_both policy', async () => {
   }
 });
 
-test('_syncFile soft-trashes the previous vault entry after overwrite upload', async () => {
+test('_syncFile archives only after a staged overwrite upload', async () => {
   const { tempDir: temp_dir, tempPath: temp_path } = createTempFile();
   const {
     syncService: sync_service,
@@ -146,10 +158,121 @@ test('_syncFile soft-trashes the previous vault entry after overwrite upload', a
 
   try {
     await sync_service._syncFile(sync_input);
-    assert.deepEqual(uploaded_paths, ['/GDrive/a.pdf']);
-    assert.deepEqual(trashed_ids, [101]);
-    assert.deepEqual(operation_events, ['upload-finished', 'old-entry-trashed']);
+    assert.ok(uploaded_paths[0].startsWith('/.televault-versions/v1/gdrive/pending/'));
+    assert.deepEqual(trashed_ids, []);
+    assert.deepEqual(operation_events, ['upload-finished', 'archived', 'published']);
   } finally {
     fs.rmSync(temp_dir, { recursive: true, force: true });
   }
+});
+
+test('a verified prior upload is versioned while an inferred manifest respects skip', async () => {
+  for (const verified of [false, true]) {
+    const { tempDir, tempPath } = createTempFile();
+    try {
+      const { syncService: svc, operationEvents, recordedErrors } = createConflictService({
+        policy: 'skip', tempPath, upload_skipped: false,
+      });
+      const settings = new Map();
+      svc.vault.chatId = 1;
+      svc.vault.db.setSetting = (key, value) => settings.set(key, value);
+      svc.vault.db.getSetting = key => settings.get(key);
+      svc.db.gdriveManifestGet = () => ({ vaultPath: sync_input.vaultPath, sha256: 'old-sha', md5: 'old' });
+      if (verified) {
+        require('../versionChanges').bindDriveEntry(svc.vault, 'file1', sync_input.vaultPath, 'old-sha');
+      }
+      await svc._syncFile(sync_input);
+      assert.equal(recordedErrors.length, verified ? 0 : 1);
+      assert.deepEqual(operationEvents, verified ? ['upload-finished', 'archived', 'published'] : []);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('a protected restored version discards the downloaded Drive file', async t => {
+  const { tempDir, tempPath } = createTempFile();
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  const { syncService, uploadedPaths } = createConflictService({ policy: 'overwrite', tempPath });
+  syncService.vault.db.getSetting = key => key === 'restored:101' ? sync_input.vaultPath : null;
+  await assert.rejects(syncService._syncFile(sync_input), /archive_restored/);
+  assert.deepEqual(uploadedPaths, []);
+  assert.equal(fs.existsSync(tempPath), false);
+});
+
+test('Drive removes unused downloads before enqueue and after successful transfer', async t => {
+  for (const [name, expected, configure] of [
+    ['ambiguous overwrite', /archive_ambiguous/, svc => {
+      const lookup = svc.vault.db.getEntriesByPath;
+      svc.vault.db.getEntriesByPath = path => [...lookup(path), ...lookup(path)];
+    }],
+    ['abort after hashing', { name: 'AbortError' }, (svc, controller) => {
+      svc._sha256OfAsync = async () => { controller.abort(); return 'new-sha'; };
+    }],
+    ['publish fails', /verification failed/, svc => {
+      svc.vault.verifyVersion = async () => { throw new Error('verification failed'); };
+    }],
+    ['manifest write fails', /manifest failed/, svc => {
+      svc.db.gdriveManifestUpsert = () => { throw new Error('manifest failed'); };
+    }],
+  ]) {
+    await t.test(name, async t => {
+      const { tempDir, tempPath } = createTempFile();
+      t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+      const { syncService } = createConflictService({ policy: 'overwrite', tempPath, upload_skipped: false });
+      const controller = new AbortController();
+      configure(syncService, controller);
+      await assert.rejects(syncService._syncFile(sync_input, controller.signal), expected);
+      assert.equal(fs.existsSync(tempPath), false);
+    });
+  }
+});
+
+test('already_queued protects only the download used by the existing task', async t => {
+  for (const samePath of [false, true]) {
+    const { tempDir, tempPath } = createTempFile();
+    t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+    const { syncService } = createConflictService({ policy: 'overwrite', tempPath });
+    syncService.vault.enqueueUpload = async () => ({
+      skipped: true, reason: 'already_queued', task: { localPath: samePath ? tempPath : 'another-file' },
+    });
+    await assert.rejects(syncService._syncFile(sync_input), /archive_busy/);
+    assert.equal(fs.existsSync(tempPath), samePath);
+  }
+});
+
+test('rejected uploads retain retry inputs but release cancelled downloads', async t => {
+  for (const status of ['failed', 'cancelled']) {
+    const { tempDir, tempPath } = createTempFile();
+    t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+    const { syncService } = createConflictService({ policy: 'overwrite', tempPath });
+    const error = new Error(status);
+    syncService.vault.enqueueUpload = async () => ({
+      task: { status, onProgress: () => () => {} }, done: Promise.reject(error),
+    });
+    await assert.rejects(syncService._syncFile(sync_input), error);
+    assert.equal(fs.existsSync(tempPath), status === 'failed');
+  }
+});
+
+test('abort before enqueue preserves a temp path still needed by another transfer', async t => {
+  for (const status of ['running', 'queued', 'paused', 'failed', 'done', 'cancelled']) {
+    const { tempDir, tempPath } = createTempFile();
+    t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+    const { syncService } = createConflictService({ policy: 'overwrite', tempPath });
+    const controller = new AbortController();
+    syncService.vault.queue.tasks = [{ kind: 'upload', status, localPath: tempPath, destPath: '/other' }];
+    syncService._sha256OfAsync = async () => { controller.abort(); return 'new-sha'; };
+    await assert.rejects(syncService._syncFile(sync_input, controller.signal), { name: 'AbortError' });
+    assert.equal(fs.existsSync(tempPath), !['done', 'cancelled'].includes(status), status);
+  }
+});
+
+test('a successful Drive retry releases the download despite a prior failed task', async t => {
+  const { tempDir, tempPath } = createTempFile();
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  const { syncService } = createConflictService({ policy: 'overwrite', tempPath, upload_skipped: false });
+  syncService.vault.queue.tasks = [{ kind: 'upload', status: 'failed', localPath: tempPath }];
+  await syncService._syncFile(sync_input);
+  assert.equal(fs.existsSync(tempPath), false);
 });

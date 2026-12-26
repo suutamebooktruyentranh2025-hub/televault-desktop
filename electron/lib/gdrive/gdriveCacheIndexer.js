@@ -143,13 +143,13 @@ async function persistIndexNodes(api, db, formattedNodes, onProgress, checkAbort
     await new Promise((resolve) => setImmediate(resolve));
   }
 
-  // Initialize Changes Token
+  // Preserve unconsumed trash and rename events across full inventory refreshes.
   checkAborted();
   try {
-    const { newStartPageToken } = await api.getChanges(null);
-    checkAborted();
-    if (newStartPageToken) {
-      db.gdriveStateSet('changes_page_token', newStartPageToken);
+    if (!db.gdriveStateGet?.('changes_page_token')) {
+      const { newStartPageToken } = await api.getChanges(null);
+      checkAborted();
+      if (newStartPageToken) db.gdriveStateSet('changes_page_token', newStartPageToken);
     }
   } catch (tokenErr) {
     checkAborted();

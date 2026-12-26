@@ -10,6 +10,7 @@ import { buildSearchFolderMenuItems } from '../utils/folderSearchActions';
 import {
   fileTypeIcon,
   IconFolder,
+  IconVersions,
   IconDownload,
   IconRename,
   IconMoveTo,
@@ -41,6 +42,9 @@ function openMenu(setMenu, e, items, anchor = null) {
   });
 }
 
+// Shared searches do not participate in the owned vault's back/forward history.
+const searchPositions = new WeakMap();
+
 export function SearchResultsBody({
   files,
   folders = [],
@@ -59,6 +63,7 @@ export function SearchResultsBody({
   onOpenFile,
   onApplyItemSelection,
   onDownload,
+  onVersions,
   onDownloadFolder,
   onRenameFile,
   onRenameFolder,
@@ -79,7 +84,7 @@ export function SearchResultsBody({
   useLayoutEffect(() => {
     if (!search || loading || !listRef.current) return;
     const saved = history?.current?.();
-    listRef.current.scrollTop = saved?.search === search ? saved.top ?? 0 : 0;
+    listRef.current.scrollTop = saved?.search === search ? saved.top ?? 0 : searchPositions.get(search) ?? 0;
   }, [history, search, loading]);
 
   if (loading) {
@@ -133,6 +138,11 @@ export function SearchResultsBody({
         icon: <IconDownload className="h-5 w-5" />,
         action: () => onDownload?.(file),
       },
+      ...(onVersions ? [{
+        label: t('versionsHistory'),
+        icon: <IconVersions />,
+        action: () => onVersions(file),
+      }] : []),
       {
         label: t('rename'),
         icon: <IconRename className="h-5 w-5" />,
@@ -184,6 +194,7 @@ export function SearchResultsBody({
     <div
       ref={listRef}
       onScroll={event => {
+        if (search && !history) searchPositions.set(search, event.currentTarget.scrollTop);
         if (search && history?.current?.()?.search === search) {
           history?.remember?.({ top: event.currentTarget.scrollTop });
         }

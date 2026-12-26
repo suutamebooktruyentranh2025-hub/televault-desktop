@@ -17,7 +17,6 @@ import { useI18n } from '../context/I18nContext';
 import { useDialog } from '../context/DialogContext';
 import { useToast } from '../context/ToastContext';
 import { StatusBar } from './StatusBar';
-import { useVaultSelection } from '../hooks/vault/useVaultSelection';
 import { useVaultNavigation } from '../hooks/vault/useVaultNavigation';
 import { useVaultActions } from '../hooks/vault/useVaultActions';
 import { useTagFilter } from '../hooks/vault/useTagFilter';
@@ -30,6 +29,7 @@ import { DriveSelectionBar } from './DriveSelectionBar';
 import { UpdateBadge } from './updater/UpdateBadge';
 import { AppUpdateModal } from './updater/AppUpdateModal';
 import {
+  IconVersions,
   IconDashboard,
   IconDownload,
   IconDuplicate,
@@ -86,12 +86,12 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const activeVaultDisplayLabel = ownedVaults.length > 1 && activeOwnedVault?.title ? activeOwnedVault.title : t('navVault');
   const ownedChatId = activeOwnedVaultId ?? activeOwnedVault?.chatId ?? (activeAccountId ? `personal:${activeAccountId}` : 'personal');
   const vault = useVault({ rootLabel: activeVaultDisplayLabel, ownedChatId });
-  const sharedVaults = useSharedVaults(vault.viewMode, activeAccountId);
+  const sharedVaults = useSharedVaults(activeAccountId);
   const transfers = useTransfers({ enabled: true });
   const hasUploadTasks = transfers?.tasks?.some((t) => t.status !== 'cancelled') ?? false;
 
-  const selection = useVaultSelection();
-  const navigation = useVaultNavigation({ t, vault, sharedVaults, clearSelection: selection.clearSelection });
+  const navigation = useVaultNavigation({ t, vault, sharedVaults });
+  const { selection } = navigation;
   const isSharedSection = navigation.section === 'shared-vault';
   const uploadCtx = resolveUploadContext({
     section: navigation.section,
@@ -311,24 +311,26 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
         targetFilePath = e.detail.filePath || null;
       }
 
-      selection.clearSelection();
-      navigation.setSection('vault');
-      navigation.setVaultView?.('files');
-      navigation.clearSearch();
       if (targetFilePath) {
-        setPendingTarget({ folder: targetFolder, filePath: targetFilePath });
+        setPendingTarget({ ownedChatId, folder: targetFolder, filePath: targetFilePath });
       } else {
         setPendingTarget(null);
       }
-      vault.goTo(targetFolder, targetFilePath);
+      tagFilter.clearOwnedTags(ownedChatId);
+      navigation.openOwnedFolder(targetFolder, targetFilePath);
     }
     window.addEventListener('gd-navigate', onGdNavigate);
     return () => window.removeEventListener('gd-navigate', onGdNavigate);
-  }, [vault.goTo, selection.clearSelection, navigation.setSection, navigation.setVaultView, navigation.clearSearch]);
+  }, [navigation.openOwnedFolder, ownedChatId, tagFilter.clearOwnedTags]);
 
   useEffect(() => {
     if (!pendingTarget) return;
-    if (vault.currentFolder !== pendingTarget.folder || vault.loading) return;
+    if (pendingTarget.ownedChatId !== ownedChatId || navigation.section !== 'vault' || navigation.isTrash
+        || pendingTarget.folder !== vault.currentFolder || navigation.isSearching) {
+      setPendingTarget(null);
+      return;
+    }
+    if (vault.loading) return;
 
     const targetNorm = pendingTarget.filePath.trim().toLowerCase();
     const matched = vault.files.find((f) => {
@@ -343,7 +345,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
       revealFileRef.current?.(matched.messageId);
     }
     setPendingTarget(null);
-  }, [pendingTarget, vault.currentFolder, vault.files, vault.loading, selection]);
+  }, [pendingTarget, ownedChatId, vault.currentFolder, vault.files, vault.loading, selection, navigation.section, navigation.isTrash, navigation.isSearching]);
 
   const isVaultSection = navigation.section === 'vault';
 
@@ -438,6 +440,14 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           <h1 className="text-sm font-semibold text-[var(--gd-text)] truncate">{t('gdriveSection')}</h1>
         </div>
         <div id="tv-gdrive-header-slot" className="min-w-0 flex-1 flex items-center" />
+      </div>
+    );
+  } else if (navigation.section === 'versions') {
+    topBarLeftContent = (
+      <div className="flex items-center gap-2.5">
+        <IconVersions className="h-5 w-5 shrink-0 text-[var(--gd-primary)]" />
+        <h1 className="text-sm font-semibold">{t('versionsTitle')}</h1>
+        <span className="text-sm text-[var(--gd-text-secondary)]">{activeVaultDisplayLabel}</span>
       </div>
     );
   } else if (navigation.section === 'dashboard') {
@@ -629,7 +639,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           </TooltipButton>
         )}
         <div className="mx-0.5 h-4 w-[1px] bg-[var(--gd-border)]" />
-        <ViewModeToggle viewMode={vault.viewMode} onToggle={vault.toggleViewMode} />
+        <ViewModeToggle viewMode={sharedVaults.viewMode} onToggle={sharedVaults.toggleViewMode} />
       </div>
     );
   }
@@ -638,7 +648,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const topBarSelectionBar = isSelectionActive ? (
     <DriveSelectionBar
       count={selection.selectionCount}
-      isTrash={navigation.isTrash}
+      isTrash={!isSharedSection && navigation.isTrash}
       canDownload={selection.canDownloadSelection}
       onClear={selection.clearSelection}
       onDownload={() => {
@@ -687,10 +697,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
         if (Array.isArray(res.vaults)) setOwnedVaults(res.vaults);
         setActiveOwnedVaultId(res.activeChatId ?? res.vault.chatId);
         navigation.setSection('vault');
-        navigation.setVaultView?.('files');
-        navigation.clearSearch();
-        selection.clearSelection();
-        vault.goTo('/');
+        vault.openTrash(false);
         showToast(t('createSharedVaultSuccess', { name: res.vault.title }), 'success');
       } else {
         showToast(t('createSharedVaultFailed', { error: res?.error || t('unknownError') }), 'error');
@@ -699,28 +706,20 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
       creatingOwnedVaultRef.current = false;
       setCreatingOwnedVault(false);
     }
-  }, [prompt, t, showToast, navigation, selection, vault]);
+  }, [prompt, t, showToast, navigation, vault]);
 
   const handleSwitchOwnedVault = useCallback(async (chatId) => {
-    if (Number(chatId) === Number(activeOwnedVaultId) && navigation.section === 'vault') {
-      navigation.setVaultView?.('files');
-      navigation.clearSearch();
-      selection.clearSelection();
-      vault.goTo('/');
-      return;
-    }
-    const res = await window.televault?.vault?.switchOwned?.(chatId);
-    if (res?.ok) {
+    if (Number(chatId) !== Number(activeOwnedVaultId)) {
+      const res = await window.televault?.vault?.switchOwned?.(chatId);
+      if (!res?.ok) {
+        showToast(t('switchOwnedVaultFailed', { error: res?.error || t('unknownError') }), 'error');
+        return;
+      }
       setActiveOwnedVaultId(res.activeChatId ?? chatId);
-      navigation.setSection('vault');
-      navigation.setVaultView?.('files');
-      navigation.clearSearch();
-      selection.clearSelection();
-      vault.goTo('/');
-    } else {
-      showToast(t('switchOwnedVaultFailed', { error: res?.error || t('unknownError') }), 'error');
     }
-  }, [activeOwnedVaultId, navigation, selection, vault, showToast, t]);
+    vault.openTrash(false);
+    navigation.setSection('vault');
+  }, [activeOwnedVaultId, navigation, vault, showToast, t]);
 
   const handleHideSharedVault = useCallback((chatId) => {
     sharedVaults.hideVault(chatId);
@@ -730,11 +729,10 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
         sharedVaults.openVault(nextVault.chatId);
       } else {
         navigation.setSection('vault');
-        navigation.clearSearch();
-        selection.clearSelection();
+        vault.openTrash(false);
       }
     }
-  }, [sharedVaults, navigation, selection]);
+  }, [sharedVaults, navigation, vault]);
 
   return (
     <div className="flex h-full max-h-screen flex-col overflow-hidden bg-[var(--gd-bg)]">
@@ -769,19 +767,10 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           currentFolder={vault.currentFolder}
           trashFolder={vault.stats?.trashFolder}
           onNavigate={(folder) => {
+            vault.openTrash(folder === navigation.trash_root);
             navigation.setSection('vault');
-            navigation.setVaultView?.('files');
-            navigation.clearSearch();
-            selection.clearSelection();
-            vault.goTo(folder);
           }}
-          onSectionChange={(next, options) => {
-            navigation.setSection(next, options);
-            navigation.clearSearch();
-            if (next === 'shared-vault' || navigation.section === 'shared-vault') {
-              selection.clearSelection();
-            }
-          }}
+          onSectionChange={navigation.setSection}
           onNewFolder={uploadCtx.target === 'shared' ? handleSharedCreateFolder : actions.handleCreateFolder}
           onUploadFiles={uploadCtx.target === 'shared' ? handleSharedUploadFiles : actions.handleUploadFiles}
           onUploadFolder={uploadCtx.target === 'shared' ? handleSharedUploadFolder : actions.handleUploadFolder}
@@ -803,8 +792,6 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           onUnhideAllSharedVaults={sharedVaults.unhideAllVaults}
           onSharedVaultSelect={(chatId) => {
             navigation.setSection('shared-vault');
-            navigation.clearSearch();
-            selection.clearSelection();
             sharedVaults.openVault(chatId);
           }}
           accounts={accounts}
@@ -824,7 +811,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             searchHistory={navigation.searchHistory}
             onRemoveSearchHistory={navigation.removeHistoryItem}
             onClearSearchHistory={navigation.clearSearchHistory}
-            tagFilter={!navigation.isTrash ? tagFilter : null}
+            tagFilter={isSharedSection || !navigation.isTrash ? tagFilter : null}
             onSearchSubmit={navigation.submitSearch}
             onSearchEdit={navigation.editSearch}
             showSearch={navigation.showSearch}
@@ -1042,7 +1029,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
 
       {actions.showHelpDialog && (
         <HelpDialog
-          section={navigation.vaultView === 'duplicates' ? 'duplicates' : navigation.section}
+          section={isDuplicatesMode ? 'duplicates' : navigation.section}
           onClose={() => {
             actions.setShowHelpDialog(false);
           }}

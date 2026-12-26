@@ -61,13 +61,14 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
     }
   });
 
-  ipcMain.handle('vault:download', async (_evt, { messageId }) => {
+  ipcMain.handle('vault:download', async (_evt, { messageId, version }) => {
     try {
       const vault = requireVault();
       const db = ctx.getDb();
       const entry = db.getByMessageId(messageId);
       if (!entry) return { ok: false, error: 'not_found' };
 
+      if (version && (vault.chatId !== version.chatId || entry.path !== version.path)) return { ok: false };
       const saveDir = await resolveSaveAsDirectory(getAccountDb());
       if (!saveDir) return { ok: false, cancelled: true };
 

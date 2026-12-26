@@ -1,3 +1,4 @@
+const { applyDriveChanges, applyCachedChanges } = require('./versionChanges');
 const { isInTrash } = require('@televault/core');
 const {
   nfcPath,
@@ -63,6 +64,7 @@ const scannerMethods = {
   },
 
   async startPolling() {
+    if (this.vault?.versionOperation) await this.vault.versionOperation;
     const pendingTarget = this.waitForSyncTarget?.() ?? this._syncTargetReady;
     if (pendingTarget) {
       try {
@@ -272,7 +274,7 @@ const scannerMethods = {
 
   async scanNow(opts = {}) {
     const { forceIndex = false } = opts;
-    if (this._pathMaintenance || this._scanPending) {
+    if (this.vault?.versionOperation || this._pathMaintenance || this._scanPending) {
       throw new Error('Đang trong quá trình quét hoặc đồng bộ Google Drive.');
     }
     // Each wait owns its cancellation callback. An old wait must never release a newer scan.
@@ -430,6 +432,10 @@ const scannerMethods = {
         }
       }
 
+      if (canUseCache) {
+        await applyCachedChanges(this, subs, controller.signal);
+        if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
+      }
       const scanVaultEntries = this._vaultEntries();
       if (!Array.isArray(scanVaultEntries)) {
         throw new Error('Index Vault đích không khả dụng.');
@@ -646,6 +652,9 @@ const scannerMethods = {
           try {
             const file = await this.api.getFile(sub.driveId);
             if (!this._isLifecycleCurrent(captured_generation)) return;
+            if (file?.trashed) {
+              await applyDriveChanges(this, [{ fileId: sub.driveId, file }], subs, controller.signal);
+            }
             if (!file || file.trashed || file.mimeType?.startsWith('application/vnd.google-apps.')) {
               scannedSubs.push(sub);
               continue;
@@ -838,7 +847,7 @@ const scannerMethods = {
   },
 
   async _runPollSync() {
-    if (this._disposed || this._pathMaintenance || this._scanPending || this._syncInProgress || this.isPaused) return;
+    if (this._disposed || this.vault?.versionOperation || this._pathMaintenance || this._scanPending || this._syncInProgress || this.isPaused) return;
     if (!this.auth.isConnected()) return;
 
     const captured_generation = this._lifecycleGeneration || 0;
@@ -898,8 +907,10 @@ const scannerMethods = {
       }
 
       const subs = this.db.gdriveSubscriptionsAll().filter(s => s.enabled);
+      await applyDriveChanges(this, changes, subs, controller.signal);
+      if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
       const filesToSync = [];
-      const vaultLookup = buildVaultLookupIndex(pollSanity.vaultEntries);
+      const vaultLookup = buildVaultLookupIndex(this._vaultEntries());
 
       for (const change of changes) {
         if (change.removed || change.file?.trashed) {

@@ -1,5 +1,7 @@
+const { bindDriveEntry, ownsDriveEntry } = require('./versionChanges');
 const fs = require('fs');
 const { repairQueuedPaths } = require('./pathRepair');
+const { stage, publish, pinned } = require('../vault/versionArchive');
 const { isInTrash } = require('@televault/core');
 const { shouldSkipDownload, resolveConflictVaultPath } = require('./gdriveDiscovery');
 const { createSpeedTracker } = require('../transfer/transferMetrics');
@@ -154,8 +156,9 @@ const uploaderMethods = {
         console.log(`[GDrive] download done ${fileName}: ${mbps.toFixed(2)} MB/s (${size || 0} bytes in ${elapsed_sec.toFixed(1)}s)`);
       }
 
-      // Keep temp on upload/retryable failure so the next attempt can reuse the local file
-      let cleanupTemp = true;
+      // Only an active upload or a failed transfer awaiting retry needs this download.
+      let keepTemp = false;
+      let uploadCompleted = false;
       try {
         const verified_size = fs.statSync(tempPath).size;
         let sha256 = resultHolder.sha256;
@@ -169,13 +172,15 @@ const uploaderMethods = {
         // Dedup check: if same SHA256 + size already on vault at same path, skip
         const original_vault_path = vaultPath;
         const existingEntries = this._getVaultEntriesAtPath(original_vault_path);
-        let overwrite_message_ids = [];
+        let previous = null;
         if (existingEntries.length > 0) {
           const existing = existingEntries.find(
             (vault_entry) => vault_entry.sha256 === sha256 && vault_entry.size === verified_size,
           ) || null;
           if (existing) {
+            uploadCompleted = true;
             this._assertSubscriptionExists(driveFileId, vaultPath);
+            bindDriveEntry(vault, driveFileId, vaultPath, sha256);
             this.db.gdriveManifestUpsert({
               driveFileId, drivePath, vaultPath, md5: md5Checksum, sha256, size: verified_size,
               driveModifiedTime: modifiedTime,
@@ -184,7 +189,16 @@ const uploaderMethods = {
             return;
           }
 
-          const conflict_policy = this.db.gdriveStateGet('conflict_policy', 'skip');
+          const owned = ownsDriveEntry(vault, driveFileId, existingEntries[0])
+            && existing_manifest?.vaultPath === vaultPath
+            && !this.db.gdriveManifestHasOtherOwner?.(driveFileId, vaultPath);
+          const linked = owned && existingEntries[0].sha256 === existing_manifest.sha256;
+          const restored = pinned(vault, existingEntries[0]);
+          if (restored && (!owned || existing_manifest.driveModifiedTime === modifiedTime
+              || (md5Checksum && existing_manifest.md5 === md5Checksum))) {
+            throw new Error('archive_restored');
+          }
+          const conflict_policy = linked || restored ? 'overwrite' : this.db.gdriveStateGet('conflict_policy', 'skip');
           const all_vault_entries = this._vaultEntries();
           if (!Array.isArray(all_vault_entries)) throw createAbortError();
           const existing_paths = all_vault_entries.map((vault_entry) => vault_entry.path);
@@ -208,23 +222,29 @@ const uploaderMethods = {
             return;
           }
           if (conflict_policy === 'overwrite' && conflict_decision.vaultPath === original_vault_path) {
-            overwrite_message_ids = existingEntries
-              .map((vault_entry) => vault_entry.messageId)
-              .filter((message_id) => Number.isInteger(message_id));
+            if (existingEntries.length !== 1) throw new Error('archive_ambiguous');
+            previous = existingEntries[0];
           }
           vaultPath = conflict_decision.vaultPath;
         }
 
         // Upload to Telegram vault
         if (signal?.aborted) throw createAbortError();
-        const pending_upload = await vault.enqueueUpload(tempPath, vaultPath, {
+        const uploadPath = previous ? stage(vaultPath, 'gdrive') : vaultPath;
+        const pending_upload = await vault.enqueueUpload(tempPath, uploadPath, {
           metadata: { source: 'gdrive', sha256 },
           sha256,
         });
+        if (pending_upload.reason === 'already_queued') {
+          // Drive uses a stable temp path, so another task may still be reading it.
+          keepTemp = pending_upload.task?.localPath === tempPath;
+          throw new Error('archive_busy');
+        }
         let active_cancellation = null;
         let active_unsubscribe = null;
         try {
           if (!pending_upload.skipped && pending_upload.task) {
+            keepTemp = true;
             active_cancellation = () => vault.queue.cancel(pending_upload.task.id);
             signal?.addEventListener('abort', active_cancellation, { once: true });
             if (signal?.aborted) active_cancellation();
@@ -239,15 +259,14 @@ const uploaderMethods = {
               );
             });
             await pending_upload.done;
-            if (!pending_upload.skipped && pending_upload.task?.status === 'failed') {
+            if (pending_upload.task.status === 'failed') {
               const upload_error = pending_upload.task.error || new Error('Upload failed');
               throw upload_error instanceof Error
                 ? upload_error
                 : new Error(String(upload_error.message || upload_error));
             }
-            if (!pending_upload.skipped && pending_upload.task?.status === 'cancelled') {
-              throw createAbortError();
-            }
+            keepTemp = false;
+            if (pending_upload.task.status === 'cancelled') throw createAbortError();
           } else {
             this.currentSyncProgress = 1;
             this._downloadFraction = 1;
@@ -255,36 +274,37 @@ const uploaderMethods = {
             this._currentSpeedBps = 0;
             this._notifyProgress();
           }
+          uploadCompleted = true;
           if (signal?.aborted) throw createAbortError();
         } finally {
+          if (pending_upload.task?.status === 'cancelled') keepTemp = false;
           if (active_cancellation) {
             signal?.removeEventListener('abort', active_cancellation);
           }
           active_unsubscribe?.();
         }
 
-        if (!pending_upload.skipped && overwrite_message_ids.length > 0) {
-          const current_entries = this._getVaultEntriesAtPath(original_vault_path);
-          const trashable_ids = overwrite_message_ids.filter((message_id) => current_entries.some(
-            (vault_entry) => vault_entry.messageId === message_id
-              && vault_entry.path === original_vault_path
-              && !isInTrash(vault_entry.path),
-          ));
-          await vault.trashEntries(trashable_ids);
+        if (previous) {
+          if (signal?.aborted || vault !== this.vault || this._disposed) throw createAbortError();
+          this._assertSubscriptionExists(driveFileId, original_vault_path);
+          await publish(vault, previous, uploadPath, sha256);
         }
 
         if (signal?.aborted) throw createAbortError();
         this._assertSubscriptionExists(driveFileId, original_vault_path);
+        bindDriveEntry(vault, driveFileId, vaultPath, sha256);
         this.db.gdriveManifestUpsert({
           driveFileId, drivePath, vaultPath, md5: md5Checksum, sha256, size: verified_size,
           driveModifiedTime: modifiedTime,
         });
         this.db.gdriveSyncErrorRemove(driveFileId);
-      } catch (upload_or_hash_error) {
-        cleanupTemp = false;
-        throw upload_or_hash_error;
       } finally {
-        if (cleanupTemp) {
+        // Staged uploads use distinct destinations but may share a Drive download.
+        // A successful retry supersedes earlier failed tasks for that download.
+        const stillNeeded = vault.queue?.tasks?.some(task =>
+          task.kind === 'upload' && task.localPath === tempPath &&
+          (['queued', 'running', 'paused'].includes(task.status) || (!uploadCompleted && task.status === 'failed')));
+        if (!keepTemp && !stillNeeded) {
           try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); }
           catch (e) { console.warn('[GDriveSyncService] temp cleanup failed:', e); }
         }

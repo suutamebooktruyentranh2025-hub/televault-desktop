@@ -1,4 +1,5 @@
-import { useState, useCallback } from 'react';
+import { useTabState } from '../useTabState.js';
+import { useCallback } from 'react';
 
 export function parseSelectionKey(key) {
   if (!key) return null;
@@ -7,16 +8,20 @@ export function parseSelectionKey(key) {
   return null;
 }
 
-export function useVaultSelection() {
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [selectedFolders, setSelectedFolders] = useState(new Set());
-  const [lastSelectedKey, setLastSelectedKey] = useState(null);
+const emptySelection = () => new Set();
 
-  const clearSelection = useCallback(() => {
-    setSelectedIds(new Set());
-    setSelectedFolders(new Set());
-    setLastSelectedKey(null);
-  }, []);
+export function useVaultSelection(scope) {
+  const [selectedIds, setSelectedIds] = useTabState(scope, emptySelection);
+  const [selectedFolders, setSelectedFolders] = useTabState(scope, emptySelection);
+  const [lastSelectedKey, setLastSelectedKey] = useTabState(scope, null);
+
+  const clearScope = useCallback((target) => {
+    setSelectedIds(new Set(), target);
+    setSelectedFolders(new Set(), target);
+    setLastSelectedKey(null, target);
+  }, [setSelectedIds, setSelectedFolders, setLastSelectedKey]);
+
+  const clearSelection = useCallback(() => clearScope(scope), [clearScope, scope]);
 
   const applyItemSelection = useCallback((key, { additive, range }, orderedKeys) => {
     const item = parseSelectionKey(key);
@@ -67,7 +72,7 @@ export function useVaultSelection() {
     }
 
     setLastSelectedKey(key);
-  }, [lastSelectedKey]);
+  }, [lastSelectedKey, setSelectedIds, setSelectedFolders, setLastSelectedKey]);
 
   const toggleSelect = useCallback((keyOrId) => {
     const key = String(keyOrId).includes(':') ? keyOrId : `file:${keyOrId}`;
@@ -80,7 +85,7 @@ export function useVaultSelection() {
     setSelectedIds(new Set(ids));
     setSelectedFolders(new Set(paths));
     setLastSelectedKey(ids.length ? `file:${ids.at(-1)}` : paths.length ? `folder:${paths.at(-1)}` : null);
-  }, []);
+  }, [setSelectedIds, setSelectedFolders, setLastSelectedKey]);
 
     const selectionCount = selectedIds.size + selectedFolders.size;
     const canDownloadSelection = selectedIds.size > 0 || selectedFolders.size > 0;
@@ -92,6 +97,7 @@ export function useVaultSelection() {
       setSelectedFolders,
       lastSelectedKey,
       setLastSelectedKey,
+      clearScope,
       clearSelection,
       applyItemSelection,
       toggleSelect,

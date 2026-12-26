@@ -1715,6 +1715,54 @@ body,
   border-radius: 8px;
 }
 
+/* Keep Vault rows uniform even with portrait covers and multi-line names. */
+.gd-grid--vault > :is(.gd-cover-card, .gd-grid-file) {
+  width: 100%;
+  min-height: 0;
+  aspect-ratio: 4 / 5;
+}
+.gd-grid--vault .gd-grid-file {
+  border: 1px solid var(--gd-border);
+}
+.gd-grid--vault .gd-grid-file.selected {
+  border-color: var(--gd-primary);
+}
+.gd-grid--vault :is(.gd-cover-card-media, .gd-grid-file-preview) {
+  display: flex;
+  align-items: safe center;
+  flex: 1 1 0;
+  min-height: 0;
+  aspect-ratio: auto;
+  overflow: hidden;
+  background: var(--gd-grid-card);
+}
+.gd-grid--vault .gd-grid-file-preview {
+  order: -1;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+}
+.gd-grid--vault :is(.gd-cover-card-media, .gd-grid-file-preview) > img {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  border-radius: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gd-grid--vault .gd-cover-card-media > img {
+    transform: scale(1.05);
+    transition: transform 300ms ease-out;
+  }
+  .gd-grid--vault .gd-cover-card:hover .gd-cover-card-media > img {
+    transform: scale(1);
+  }
+}
+.gd-grid--vault .gd-grid-file-header {
+  flex-shrink: 0;
+  padding: 6px 4px 6px 8px;
+  gap: 4px;
+}
+
 .gd-grid-menu {
   flex-shrink: 0;
   display: flex;

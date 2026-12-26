@@ -325,8 +325,8 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
         {activeTab === 'appearance' && (
           <div className="space-y-4">
-            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
-              <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
+            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs">
+              <div className="rounded-t-xl bg-[var(--gd-surface-elevated)] px-4 py-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
                   {t('settingsSectionAppearance')}
                 </h2>
@@ -368,8 +368,8 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
         {activeTab === 'storage' && (
           <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
-              <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
+            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs">
+              <div className="rounded-t-xl bg-[var(--gd-surface-elevated)] px-4 py-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
                   {t('settingsSectionStorage')}
                 </h2>
@@ -444,8 +444,8 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
               </div>
             </div>
 
-            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
-              <div className="bg-[var(--gd-surface-elevated)] px-4 py-3">
+            <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs">
+              <div className="rounded-t-xl bg-[var(--gd-surface-elevated)] px-4 py-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
                   {t('settingsSectionSync')}
                 </h2>

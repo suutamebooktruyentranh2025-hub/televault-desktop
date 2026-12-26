@@ -100,7 +100,7 @@ const queueWorkerMethods = {
       }
 
       // While scanning/indexing is in progress, do not claim or sync any files!
-      if (this.scanPhase || this._pathMaintenance) {
+      if (this.vault?.versionOperation || this.scanPhase || this._pathMaintenance) {
         try {
           await this._sleep(500, abort_controller.signal);
         } catch {
@@ -127,7 +127,7 @@ const queueWorkerMethods = {
         return;
       }
       // Maintenance may have started during the flood wait.
-      if (this._pathMaintenance || this.scanPhase) continue;
+      if (this.vault?.versionOperation || this._pathMaintenance || this.scanPhase) continue;
       const next = db.gdriveSyncQueueClaimNext(workerId);
       if (!next) {
         if (this.status === 'syncing' && !this._syncInProgress) {

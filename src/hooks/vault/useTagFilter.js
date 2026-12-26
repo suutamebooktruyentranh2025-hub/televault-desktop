@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useVaultRequestGuard } from '../useVaultRequestGuard';
+import { useVaultRequestGuard } from '../useVaultRequestGuard.js';
+import { useTabState } from '../useTabState.js';
 
 const api = window.televault?.vault;
 
@@ -8,38 +9,30 @@ const STORAGE_KEY_TAGS = 'televault:active_tags';
 export function useTagFilter({ chatId = null, ownedChatId, expectedChatId } = {}) {
   const scope = ownedChatId === undefined ? `shared:${chatId}` : `owned:${ownedChatId}`;
   const guard = useVaultRequestGuard(scope);
-  const storageKey = chatId ? `televault:active_tags:${chatId}` : STORAGE_KEY_TAGS;
+  const storageKey = chatId ? `${STORAGE_KEY_TAGS}:${chatId}` : `${STORAGE_KEY_TAGS}:${scope}`;
   const [tags, setTags] = useState(null);
   const tagNames = tags?.scope === scope ? tags.names : [];
   const foldersByTag = tags?.scope === scope ? tags.folders : {};
-  const [activeTags, setActiveTags] = useState(() => {
+  const readActiveTags = useCallback(() => {
     try {
-      const raw = localStorage.getItem(storageKey);
+      const raw = localStorage.getItem(storageKey) ?? (expectedChatId ? localStorage.getItem(STORAGE_KEY_TAGS) : null);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
-  });
+  }, [storageKey, expectedChatId]);
+  const [activeTags, setActiveTags] = useTabState(scope, readActiveTags);
   const [loading, setLoading] = useState(false);
-
-  // Re-read activeTags if storageKey changes
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      const parsed = raw ? JSON.parse(raw) : [];
-      setActiveTags(Array.isArray(parsed) ? parsed : []);
-    } catch {
-      setActiveTags([]);
-    }
-  }, [storageKey]);
 
   // Sync to localStorage
   useEffect(() => {
     try {
+      if (!chatId && !expectedChatId) return;
       localStorage.setItem(storageKey, JSON.stringify(activeTags));
+      if (expectedChatId) localStorage.removeItem(STORAGE_KEY_TAGS);
     } catch {}
-  }, [activeTags, storageKey]);
+  }, [activeTags, storageKey, chatId, expectedChatId]);
 
   const refresh = useCallback(async () => {
     const currentRequest = guard.begin(scope);
@@ -67,7 +60,7 @@ export function useTagFilter({ chatId = null, ownedChatId, expectedChatId } = {}
     } finally {
       if (currentRequest()) setLoading(false);
     }
-  }, [chatId, expectedChatId, scope, guard]);
+  }, [chatId, expectedChatId, scope, guard, setActiveTags]);
 
   useEffect(() => {
     void refresh();
@@ -91,14 +84,18 @@ export function useTagFilter({ chatId = null, ownedChatId, expectedChatId } = {}
     setActiveTags((prev) =>
       prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
     );
-  }, []);
+  }, [setActiveTags]);
 
   const clearTags = useCallback(() => {
     setActiveTags((prev) => (prev.length === 0 ? prev : []));
     try {
       localStorage.removeItem(storageKey);
     } catch {}
-  }, [storageKey]);
+  }, [storageKey, setActiveTags]);
+
+  const clearOwnedTags = useCallback(id => {
+    setActiveTags([], 'owned:' + id);
+  }, [setActiveTags]);
 
   const EMPTY_FOLDERS = useMemo(() => [], []);
 
@@ -171,7 +168,7 @@ export function useTagFilter({ chatId = null, ownedChatId, expectedChatId } = {}
       }
       return false;
     },
-    [refresh],
+    [refresh, setActiveTags],
   );
 
   const deleteTag = useCallback(
@@ -185,7 +182,7 @@ export function useTagFilter({ chatId = null, ownedChatId, expectedChatId } = {}
       }
       return false;
     },
-    [refresh],
+    [refresh, setActiveTags],
   );
 
   return {
@@ -196,6 +193,7 @@ export function useTagFilter({ chatId = null, ownedChatId, expectedChatId } = {}
     matchMode: 'or',
     toggleTag,
     clearTags,
+    clearOwnedTags,
     clearTag: clearTags, // Backwards-compatibility alias
     filteredFolders,
     filteredFolderItems,

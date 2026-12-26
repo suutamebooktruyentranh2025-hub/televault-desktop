@@ -449,3 +449,17 @@ test('gdriveCacheFolderTree keeps explicitly subscribed empty root folders visib
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('refreshing the scope keeps a pending Drive changes cursor', async () => {
+  const db = openIndexDb(':memory:');
+  try {
+    db.gdriveStateSet('changes_page_token', 'pending');
+    const { api } = makeDriveMock();
+    await fetchScopedIndex(api, db, [
+      { driveId: 'dir_2024', drivePath: '/2024/', vaultPath: '/Drive/2024/', isFolder: true, enabled: true },
+    ], null, { forceBfs: true });
+    assert.equal(db.gdriveStateGet('changes_page_token'), 'pending');
+  } finally {
+    db.close();
+  }
+});

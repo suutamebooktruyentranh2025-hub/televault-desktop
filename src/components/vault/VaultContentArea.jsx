@@ -6,6 +6,7 @@ import { SettingsScreen } from '../../screens/SettingsScreen';
 import { GDriveSyncScreen } from '../../screens/GDriveSyncScreen';
 import { TransferScreen } from '../../screens/TransferScreen';
 import { DashboardScreen } from '../../screens/DashboardScreen';
+import { VersionsScreen } from '../../screens/VersionsScreen';
 import { DuplicatesScreen } from '../../screens/DuplicatesScreen';
 import { DriveBreadcrumb } from '../DriveBreadcrumb';
 import { CreateTagDialog } from '../CreateTagDialog';
@@ -89,6 +90,10 @@ export function VaultContentArea({
   } = actions;
 
   const { prompt, confirm } = useDialog();
+  function showVersions(file) {
+    setSection('versions', { versionPath: file.path });
+  }
+
   const [showCreateTagDialog, setShowCreateTagDialog] = useState(false);
   const [visitedSections, setVisitedSections] = useState(() => new Set(['vault', section]));
 
@@ -142,7 +147,7 @@ export function VaultContentArea({
 
   function openFolder(name, explicitPath = null) {
     clearSelection();
-    tagFilter?.clearTags?.();
+    if (!isTrash) tagFilter?.clearTags?.();
     if (explicitPath) {
       vault.goTo(explicitPath);
     } else {
@@ -152,16 +157,14 @@ export function VaultContentArea({
   }
 
   function handleDashboardOpenFolder(folderPath) {
-    clearSelection();
-    setSection('vault');
-    vault.goTo(folderPath);
+    tagFilter.clearTags();
+    navigation.openOwnedFolder(folderPath);
   }
 
   function handleDashboardOpenFile(file) {
-    clearSelection();
-    setSection('vault');
     const parent = file.path.slice(0, file.path.lastIndexOf('/') + 1) || '/';
-    vault.goTo(parent);
+    tagFilter.clearTags();
+    navigation.openOwnedFolder(parent);
     void handleOpenFile(file);
   }
 
@@ -217,10 +220,11 @@ export function VaultContentArea({
       showToast(t('downloadDone', { path: result.path }));
     };
 
-    if (isSearching) {
+    if (section === 'shared-vault' && isSearching) {
       return (
         <SearchResultsBody
           key={searchPage}
+          search={navigation.sharedSearch}
           files={searchResults}
           loading={searchLoading}
           failed={searchFailed}
@@ -237,7 +241,7 @@ export function VaultContentArea({
           onTrashFile={noop}
           onSaveAs={noop}
           onPreview={(file) => setPreviewFile(file)}
-          viewMode={vault.viewMode}
+          viewMode={sharedVaults.viewMode}
           vaultId={sharedVaults.activeVaultId}
         />
       );
@@ -303,6 +307,7 @@ export function VaultContentArea({
         />
 
         <BrowserScreen
+          active={section === 'shared-vault'}
           pagination={isTagFiltered ? null : sharedVaults.pagination}
           folderHistory={sharedVaults.folderHistory}
           historyActive={section === 'shared-vault' && !isTagFiltered && Boolean(sharedVaults.activeVaultId)}
@@ -326,7 +331,7 @@ export function VaultContentArea({
           onCreateFolder={sharedUploadActions?.canUpload ? sharedUploadActions.onCreateFolder : undefined}
           onUploadFiles={sharedUploadActions?.canUpload ? sharedUploadActions.onUploadFiles : undefined}
           onUploadFolder={sharedUploadActions?.canUpload ? sharedUploadActions.onUploadFolder : undefined}
-          viewMode={vault.viewMode}
+          viewMode={sharedVaults.viewMode}
           sortField={sharedVaults.sortField}
           sortDirection={sharedVaults.sortDirection}
           trashFolder="__never_match__"
@@ -346,7 +351,7 @@ export function VaultContentArea({
             }
           }}
           onToggleSort={sharedVaults.toggleSort}
-          onToggleViewMode={vault.toggleViewMode}
+          onToggleViewMode={sharedVaults.toggleViewMode}
           onToggleSelect={toggleSelect}
           onApplyItemSelection={applyItemSelection}
           onToggleFolderSelect={(name, explicitPath) => {
@@ -425,7 +430,7 @@ export function VaultContentArea({
         className={
           isVaultMainActive
             ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
-            : 'invisible absolute inset-0 pointer-events-none -z-10'
+            : 'hidden'
         }
       >
         {/* Breadcrumb Bar at the top of Vault content */}
@@ -512,6 +517,7 @@ export function VaultContentArea({
           t={t}
         />
         <BrowserScreen
+          active={isVaultMainActive}
           pagination={isTagFiltered ? null : vault.pagination}
           folderHistory={vault.folderHistory}
           duplicatesActive={duplicatesActive}
@@ -591,6 +597,7 @@ export function VaultContentArea({
           onDeleteForeverFolder={handleDeleteForeverFolder}
           onRestoreFile={handleRestoreFile}
           onDeleteForeverFile={handleDeleteForeverFile}
+          onVersions={showVersions}
           onDownload={handleDownload}
           onDownloadFolder={handleDownloadFolder}
           onSaveAs={handleSaveAs}
@@ -672,6 +679,7 @@ export function VaultContentArea({
             }}
             onOpenFile={handleOpenFile}
             onApplyItemSelection={applyItemSelection}
+            onVersions={showVersions}
             onDownload={handleDownload}
             onDownloadFolder={handleDownloadFolder}
             onRenameFile={handleRenameFile}
@@ -689,9 +697,18 @@ export function VaultContentArea({
         </div>
       )}
 
+      {visitedSections.has('versions') && (
+        <div className={section === 'versions' ? 'flex min-h-0 flex-1' : 'hidden'}>
+          <VersionsScreen key={JSON.stringify([activeVaultChatId, navigation.versionPath])}
+            memory={navigation.versionMemory}
+            active={section === 'versions'} vault={vault} path={navigation.versionPath} expectedChatId={activeVaultChatId}
+            onClear={() => setSection('versions', { versionPath: null })} />
+        </div>
+      )}
+
       {/* 4. Duplicates View */}
-      {duplicatesActive && (
-        <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+      {(duplicatesActive || vaultView === 'duplicates') && (
+        <div className={duplicatesActive ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
           <DuplicatesScreen
             key={activeVaultChatId}
             history={vault.folderHistory}
@@ -711,7 +728,7 @@ export function VaultContentArea({
           className={
             section === 'gdrive'
               ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
-              : 'invisible absolute inset-0 pointer-events-none -z-10'
+              : 'hidden'
           }
         >
           <GDriveSyncScreen isActive={section === 'gdrive'} />
@@ -724,7 +741,7 @@ export function VaultContentArea({
           className={
             section === 'transfers'
               ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
-              : 'invisible absolute inset-0 pointer-events-none -z-10'
+              : 'hidden'
           }
         >
           <TransferScreen />
@@ -737,7 +754,7 @@ export function VaultContentArea({
           className={
             section === 'dashboard'
               ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
-              : 'invisible absolute inset-0 pointer-events-none -z-10'
+              : 'hidden'
           }
         >
           <DashboardScreen
@@ -753,7 +770,7 @@ export function VaultContentArea({
           className={
             section === 'settings'
               ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
-              : 'invisible absolute inset-0 pointer-events-none -z-10'
+              : 'hidden'
           }
         >
           <SettingsScreen
@@ -772,7 +789,7 @@ export function VaultContentArea({
           className={
             section === 'shared-vault'
               ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
-              : 'invisible absolute inset-0 pointer-events-none -z-10'
+              : 'hidden'
           }
         >
           {renderSharedVault()}

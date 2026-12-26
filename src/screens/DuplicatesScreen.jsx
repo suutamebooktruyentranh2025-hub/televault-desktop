@@ -149,6 +149,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
       const result_data = await vault_api?.scanDuplicates();
       if (!isCurrent()) return;
       if (!result_data?.ok) {
+        pendingRestore.current = null;
         set_group_list([]);
         set_summary_state({ groupCount: 0, fileCount: 0 });
         set_expanded_group_ids([]);
@@ -158,6 +159,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
       }
 
       const next_groups = result_data.groups || [];
+      if (!next_groups.length) pendingRestore.current = null;
       const restore = pendingRestore.current;
       set_group_list(next_groups);
       set_summary_state(result_data.summary || build_summary(next_groups));
@@ -171,6 +173,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
       }
     } catch (error_object) {
       if (!isCurrent()) return;
+      pendingRestore.current = null;
       set_group_list([]);
       set_summary_state({ groupCount: 0, fileCount: 0 });
       set_expanded_group_ids([]);
@@ -206,6 +209,17 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
       : restore.top;
     pendingRestore.current = null;
   }, [group_list, loading_state]);
+
+  // Switching to Trash or another owned vault unmounts the duplicates panel.
+  // Keep only controls and IDs. A fresh scan validates them on return.
+  useLayoutEffect(() => {
+    if (history.current()?.id !== 'duplicates' || pendingRestore.current) return;
+    history.remember({ duplicateState: {
+      query: search_query, foldersOnly, field: sort_field, direction: sort_direction,
+      expanded: expanded_group_ids, selected: selected_message_ids,
+      top: listRef.current?.scrollTop ?? 0,
+    } });
+  }, [history, search_query, foldersOnly, sort_field, sort_direction, expanded_group_ids, selected_message_ids]);
 
   function openFolderFromGroup(path, groupId) {
     const list = listRef.current;
@@ -608,7 +622,13 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
         </div>
       </section>
 
-      <section ref={listRef} className="gd-settings-group mt-3 mb-0 min-h-0 flex-1 overflow-auto">
+      <section ref={listRef} className="gd-settings-group mt-3 mb-0 min-h-0 flex-1 overflow-auto"
+        onScroll={event => {
+          const saved = history.current()?.duplicateState;
+          if (saved && !pendingRestore.current) {
+            history.remember({ duplicateState: { ...saved, top: event.currentTarget.scrollTop } });
+          }
+        }}>
         {error_text ? <p className="mb-3 text-sm text-red-500">{error_text}</p> : null}
         {resolving_group_id ? (
           <p className="mb-3 text-sm text-[var(--gd-text-secondary)]">{t('duplicatesResolving')}</p>

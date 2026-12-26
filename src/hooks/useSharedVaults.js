@@ -17,7 +17,7 @@ function readHiddenIds(accountId) {
   }
 }
 
-export function useSharedVaults(viewMode = 'list', accountId = null) {
+export function useSharedVaults(accountId = null) {
   const [vaults, setVaults] = useState([]);
   const [hiddenVaultIds, setHiddenVaultIds] = useState(() => readHiddenIds(accountId));
   const hiddenIdsRef = useRef(hiddenVaultIds);
@@ -53,7 +53,6 @@ export function useSharedVaults(viewMode = 'list', accountId = null) {
   const browser = useVault({
     enabled: Boolean(activeVault && api),
     sharedId: activeVaultId,
-    sharedViewMode: viewMode,
     rootLabel: activeVault?.title || 'Shared Vault',
   });
 
@@ -105,8 +104,7 @@ export function useSharedVaults(viewMode = 'list', accountId = null) {
 
   const openVault = useCallback((id) => {
     setActiveVaultId(id);
-    browser.goTo('/');
-  }, [browser.goTo]);
+  }, []);
 
   const hideVault = useCallback((id) => {
     const targetId = Number(id);
@@ -138,9 +136,8 @@ export function useSharedVaults(viewMode = 'list', accountId = null) {
     }
     updateHiddenIds((prev) => toggleHiddenSharedVaultId(prev, result.vault.chatId, false));
     setActiveVaultId(result.vault.chatId);
-    browser.goTo('/');
     return result;
-  }, [browser.goTo, updateHiddenIds]);
+  }, [updateHiddenIds]);
 
   return {
     ...browser,

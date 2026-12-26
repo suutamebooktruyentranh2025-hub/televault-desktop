@@ -5,6 +5,7 @@ import { useDialog } from '../context/DialogContext';
 import {
   IconAdd,
   IconChevronDown,
+  IconVersions,
   IconDashboard,
   IconDriveLogo,
   IconGDriveLogo,
@@ -298,6 +299,12 @@ export function DriveSidebar({
           icon={<IconTransfer className="h-5 w-5" />}
           label={t('taskSection')}
           onClick={() => onSectionChange('transfers')}
+        />
+        <NavItem
+          active={section === 'versions'}
+          icon={<IconVersions />}
+          label={t('versionsTitle')}
+          onClick={() => onSectionChange('versions')}
         />
         <NavItem
           active={section === 'vault' && isTrash}
