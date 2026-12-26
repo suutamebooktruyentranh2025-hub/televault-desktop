@@ -108,6 +108,27 @@ test('both sign-out paths can restart login in the same Electron process', async
     client.emit('update', { _: 'updateAuthorizationState', authorization_state: { _: 'authorizationStateReady' } });
   }
 
+  await t.test('switch, reset and sign-out exclude one another in both orders', async t => {
+    const dir = path.join(userDataPath, 'transitions');
+    const accounts = new AccountManager(dir);
+    accounts.addOrUpdateAccount('a', { name: 'A' });
+    accounts.addOrUpdateAccount('b', { name: 'B' });
+    const cleared = [];
+    t.mock.method(store, 'clear', ({ userId }) => cleared.push(userId));
+    const controller = registerSessionHandlers({ userDataPath: dir });
+    await controller.hydrate();
+    const reset = handlers.get('session:resetTelegramApi');
+    const switchToB = () => handlers.get('session:switchAccount')(null, 'b');
+    const logout = handlers.get('session:signOut');
+    await Promise.all([reset(), switchToB(), logout()]);
+    assert.equal(controller.getState().activeAccountId, 'a');
+    assert.ok(!new AccountManager(dir).getAccount('a').signedOut);
+    await Promise.all([switchToB(), reset(), logout()]);
+    assert.equal(controller.getState().activeAccountId, 'b');
+    await Promise.all([logout(), reset()]);
+    assert.deepEqual(cleared, ['a']);
+  });
+
   for (const method of ['signOut', 'signOutTelegram']) {
     await t.test(method + ' opens login and allows only explicitly selected, signed-in accounts', async () => {
       const dir = path.join(userDataPath, method);

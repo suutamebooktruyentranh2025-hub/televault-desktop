@@ -75,6 +75,10 @@ const scannerMethods = {
     if (this._disposed || this._pollTimer || this._pollIntervalMs <= 0) return;
     if (!this.auth.isConnected() || this.isPaused) return;
 
+    if (this._pathMaintenance) {
+      this._pollAfterMaintenance = true;
+      return;
+    }
     const requeued = this._requeueOrphanManifests();
     const isAutoSync = typeof this.isAutoSyncEnabled === 'function'
       ? this.isAutoSyncEnabled()
@@ -92,6 +96,7 @@ const scannerMethods = {
   },
 
   stopPolling() {
+    this._pollAfterMaintenance = false;
     if (this._pollTimer) {
       clearInterval(this._pollTimer);
       this._pollTimer = null;
@@ -267,8 +272,20 @@ const scannerMethods = {
 
   async scanNow(opts = {}) {
     const { forceIndex = false } = opts;
-    const pendingTarget = this.waitForSyncTarget?.() ?? this._syncTargetReady;
-    if (pendingTarget) await pendingTarget;
+    if (this._pathMaintenance || this._scanPending) {
+      throw new Error('Đang trong quá trình quét hoặc đồng bộ Google Drive.');
+    }
+    // Each wait owns its cancellation callback. An old wait must never release a newer scan.
+    let cancel;
+    const cancelled = new Promise(resolve => { cancel = resolve; });
+    this._scanPending = cancel;
+    try {
+      const pendingTarget = this.waitForSyncTarget?.() ?? this._syncTargetReady;
+      if (pendingTarget) await Promise.race([pendingTarget, cancelled]);
+      if (this._scanPending !== cancel) return;
+    } finally {
+      if (this._scanPending === cancel) this._scanPending = null;
+    }
     if (this._disposed) return;
     const captured_generation = this._lifecycleGeneration || 0;
     if (!this.auth.isConnected()) {
@@ -505,6 +522,7 @@ const scannerMethods = {
             scannedSubs.push(sub);
           } else {
             const f = this.db.gdriveCacheNodesGet(sub.driveId);
+            scannedSubs.push(sub);
             if (f && !f.trashed && !f.mimeType?.startsWith('application/vnd.google-apps.') && this._shouldSyncFile(f.name, f.drivePath || sub.drivePath)) {
               seenDriveFileIds.add(f.id);
               const manifest = this.db.gdriveManifestGet(sub.driveId);
@@ -554,7 +572,6 @@ const scannerMethods = {
                 if (typeof this.onChange === 'function') this.onChange();
               }
             }
-            scannedSubs.push(sub);
           }
           continue;
         }
@@ -798,6 +815,10 @@ const scannerMethods = {
   },
 
   abortScan() {
+    if (this._scanPending) {
+      this._scanPending();
+      this._scanPending = null;
+    }
     if (this._activeAbortController) {
       try {
         this._activeAbortController.abort();
@@ -817,7 +838,7 @@ const scannerMethods = {
   },
 
   async _runPollSync() {
-    if (this._disposed || this._syncInProgress || this.isPaused) return;
+    if (this._disposed || this._pathMaintenance || this._scanPending || this._syncInProgress || this.isPaused) return;
     if (!this.auth.isConnected()) return;
 
     const captured_generation = this._lifecycleGeneration || 0;

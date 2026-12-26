@@ -7,6 +7,7 @@ const { openIndexDb } = require('../../db/indexDb');
 const { getSharedGDriveDbPath } = require('../../gdrive/sharedGDriveStore');
 const {
   sanitizeDbCopyForSafeBackup,
+  copyDirectoryRecursiveAsync,
   createAppBackupArchive,
   restoreAppBackupArchive,
 } = require('../appBackup');
@@ -270,4 +271,31 @@ test('createAppBackupArchive emits monotonic staged progress for safe and sessio
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('copyDirectoryRecursiveAsync ignores transient ENOENT files removed mid-copy', async () => {
+  const temp_root = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-bak-enoent-'));
+  try {
+    const src = path.join(temp_root, 'src');
+    const dst = path.join(temp_root, 'dst');
+    fs.mkdirSync(src, { recursive: true });
+    const existing = path.join(src, 'keep.bin');
+    const vanished = path.join(src, 'vanished.tmp');
+    fs.writeFileSync(existing, 'hello');
+
+    await copyDirectoryRecursiveAsync(src, dst, null, [vanished, existing]);
+
+    assert.equal(fs.readFileSync(path.join(dst, 'keep.bin'), 'utf8'), 'hello');
+    assert.equal(fs.existsSync(path.join(dst, 'vanished.tmp')), false);
+  } finally {
+    fs.rmSync(temp_root, { recursive: true, force: true });
+  }
+});
+
+test('copy fails on destination ENOENT when the source still exists', async (t) => {
+  const dst = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-copy-'));
+  t.after(() => fs.rmSync(dst, { recursive: true, force: true }));
+  const error = Object.assign(new Error('destination disappeared'), { code: 'ENOENT' });
+  t.mock.method(fs.promises, 'copyFile', async () => { throw error; });
+  await assert.rejects(copyDirectoryRecursiveAsync(__dirname, dst, null, [__filename]), error);
 });

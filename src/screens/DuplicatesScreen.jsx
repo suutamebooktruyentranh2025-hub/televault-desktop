@@ -378,7 +378,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
     if (unique_ids.length === 0 || actions_busy || busy_ref.current) return;
 
     const message = unique_ids.length > 1
-      ? `${t('duplicatesDeleteConfirmBody')} (${unique_ids.length} file)`
+      ? t('duplicatesDeleteConfirmBodyMultiple', { count: unique_ids.length })
       : t('duplicatesDeleteConfirmBody');
 
     await confirm(message, {

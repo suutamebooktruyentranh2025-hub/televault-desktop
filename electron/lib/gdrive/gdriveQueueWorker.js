@@ -100,7 +100,7 @@ const queueWorkerMethods = {
       }
 
       // While scanning/indexing is in progress, do not claim or sync any files!
-      if (this.scanPhase) {
+      if (this.scanPhase || this._pathMaintenance) {
         try {
           await this._sleep(500, abort_controller.signal);
         } catch {
@@ -126,6 +126,8 @@ const queueWorkerMethods = {
         finishWorker();
         return;
       }
+      // Maintenance may have started during the flood wait.
+      if (this._pathMaintenance || this.scanPhase) continue;
       const next = db.gdriveSyncQueueClaimNext(workerId);
       if (!next) {
         if (this.status === 'syncing' && !this._syncInProgress) {
@@ -379,6 +381,7 @@ const queueWorkerMethods = {
   },
 
   async retryFile(driveFileId) {
+    if (this._pathMaintenance) return { ok: false, busy: true };
     const captured_generation = this._lifecycleGeneration || 0;
     const errors = this.db.gdriveSyncErrorsAll();
     const target = errors.find(err => err.driveFileId === driveFileId);
@@ -501,6 +504,7 @@ const queueWorkerMethods = {
   },
 
   startSync() {
+    if (this._pathMaintenance || this._scanPending) return { ok: false, busy: true };
     if (!this.auth?.isConnected?.()) {
       return { ok: false, error: 'Not connected to Google Drive' };
     }

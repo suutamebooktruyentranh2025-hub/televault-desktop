@@ -95,12 +95,18 @@ function planVaultPathAlignment(svc) {
     }
 
     if (!node) {
+      // Never substitute another Drive ID for a missing or ambiguous link.
+      if (manifestByPath.has(normFrom)) continue;
       const fileName = extractFileName(normFrom);
       const uniqueHit = cacheByNameSize.get(normalizeKey(fileName, entry.size));
       if (uniqueHit) node = uniqueHit;
     }
 
     if (!node) continue;
+
+    // A unique name and size cannot override evidence of different content.
+    const linked = manifest || db.gdriveManifestGet?.(node.id);
+    if (linked?.sha256 && entry.sha256 && linked.sha256 !== entry.sha256) continue;
 
     const { targetVaultPath } = resolveTargetVaultPath(node, enabledSubs, db);
     const normTo = String(targetVaultPath || '').normalize('NFC');
@@ -121,11 +127,21 @@ function planVaultPathAlignment(svc) {
       fromPath: entry.path,
       toPath: targetVaultPath,
       sha256: entry.sha256,
-      manifestDriveFileId: manifest?.driveFileId || null,
+      manifestDriveFileId: node.id,
+      manifestPath: linked?.vaultPath,
+      manifestSha: linked?.sha256,
     });
   }
 
   return { items, skippedDuplicates };
+}
+
+function readUnchangedManifest(db, item) {
+  const current = db.gdriveManifestGet?.(item.manifestDriveFileId);
+  if (current?.vaultPath !== item.manifestPath || current?.sha256 !== item.manifestSha) {
+    throw new Error('align_source_changed');
+  }
+  return current;
 }
 
 async function applyVaultPathAlignment(svc, plan, onProgress) {
@@ -142,19 +158,18 @@ async function applyVaultPathAlignment(svc, plan, onProgress) {
       break;
     }
     try {
-      const changed = await vault.renameFile(item.messageId, item.toPath);
+      readUnchangedManifest(db, item);
+      const changed = await vault.renameFile(item.messageId, item.toPath, {
+        vaultPath: item.fromPath, sha256: item.sha256,
+      });
       if (changed) {
-        completed += 1;
         if (svc.db !== db || svc._disposed) {
           lastError = 'align_source_changed';
           break;
         }
-        if (item.manifestDriveFileId && typeof db.gdriveManifestGet === 'function') {
-          const current = db.gdriveManifestGet(item.manifestDriveFileId);
-          if (current && typeof db.gdriveManifestUpsert === 'function') {
-            db.gdriveManifestUpsert({ ...current, vaultPath: item.toPath });
-          }
-        }
+        const current = readUnchangedManifest(db, item);
+        if (current) db.gdriveManifestUpsert({ ...current, vaultPath: item.toPath });
+        completed += 1;
       }
     } catch (err) {
       failed += 1;

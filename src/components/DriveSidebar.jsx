@@ -19,7 +19,6 @@ import {
   IconUploadFile,
   IconEye,
   IconEyeOff,
-  IconHelp,
 } from './DriveIcons';
 import { VaultAvatar } from './VaultAvatar';
 import { formatWaitTime } from '../utils/format';
@@ -45,7 +44,6 @@ export function DriveSidebar({
   onSwitchOwnedVault,
   onCreateOwnedVault,
   creatingOwnedVault = false,
-  onOpenVaultGuide,
   onRefreshVaults,
   sharedVaults = [],
   hiddenSharedVaults = [],
@@ -218,9 +216,9 @@ export function DriveSidebar({
                   label={t('navVault')}
                   onClick={() => (ownedVaults.length > 1 ? toggleMyVaultExpanded() : onNavigate('/'))}
                   ariaExpanded={ownedVaults.length > 1 ? myVaultExpanded : undefined}
-                  className="w-full pr-20"
+                  className="w-full pr-14"
                 />
-                {(onCreateOwnedVault || onOpenVaultGuide || onRefreshVaults) && (
+                {(onCreateOwnedVault || onRefreshVaults) && (
                   <div className="absolute right-2 flex items-center gap-0.5">
                     {onCreateOwnedVault && (
                       <TooltipButton
@@ -234,19 +232,6 @@ export function DriveSidebar({
                         }}
                       >
                         <IconAdd className="h-3.5 w-3.5" />
-                      </TooltipButton>
-                    )}
-                    {onOpenVaultGuide && (
-                      <TooltipButton
-                        type="button"
-                        className="rounded p-1 text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] cursor-pointer"
-                        tooltip={t('sharedVaultGuideTooltip')}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenVaultGuide();
-                        }}
-                      >
-                        <IconHelp className="h-3.5 w-3.5" />
                       </TooltipButton>
                     )}
                     {onRefreshVaults && (

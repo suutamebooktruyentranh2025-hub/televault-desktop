@@ -1,4 +1,6 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { useI18n } from './I18nContext';
+import { createDialogController } from './dialogController';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PromptDialog } from '../components/PromptDialog';
 
@@ -9,68 +11,16 @@ const DialogContext = createContext({
 });
 
 export function DialogProvider({ children }) {
+  const { t } = useI18n();
   const [state, setState] = useState(null);
   const [notices, setNotices] = useState([]);
-  const busyRef = useRef(false);
-
-  const prompt = useCallback((message, defaultValue = '') => {
-    return new Promise((resolve) => {
-      busyRef.current = false;
-      setState({ type: 'prompt', message, defaultValue, resolve });
-    });
-  }, []);
-
-  const confirm = useCallback((message, options = null) => {
-    return new Promise((resolve) => {
-      busyRef.current = false;
-      setState({
-        type: 'confirm',
-        message,
-        title: options?.title || null,
-        confirmLabel: options?.confirmLabel || null,
-        busyLabel: options?.busyLabel || null,
-        variant: options?.variant || 'danger',
-        icon: options?.icon || null,
-        onConfirm: typeof options?.onConfirm === 'function' ? options.onConfirm : null,
-        busy: false,
-        resolve,
-      });
-    });
-  }, []);
+  const [{ prompt, confirm }] = useState(() => createDialogController(setState, () => {
+    setNotices(current => [...current, { actionFailed: true }]);
+  }));
 
   const alert = useCallback((title, message) => {
     setNotices((current) => [...current, { title, message }]);
   }, []);
-
-  const close = useCallback((result) => {
-    busyRef.current = false;
-    setState((current) => {
-      current?.resolve(result);
-      return null;
-    });
-  }, []);
-
-  const handleConfirm = useCallback(async () => {
-    if (!state || state.type !== 'confirm') return;
-    if (!state.onConfirm) {
-      close(true);
-      return;
-    }
-    if (busyRef.current) return;
-    busyRef.current = true;
-    const action = state.onConfirm;
-    setState((current) => (current ? { ...current, busy: true } : current));
-    try {
-      await action();
-    } finally {
-      close(true);
-    }
-  }, [state, close]);
-
-  const handleCancel = useCallback(() => {
-    if (busyRef.current) return;
-    close(false);
-  }, [close]);
 
   const value = useMemo(() => ({ prompt, confirm, alert }), [prompt, confirm, alert]);
 
@@ -79,14 +29,16 @@ export function DialogProvider({ children }) {
       {children}
       {state?.type === 'prompt' && (
         <PromptDialog
+          key={state.id}
           message={state.message}
           defaultValue={state.defaultValue}
-          onSubmit={(value) => close(value)}
-          onCancel={() => close(null)}
+          onSubmit={state.submit}
+          onCancel={state.cancel}
         />
       )}
       {state?.type === 'confirm' && (
         <ConfirmDialog
+          key={state.id}
           title={state.title}
           message={state.message}
           confirmLabel={state.confirmLabel}
@@ -94,14 +46,14 @@ export function DialogProvider({ children }) {
           icon={state.icon}
           busy={state.busy}
           busyLabel={state.busyLabel}
-          onConfirm={() => void handleConfirm()}
-          onCancel={handleCancel}
+          onConfirm={state.submit}
+          onCancel={state.cancel}
         />
       )}
       {!state && notices.length > 0 && (
         <ConfirmDialog
-          title={notices[0].title}
-          message={notices[0].message}
+          title={notices[0].actionFailed ? t('errorGeneric') : notices[0].title}
+          message={notices[0].actionFailed ? t('dialogActionFailed') : notices[0].message}
           onConfirm={() => setNotices((current) => current.slice(1))}
         />
       )}

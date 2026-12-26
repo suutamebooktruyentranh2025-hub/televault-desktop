@@ -78,7 +78,7 @@ export function SearchResultsBody({
 
   useLayoutEffect(() => {
     if (!search || loading || !listRef.current) return;
-    const saved = history.current();
+    const saved = history?.current?.();
     listRef.current.scrollTop = saved?.search === search ? saved.top ?? 0 : 0;
   }, [history, search, loading]);
 
@@ -184,8 +184,8 @@ export function SearchResultsBody({
     <div
       ref={listRef}
       onScroll={event => {
-        if (search && history.current()?.search === search) {
-          history.remember({ top: event.currentTarget.scrollTop });
+        if (search && history?.current?.()?.search === search) {
+          history?.remember?.({ top: event.currentTarget.scrollTop });
         }
       }}
       className={`min-h-0 flex-1 overflow-auto ${viewMode === 'grid' ? '' : 'px-2 pb-4'} ${hasSelection ? 'gd-list-has-selection' : ''}`}>

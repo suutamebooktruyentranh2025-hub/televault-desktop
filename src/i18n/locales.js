@@ -388,6 +388,7 @@ export const vi = {
   dupSkip: 'Bỏ qua',
   dupMessage: 'File trùng đã có tại {path}',
   errorGeneric: 'Có lỗi xảy ra',
+  dialogActionFailed: 'Không thể hoàn tất thao tác. Vui lòng kiểm tra kết quả trước khi thử lại.',
   freeTrialExpiredTitle: 'Thời gian dùng thử đã hết',
   freeTrialExpiredBody:
     'Tài khoản dùng thử TeleVault của bạn đã hết hạn (quá 7 ngày kể từ ngày đăng ký) hoặc bạn đã sử dụng hết token miễn phí (100 lần upload).\n\nVui lòng nâng cấp gói TeleVault Member để tiếp tục sử dụng ứng dụng.',
@@ -687,6 +688,7 @@ export const vi = {
   duplicatesDeleteForever: 'Xóa vĩnh viễn trên Telegram',
   duplicatesDeleteConfirmTitle: 'Xóa vĩnh viễn trên Telegram?',
   duplicatesDeleteConfirmBody: 'Xóa hẳn file này khỏi Telegram (không đưa vào Rác). Không hoàn tác được.',
+  duplicatesDeleteConfirmBodyMultiple: 'Tệp sẽ bị xóa hẳn khỏi Telegram và không thể khôi phục ({count} tệp).',
   duplicatesDeleteConfirmOk: 'Xóa vĩnh viễn',
   duplicatesDeleting: 'Đang xóa trên Telegram…',
   duplicatesDeleteProgress: 'Đang xóa: {done}/{total} file ({percent}%)',
@@ -1635,6 +1637,7 @@ export const en = {
   dupSkip: 'Skip',
   dupMessage: 'Duplicate file exists at {path}',
   errorGeneric: 'Something went wrong',
+  dialogActionFailed: 'The action could not be completed. Check the result before trying again.',
   freeTrialExpiredTitle: 'Trial period has ended',
   freeTrialExpiredBody:
     'Your TeleVault free trial has expired (more than 7 days since registration) or you have used all your free tokens (100 uploads).\n\nPlease upgrade to a TeleVault Member plan to continue using the app.',
@@ -1932,6 +1935,7 @@ export const en = {
   duplicatesDeleteForever: 'Delete permanently on Telegram',
   duplicatesDeleteConfirmTitle: 'Delete permanently on Telegram?',
   duplicatesDeleteConfirmBody: 'Permanently delete this file from Telegram (not Trash). This cannot be undone.',
+  duplicatesDeleteConfirmBodyMultiple: 'Files will be permanently deleted from Telegram and cannot be restored ({count} files).',
   duplicatesDeleteConfirmOk: 'Delete forever',
   duplicatesDeleting: 'Deleting on Telegram…',
   duplicatesDeleteProgress: 'Deleting: {done}/{total} files ({percent}%)',

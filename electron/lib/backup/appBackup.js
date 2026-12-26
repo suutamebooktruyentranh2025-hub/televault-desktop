@@ -82,15 +82,25 @@ function collectFilesRecursive(rootDir, out = []) {
   return out;
 }
 
-async function copyDirectoryRecursiveAsync(sourceDir, destDir, onFileProgress) {
-  const files = collectFilesRecursive(sourceDir);
+async function copyDirectoryRecursiveAsync(sourceDir, destDir, onFileProgress, precollectedFiles = null) {
+  const files = precollectedFiles ?? collectFilesRecursive(sourceDir);
   await fs.promises.mkdir(destDir, { recursive: true });
   for (let i = 0; i < files.length; i += 1) {
     const srcFile = files[i];
     const rel = path.relative(sourceDir, srcFile);
     const destFile = path.join(destDir, rel);
     await fs.promises.mkdir(path.dirname(destFile), { recursive: true });
-    await fs.promises.copyFile(srcFile, destFile);
+    try {
+      await fs.promises.copyFile(srcFile, destFile);
+    } catch (err) {
+      // TDLib actively creates/removes transient files while running.
+      if (err?.code !== 'ENOENT') throw err;
+      const sourceGone = await fs.promises.stat(srcFile).then(
+        () => false,
+        (statError) => statError.code === 'ENOENT',
+      );
+      if (!sourceGone) throw err;
+    }
     onFileProgress?.({ completed: i + 1, total: files.length });
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -176,8 +186,8 @@ async function createAppBackupArchive(opts) {
       const api_source = path.join(opts.userDataPath, apiCredentialsFileName(opts.accountId));
       const hasTd = fs.existsSync(td_source);
       const hasApi = fs.existsSync(api_source);
-      const tdFilesCount = hasTd ? collectFilesRecursive(td_source).length : 0;
-      const totalSessionFiles = tdFilesCount + (hasApi ? 1 : 0);
+      const tdFiles = hasTd ? collectFilesRecursive(td_source) : [];
+      const totalSessionFiles = tdFiles.length + (hasApi ? 1 : 0);
 
       if (totalSessionFiles > 0) {
         emit('copying_sessions', 60, { completed: 0, total: totalSessionFiles });
@@ -192,6 +202,7 @@ async function createAppBackupArchive(opts) {
               total: totalSessionFiles,
             });
           },
+          tdFiles,
         );
       }
       if (hasApi) {
@@ -324,6 +335,7 @@ module.exports = {
   BACKUP_FORMAT,
   sanitizeDbCopyForSafeBackup,
   copyIndexDb,
+  copyDirectoryRecursiveAsync,
   createAppBackupArchive,
   restoreAppBackupArchive,
   apiCredentialsFileName,

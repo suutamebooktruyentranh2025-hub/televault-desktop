@@ -120,7 +120,7 @@ test('applyVaultPathAlignment calls vault.renameFile, updates manifest, and repo
   assert.deepEqual(renamed[0], {
     messageId: 77,
     newPath: '/GDrive/Ebooks/Book.cbz',
-    expected: undefined,
+    expected: { vaultPath: '/Others/Book.cbz', sha256: 'sha77' },
   });
   assert.equal(manifestById.get('f1').vaultPath, '/GDrive/Ebooks/Book.cbz');
   assert.deepEqual(progressEvents, [{ completed: 1, total: 1 }]);
@@ -146,7 +146,64 @@ test('applyVaultPathAlignment continues remaining files when one file fails to r
     return true;
   };
   const plan = planVaultPathAlignment(svc);
+  assert.equal(plan.items[0].manifestDriveFileId, 'f1');
+  assert.equal(plan.items[1].manifestDriveFileId, 'f2');
   const result = await applyVaultPathAlignment(svc, plan);
 
   assert.deepEqual(result, { completed: 1, total: 2, failed: 1, error: 'rename_target_exists' });
+});
+
+test('name and size fallback updates only compatible stale manifests', async () => {
+  for (const sha256 of ['same', 'different']) {
+    const { svc, manifestById } = makeFixture({
+      entries: [{ messageId: 1, path: '/Others/a', size: 20, sha256 }],
+      subs: [{ driveId: 's', isFolder: 1, enabled: 1, drivePath: 'Books', vaultPath: '/GDrive/Books/' }],
+      cacheNodes: [
+        { id: 's', name: 'Books', isFolder: 1, drivePath: '/Books/' },
+        { id: 'f', parentId: 's', name: 'a', size: 20, drivePath: '/Books/a' },
+      ],
+      manifests: [{ driveFileId: 'f', vaultPath: '/old/a', sha256: 'same' }],
+    });
+    const plan = planVaultPathAlignment(svc);
+    const result = await applyVaultPathAlignment(svc, plan);
+    assert.equal(result.completed, sha256 === 'same' ? 1 : 0);
+    assert.equal(manifestById.get('f').vaultPath, sha256 === 'same' ? '/GDrive/Books/a' : '/old/a');
+  }
+});
+
+function fallbackFixture(manifests) {
+  return makeFixture({
+    entries: [{ messageId: 1, path: '/Others/a', size: 20, sha256: 'aaa' }],
+    subs: [{ driveId: 's', isFolder: 1, enabled: 1, drivePath: 'Books', vaultPath: '/GDrive/Books/' }],
+    cacheNodes: [
+      { id: 's', name: 'Books', isFolder: 1, drivePath: '/Books/' },
+      { id: 'B', parentId: 's', name: 'a', size: 20, drivePath: '/Books/a' },
+    ],
+    manifests,
+  });
+}
+
+test('a missing linked node cannot borrow another Drive file’s target', () => {
+  const { svc } = fallbackFixture([
+    { driveFileId: 'A', vaultPath: '/Others/a', sha256: 'aaa' },
+    { driveFileId: 'B', vaultPath: '/GDrive/Books/a', sha256: 'bbb' },
+  ]);
+  assert.deepEqual(planVaultPathAlignment(svc).items, []);
+});
+
+test('alignment preserves a manifest changed before or during rename', async () => {
+  for (const before of [true, false]) {
+    const { svc, manifestById } = fallbackFixture([
+      { driveFileId: 'B', vaultPath: '/old/a', sha256: 'aaa' },
+    ]);
+    const plan = planVaultPathAlignment(svc);
+    const replace = () => manifestById.set('B', { driveFileId: 'B', vaultPath: '/other/a', sha256: 'bbb' });
+    if (before) replace();
+    let calls = 0;
+    svc.vault.renameFile = async () => { calls++; replace(); return true; };
+    const result = await applyVaultPathAlignment(svc, plan);
+    assert.equal(calls, before ? 0 : 1);
+    assert.equal(result.error, 'align_source_changed');
+    assert.equal(manifestById.get('B').vaultPath, '/other/a');
+  }
 });

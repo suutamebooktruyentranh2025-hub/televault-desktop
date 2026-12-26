@@ -49,7 +49,6 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   const { t, locale } = useI18n();
   const { prompt, confirm, alert } = useDialog();
   const { showToast } = useToast();
-  const [helpDialogSection, setHelpDialogSection] = useState(null);
   const [creatingOwnedVault, setCreatingOwnedVault] = useState(false);
   const creatingOwnedVaultRef = useRef(false);
   const [ownedVaults, setOwnedVaults] = useState([]);
@@ -794,10 +793,6 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           onSwitchOwnedVault={handleSwitchOwnedVault}
           onCreateOwnedVault={handleCreateOwnedVault}
           creatingOwnedVault={creatingOwnedVault}
-          onOpenVaultGuide={() => {
-            setHelpDialogSection('vault');
-            actions.setShowHelpDialog(true);
-          }}
           onRefreshVaults={sharedVaults.discover}
           sharedVaults={sharedVaults.visibleVaults}
           hiddenSharedVaults={sharedVaults.hiddenVaults}
@@ -834,7 +829,6 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             onSearchEdit={navigation.editSearch}
             showSearch={navigation.showSearch}
             helpAction={() => {
-              setHelpDialogSection(null);
               actions.setShowHelpDialog(true);
             }}
             leftContent={topBarLeftContent}
@@ -1048,9 +1042,8 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
 
       {actions.showHelpDialog && (
         <HelpDialog
-          section={helpDialogSection || (navigation.vaultView === 'duplicates' ? 'duplicates' : navigation.section)}
+          section={navigation.vaultView === 'duplicates' ? 'duplicates' : navigation.section}
           onClose={() => {
-            setHelpDialogSection(null);
             actions.setShowHelpDialog(false);
           }}
         />

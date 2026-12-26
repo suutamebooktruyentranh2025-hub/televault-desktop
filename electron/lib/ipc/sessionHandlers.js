@@ -46,6 +46,17 @@ function registerSessionHandlers(ctx) {
   });
   const botPoolStore = new BotPoolStore(ctx.userDataPath);
   let rotationInProgress = false;
+  let accountTransitionInProgress = false;
+
+  async function runAccountTransition(fn, onBusy = buildState) {
+    if (signingOut || accountTransitionInProgress) return onBusy();
+    accountTransitionInProgress = true;
+    try {
+      return await fn();
+    } finally {
+      accountTransitionInProgress = false;
+    }
+  }
 
   const botUploadPool = new BotUploadPool({
     store: botPoolStore,
@@ -76,11 +87,13 @@ function registerSessionHandlers(ctx) {
   }
 
   async function performSwitchAccount(accountId) {
-    if (signingOut || !canSwitchTo(accountManager.getAccount(accountId))) return false;
-    await runLifecycle(() => stopBackgroundServices());
-    await telegram.shutdown();
-    if (!accountManager.setActiveAccount(accountId)) return false;
-    return startSelectedAccount();
+    return runAccountTransition(async () => {
+      if (!canSwitchTo(accountManager.getAccount(accountId))) return false;
+      await runLifecycle(() => stopBackgroundServices());
+      await telegram.shutdown();
+      if (!accountManager.setActiveAccount(accountId)) return false;
+      return startSelectedAccount();
+    }, () => false);
   }
 
   async function startSelectedAccount() {
@@ -101,6 +114,7 @@ function registerSessionHandlers(ctx) {
   async function triggerAccountRotation({ reason = 'manual', markCurrentCooldown = false } = {}) {
     if (signingOut) return { ok: false, reason: 'signing_out' };
     if (rotationInProgress) return { ok: false, reason: 'rotation_in_progress' };
+    if (accountTransitionInProgress) return { ok: false, reason: 'account_transition' };
     const activeId = accountManager.getActiveAccountId();
     const targetChatId = getActiveSharedTargetChatId();
     if (!targetChatId) return { ok: false, reason: 'no_shared_target' };
@@ -597,7 +611,7 @@ function registerSessionHandlers(ctx) {
 
   function signOut(fromSettings) {
     if (!signingOut) {
-      signingOut = signOutCurrent(fromSettings).finally(() => { signingOut = null; });
+      signingOut = runAccountTransition(() => signOutCurrent(fromSettings)).finally(() => { signingOut = null; });
     }
     return signingOut;
   }
@@ -658,7 +672,7 @@ function registerSessionHandlers(ctx) {
     return buildState();
   });
 
-  ipcMain.handle('session:addAccount', async () => {
+  ipcMain.handle('session:addAccount', async () => runAccountTransition(async () => {
     await runLifecycle(() => stopBackgroundServices());
     await telegram.shutdown();
     accountManager.beginAccountAddition();
@@ -668,9 +682,9 @@ function registerSessionHandlers(ctx) {
     authError = null;
     await recomputePhase();
     return buildState();
-  });
+  }));
 
-  ipcMain.handle('session:cancelAddAccount', async (_evt, draftId) => {
+  ipcMain.handle('session:cancelAddAccount', async (_evt, draftId) => runAccountTransition(async () => {
     const draft = accountManager.getAccount(accountManager.getActiveAccountId());
     const previousId = draft?.previousAccountId;
     if (!previousId || draft.id !== draftId || !accountManager.getAccount(previousId) ||
@@ -686,9 +700,9 @@ function registerSessionHandlers(ctx) {
     }
     await startSelectedAccount();
     return buildState();
-  });
+  }));
 
-  ipcMain.handle('session:resetTelegramApi', async () => {
+  ipcMain.handle('session:resetTelegramApi', async () => runAccountTransition(async () => {
     await runLifecycle(() => stopBackgroundServices());
     const activeId = accountManager.getActiveAccountId();
     if (activeId) {
@@ -700,7 +714,7 @@ function registerSessionHandlers(ctx) {
     authError = null;
     await recomputePhase();
     return buildState();
-  });
+  }));
 
   ipcMain.handle('backup:export', async (_evt, { includeSessions = false } = {}) => {
     const { app, dialog, BrowserWindow } = require('electron');
@@ -752,7 +766,9 @@ function registerSessionHandlers(ctx) {
     } catch (e) {
       return { ok: false, error: String(e.message || e) };
     } finally {
-      driveService?.startPolling().catch((err) => console.error('[gdrive startPolling failed]', err));
+      if (driveService && driveService === gdriveSyncService && !driveService._disposed) {
+        driveService.startPolling().catch((err) => console.error('[gdrive startPolling failed]', err));
+      }
     }
   });
 
