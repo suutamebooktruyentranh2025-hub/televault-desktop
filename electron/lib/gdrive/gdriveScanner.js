@@ -11,6 +11,47 @@ const { applyChangesToCache, isTokenExpiredError } = require('./gdriveCacheDelta
 const { isAuthError, FRIENDLY_AUTH_ERROR_MSG } = require('./gdriveFloodController');
 const { isMacOSMetadata } = require('./fileFilters');
 
+/**
+ * Finds queued (non-running) sync queue entries belonging to scanned subscriptions
+ * whose driveFileId was not seen in the latest Google Drive scan.
+ *
+ * @param {object} params
+ * @param {Array<object>} params.queuedItems
+ * @param {Array<object>} params.scannedSubs
+ * @param {Set<string>} params.seenDriveFileIds
+ * @returns {string[]}
+ */
+function findStaleQueuedDriveFileIds({ queuedItems = [], scannedSubs = [], seenDriveFileIds = new Set() }) {
+  if (!Array.isArray(queuedItems) || !Array.isArray(scannedSubs) || scannedSubs.length === 0) {
+    return [];
+  }
+  const normalizedSubs = scannedSubs.map((sub) => {
+    const rawVaultPath = nfcPath(sub?.vaultPath || '');
+    const isFolder = Boolean(sub?.isFolder);
+    const prefix = isFolder && rawVaultPath && !rawVaultPath.endsWith('/')
+      ? `${rawVaultPath}/`
+      : rawVaultPath;
+    return { isFolder, prefix };
+  }).filter((sub) => Boolean(sub.prefix));
+
+  if (normalizedSubs.length === 0) return [];
+
+  const staleIds = [];
+  for (const item of queuedItems) {
+    if (!item || item.status !== 'queued' || !item.driveFileId) continue;
+    if (seenDriveFileIds.has(item.driveFileId)) continue;
+    const itemVaultPath = nfcPath(item.vaultPath || '');
+    if (!itemVaultPath) continue;
+    const inScannedSub = normalizedSubs.some((sub) => (
+      sub.isFolder ? itemVaultPath.startsWith(sub.prefix) : itemVaultPath === sub.prefix
+    ));
+    if (inScannedSub) {
+      staleIds.push(item.driveFileId);
+    }
+  }
+  return staleIds;
+}
+
 const scannerMethods = {
   setPollInterval(ms) {
     this._pollIntervalMs = ms;
@@ -377,6 +418,8 @@ const scannerMethods = {
         throw new Error('Index Vault đích không khả dụng.');
       }
       const vaultLookup = buildVaultLookupIndex(scanVaultEntries);
+      const seenDriveFileIds = new Set();
+      const scannedSubs = [];
 
       for (const sub of subs) {
         if (isMacOSMetadata(sub.drivePath?.replace(/\/$/, ''))) continue;
@@ -398,6 +441,7 @@ const scannerMethods = {
               }
               if (f.mimeType && f.mimeType.startsWith('application/vnd.google-apps.')) continue;
               if (!this._shouldSyncFile(f.name, f.drivePath)) continue;
+              seenDriveFileIds.add(f.id);
 
               const relativePath = f.drivePath.startsWith(subDrivePath)
                 ? f.drivePath.slice(subDrivePath.length)
@@ -458,9 +502,11 @@ const scannerMethods = {
             }
             this.pendingCount = this.db.gdriveSyncQueueCount();
             if (typeof this.onChange === 'function') this.onChange();
+            scannedSubs.push(sub);
           } else {
             const f = this.db.gdriveCacheNodesGet(sub.driveId);
             if (f && !f.trashed && !f.mimeType?.startsWith('application/vnd.google-apps.') && this._shouldSyncFile(f.name, f.drivePath || sub.drivePath)) {
+              seenDriveFileIds.add(f.id);
               const manifest = this.db.gdriveManifestGet(sub.driveId);
               if (!manifest) {
                 const match = vaultLookup.findMatch({
@@ -508,6 +554,7 @@ const scannerMethods = {
                 if (typeof this.onChange === 'function') this.onChange();
               }
             }
+            scannedSubs.push(sub);
           }
           continue;
         }
@@ -524,6 +571,7 @@ const scannerMethods = {
             onFile: (f) => {
               if (!this._isLifecycleCurrent(captured_generation)) return;
               if (!this._shouldSyncFile(f.name, f.drivePath)) return;
+              seenDriveFileIds.add(f.id);
               const manifest = this.db.gdriveManifestGet(f.id);
               const target_path = `${sub.vaultPath}${f.drivePath}`;
 
@@ -576,12 +624,21 @@ const scannerMethods = {
           });
           if (!this._isLifecycleCurrent(captured_generation)) return;
           this._folderIdCache.set(sub.driveId, new Set([sub.driveId, ...visited_ids]));
+          scannedSubs.push(sub);
         } else {
           try {
             const file = await this.api.getFile(sub.driveId);
             if (!this._isLifecycleCurrent(captured_generation)) return;
-            if (!file || file.trashed || file.mimeType?.startsWith('application/vnd.google-apps.')) continue;
-            if (!this._shouldSyncFile(file.name, sub.drivePath)) continue;
+            if (!file || file.trashed || file.mimeType?.startsWith('application/vnd.google-apps.')) {
+              scannedSubs.push(sub);
+              continue;
+            }
+            if (!this._shouldSyncFile(file.name, sub.drivePath)) {
+              scannedSubs.push(sub);
+              continue;
+            }
+            seenDriveFileIds.add(file.id);
+            scannedSubs.push(sub);
             const manifest = this.db.gdriveManifestGet(sub.driveId);
 
             if (!manifest) {
@@ -634,6 +691,23 @@ const scannerMethods = {
             if (isAuthError(e)) throw e;
             console.warn(`[GDriveSyncService] Failed to get file ${sub.driveId}:`, e.message);
           }
+        }
+      }
+
+      if (scannedSubs.length > 0 && typeof this.db?.gdriveSyncQueueGetAll === 'function') {
+        const staleIds = findStaleQueuedDriveFileIds({
+          queuedItems: this.db.gdriveSyncQueueGetAll(),
+          scannedSubs,
+          seenDriveFileIds,
+        });
+        if (staleIds.length > 0) {
+          if (typeof this.db.gdriveSyncQueueRemoveBatch === 'function') {
+            this.db.gdriveSyncQueueRemoveBatch(staleIds);
+          } else if (typeof this.db.gdriveSyncQueueRemove === 'function') {
+            for (const id of staleIds) this.db.gdriveSyncQueueRemove(id);
+          }
+          this.pendingCount = typeof this.db.gdriveSyncQueueCount === 'function' ? this.db.gdriveSyncQueueCount() : 0;
+          if (typeof this.onChange === 'function') this.onChange();
         }
       }
 
@@ -1040,4 +1114,4 @@ const scannerMethods = {
   },
 };
 
-module.exports = { scannerMethods };
+module.exports = { scannerMethods, findStaleQueuedDriveFileIds };

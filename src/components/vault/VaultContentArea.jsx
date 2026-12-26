@@ -147,12 +147,7 @@ export function VaultContentArea({
       vault.goTo(explicitPath);
     } else {
       const base = vault.currentFolder.endsWith('/') ? vault.currentFolder : `${vault.currentFolder}/`;
-      const parts = base.split('/').filter(Boolean);
-      if (parts.length > 0 && parts[parts.length - 1] === name) {
-        vault.goTo(base);
-      } else {
-        vault.goTo(`${base}${name}/`);
-      }
+      vault.goTo(`${base}${name}/`);
     }
   }
 
@@ -347,12 +342,7 @@ export function VaultContentArea({
               sharedVaults.goTo(explicitPath);
             } else {
               const base = sharedVaults.currentFolder.endsWith('/') ? sharedVaults.currentFolder : `${sharedVaults.currentFolder}/`;
-              const parts = base.split('/').filter(Boolean);
-              if (parts.length > 0 && parts[parts.length - 1] === f) {
-                sharedVaults.goTo(base);
-              } else {
-                sharedVaults.goTo(`${base}${f}/`);
-              }
+              sharedVaults.goTo(`${base}${f}/`);
             }
           }}
           onToggleSort={sharedVaults.toggleSort}
@@ -538,6 +528,7 @@ export function VaultContentArea({
             }
             if (duplicatesActive || isSearching) {
               setSection('vault');
+              setVaultView?.('files');
               tagFilter?.clearTags?.();
             }
             if (isSearching || entry.searchDraft !== navigation.searchDraft) {
@@ -669,13 +660,27 @@ export function VaultContentArea({
             onPrevious={searchPrevious}
             onNext={searchNext}
             selectedIds={selectedIds}
+            selectedFolders={selectedFolders}
             onToggleSelect={toggleSelect}
+            onToggleFolderSelect={(name, explicitPath) => {
+              const folderPath = explicitPath || `${vault.currentFolder}${name}/`;
+              applyItemSelection(
+                `folder:${folderPath}`,
+                { additive: true, range: false },
+                navigation.searchFolders.map((folder) => `folder:${folder.path}`),
+              );
+            }}
             onOpenFile={handleOpenFile}
             onApplyItemSelection={applyItemSelection}
             onDownload={handleDownload}
+            onDownloadFolder={handleDownloadFolder}
             onRenameFile={handleRenameFile}
+            onRenameFolder={handleRenameFolder}
             onMoveFile={handleMoveFile}
+            onMoveFolder={handleMoveFolder}
+            onFolderTags={handleFolderTags}
             onTrashFile={handleTrashFile}
+            onTrashFolder={handleTrashFolder}
             onSaveAs={handleSaveAs}
             onPreview={(file) => setPreviewFile(file)}
             viewMode={vault.viewMode}
@@ -692,6 +697,7 @@ export function VaultContentArea({
             history={vault.folderHistory}
             onOpenFolder={path => {
               setSection('vault');
+              setVaultView?.('files');
               navigation.clearSearch();
               openFolder(null, path);
             }}

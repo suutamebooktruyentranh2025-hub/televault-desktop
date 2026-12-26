@@ -3,7 +3,7 @@
  * - Replaces backslashes with forward slashes
  * - Collapses consecutive slashes
  * - Ensures leading and trailing slashes
- * - Deduplicates consecutive identical segments (e.g. /a/b/b/ -> /a/b/)
+ * - Preserves legitimate consecutive identical folder names (e.g. /a/b/b/)
  *
  * @param {string} path
  * @returns {string}
@@ -14,12 +14,5 @@ export function sanitizeFolderPath(path) {
   const segments = normalized.split('/').filter(Boolean);
   if (segments.length === 0) return '/';
 
-  const deduplicated = [];
-  for (let i = 0; i < segments.length; i++) {
-    if (i === 0 || segments[i] !== segments[i - 1]) {
-      deduplicated.push(segments[i]);
-    }
-  }
-
-  return `/${deduplicated.join('/')}/`;
+  return `/${segments.join('/')}/`;
 }

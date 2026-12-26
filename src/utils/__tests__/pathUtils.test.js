@@ -16,12 +16,11 @@ test('sanitizeFolderPath: normalizes leading/trailing slashes and double slashes
   assert.equal(sanitizeFolderPath('//GDrive///Folder///'), '/GDrive/Folder/');
 });
 
-test('sanitizeFolderPath: collapses consecutive duplicate path segments', () => {
-  assert.equal(sanitizeFolderPath('/GDrive/GDrive/'), '/GDrive/');
-  assert.equal(sanitizeFolderPath('/GDrive/GDrive/GDrive/GDrive/'), '/GDrive/');
+test('sanitizeFolderPath: preserves consecutive identical path segments', () => {
+  assert.equal(sanitizeFolderPath('/GDrive/GDrive/'), '/GDrive/GDrive/');
   assert.equal(
-    sanitizeFolderPath('/GDrive/Danh sách 2024/Danh sách truyện 2024/Naruto/Naruto (CBZ)/Naruto (CBZ)/'),
-    '/GDrive/Danh sách 2024/Danh sách truyện 2024/Naruto/Naruto (CBZ)/'
+    sanitizeFolderPath('/GDrive/Danh sách truyện 2026/Lão Senpai phiền phức của tôi/Lão Senpai phiền phức của tôi (CBZ)/Lão Senpai phiền phức của tôi (CBZ)/'),
+    '/GDrive/Danh sách truyện 2026/Lão Senpai phiền phức của tôi/Lão Senpai phiền phức của tôi (CBZ)/Lão Senpai phiền phức của tôi (CBZ)/'
   );
 });
 

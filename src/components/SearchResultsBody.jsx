@@ -6,6 +6,7 @@ import { ContextMenu } from './ContextMenu';
 import { TooltipButton } from './TooltipButton';
 import { useCoverThumbnail } from '../hooks/useCoverThumbnail';
 import { applyConditionalTruncationTitle, isPreviewableImageName } from '../utils/coverUrl';
+import { buildSearchFolderMenuItems } from '../utils/folderSearchActions';
 import {
   fileTypeIcon,
   IconFolder,
@@ -14,10 +15,20 @@ import {
   IconMoveTo,
   IconTrash,
   IconOpen,
+  IconLabel,
   IconPreview,
   IconSaveAs,
   IconMoreVert,
 } from './DriveIcons';
+
+const FOLDER_MENU_ICONS = {
+  open: <IconOpen className="h-5 w-5" />,
+  download: <IconDownload className="h-5 w-5" />,
+  rename: <IconRename className="h-5 w-5" />,
+  move: <IconMoveTo className="h-5 w-5" />,
+  tags: <IconLabel className="h-5 w-5" />,
+  trash: <IconTrash className="h-5 w-5" />,
+};
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']);
 
@@ -42,13 +53,20 @@ export function SearchResultsBody({
   onPrevious,
   onNext,
   selectedIds,
+  selectedFolders = null,
   onToggleSelect,
+  onToggleFolderSelect,
   onOpenFile,
   onApplyItemSelection,
   onDownload,
+  onDownloadFolder,
   onRenameFile,
+  onRenameFolder,
   onMoveFile,
+  onMoveFolder,
+  onFolderTags,
   onTrashFile,
+  onTrashFolder,
   onSaveAs,
   onPreview,
   viewMode = 'list',
@@ -80,7 +98,10 @@ export function SearchResultsBody({
     );
   }
 
-  const orderedKeys = files.map((file) => `file:${file.messageId}`);
+  const orderedKeys = folders.length > 0
+    ? folders.map((folder) => `folder:${folder.path}`)
+    : files.map((file) => `file:${file.messageId}`);
+  const hasSelection = (selectedIds?.size || 0) + (selectedFolders?.size || 0) > 0;
 
   function handleItemMouseDown(e) {
     if (e.shiftKey || e.ctrlKey || e.metaKey) {
@@ -132,6 +153,27 @@ export function SearchResultsBody({
     openMenu(setMenu, e, items, anchor);
   }
 
+  function showFolderMenu(e, name, path, anchor = null) {
+    e.preventDefault();
+    e.stopPropagation();
+    const items = buildSearchFolderMenuItems({
+      name,
+      path,
+      t,
+      onOpenFolder,
+      onDownloadFolder,
+      onRenameFolder,
+      onMoveFolder,
+      onFolderTags,
+      onTrashFolder,
+    }).map((item) => ({
+      ...item,
+      icon: FOLDER_MENU_ICONS[item.id] || null,
+    }));
+    if (items.length === 0) return;
+    openMenu(setMenu, e, items, anchor);
+  }
+
   function handleOpenFolder(file) {
     const vaultDir = file.path.substring(0, file.path.lastIndexOf('/'));
     if (onOpenFolder) onOpenFolder(vaultDir + '/');
@@ -146,29 +188,144 @@ export function SearchResultsBody({
           history.remember({ top: event.currentTarget.scrollTop });
         }
       }}
-      className={`min-h-0 flex-1 overflow-auto ${viewMode === 'grid' ? '' : 'px-2 pb-4'} ${selectedIds.size > 0 ? 'gd-list-has-selection' : ''}`}>
+      className={`min-h-0 flex-1 overflow-auto ${viewMode === 'grid' ? '' : 'px-2 pb-4'} ${hasSelection ? 'gd-list-has-selection' : ''}`}>
       {folders.length > 0 ? (
-        <div className={viewMode === 'grid' ? 'gd-grid px-6 pt-4 pb-6' : 'py-2'}>
-          {folders.map(({ name, path }) => (
-            <button
-              key={path}
-              type="button"
-              data-folder-result={path}
-              onClick={() => onOpenFolder(path)}
-              className={`flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left hover:bg-[var(--gd-hover)] focus-visible:outline-[var(--gd-primary)] ${
-                viewMode === 'grid'
-                  ? 'rounded-xl bg-[var(--gd-grid-card)]'
-                  : 'border-b border-[var(--gd-border)]'
-              }`}
-            >
-              <IconFolder className="h-6 w-6 shrink-0" />
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-medium text-[var(--gd-text)]" onMouseEnter={e => applyConditionalTruncationTitle(e, name)}>{name}</span>
-                <span className="block truncate text-xs text-[var(--gd-text-secondary)]" onMouseEnter={e => applyConditionalTruncationTitle(e, path)}>{path}</span>
-              </span>
-            </button>
-          ))}
-        </div>
+        viewMode === 'grid' ? (
+          <div className="gd-grid px-6 pt-4 pb-6">
+            {folders.map(({ name, path }) => {
+              const selected = Boolean(selectedFolders?.has(path));
+              return (
+                <div
+                  key={path}
+                  role="button"
+                  tabIndex={0}
+                  data-folder-result={path}
+                  className={`flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                    selected
+                      ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)]'
+                      : 'bg-[var(--gd-grid-card)] hover:bg-[var(--gd-hover)]'
+                  }`}
+                  onMouseDown={handleItemMouseDown}
+                  onClick={(e) => handleItemClick(e, `folder:${path}`)}
+                  onDoubleClick={() => onOpenFolder?.(path)}
+                  onContextMenu={(e) => showFolderMenu(e, name, path)}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      onOpenFolder?.(path);
+                    } else if (e.key === ' ') {
+                      e.preventDefault();
+                      handleItemClick(e, `folder:${path}`);
+                    }
+                  }}
+                >
+                  <IconFolder className="h-6 w-6 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={`block truncate text-sm font-medium ${selected ? 'text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
+                      onMouseEnter={(e) => applyConditionalTruncationTitle(e, name)}
+                    >
+                      {name}
+                    </span>
+                    <span
+                      className="block truncate text-xs text-[var(--gd-text-secondary)]"
+                      onMouseEnter={(e) => applyConditionalTruncationTitle(e, path)}
+                    >
+                      {path}
+                    </span>
+                  </span>
+                  <TooltipButton
+                    type="button"
+                    tooltip={t('moreActions')}
+                    className="gd-grid-menu shrink-0"
+                    aria-label={t('moreActions')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      showFolderMenu(e, name, path, e.currentTarget);
+                    }}
+                  >
+                    <IconMoreVert className="h-5 w-5" />
+                  </TooltipButton>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <table className="w-full table-fixed border-collapse text-sm">
+            <thead>
+              <tr className="bg-[var(--gd-surface-elevated)] text-left text-xs font-medium text-[var(--gd-text-secondary)]">
+                <th className="w-12 px-3 py-2" />
+                <th className="px-3 py-2">{t('colName')}</th>
+                <th className="w-48 px-2 py-2" aria-hidden />
+              </tr>
+            </thead>
+            <tbody>
+              {folders.map(({ name, path }) => {
+                const selected = Boolean(selectedFolders?.has(path));
+                return (
+                  <tr
+                    key={path}
+                    tabIndex={0}
+                    data-folder-result={path}
+                    className={`gd-row cursor-pointer border-b border-[var(--gd-border)] ${selected ? 'selected' : ''}`}
+                    onMouseDown={handleItemMouseDown}
+                    onClick={(e) => handleItemClick(e, `folder:${path}`)}
+                    onDoubleClick={() => onOpenFolder?.(path)}
+                    onContextMenu={(e) => showFolderMenu(e, name, path)}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        onOpenFolder?.(path);
+                      } else if (e.key === ' ') {
+                        e.preventDefault();
+                        handleItemClick(e, `folder:${path}`);
+                      }
+                    }}
+                  >
+                    <td className="w-12 px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        className="gd-row-checkbox"
+                        checked={selected}
+                        onChange={() => onToggleFolderSelect?.(name, path)}
+                      />
+                    </td>
+                    <td className="px-3 py-2.5 min-w-0">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <IconFolder className="h-6 w-6 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className="truncate text-sm font-medium text-[var(--gd-text)]"
+                            onMouseEnter={(e) => applyConditionalTruncationTitle(e, name)}
+                          >
+                            {name}
+                          </div>
+                          <div
+                            className="truncate text-xs text-[var(--gd-text-secondary)]"
+                            onMouseEnter={(e) => applyConditionalTruncationTitle(e, path)}
+                          >
+                            {path}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="w-48 px-2 py-2" onClick={(e) => e.stopPropagation()}>
+                      <RowQuickActions
+                        onOpenFolder={() => onOpenFolder?.(path)}
+                        onDownload={onDownloadFolder ? () => onDownloadFolder(name, path) : undefined}
+                        onRename={onRenameFolder ? () => onRenameFolder(name, path) : undefined}
+                        onMore={(e) => showFolderMenu(e, name, path, e.currentTarget)}
+                        showDownload={Boolean(onDownloadFolder)}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )
       ) : viewMode === 'grid' ? (
         <div className="gd-grid px-6 pt-4 pb-6">
           {files.map((file) => (
