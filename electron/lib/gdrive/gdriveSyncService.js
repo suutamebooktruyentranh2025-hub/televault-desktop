@@ -684,6 +684,7 @@ class GDriveSyncService {
       }
     }
     if (removed > 0) {
+      this._downloadGate?.notifyChange();
       console.log(`[GDriveSyncService] Purged ${removed} ignored items from sync queue`);
       if (typeof this.db?.gdriveSyncQueueCount === 'function') {
         this.pendingCount = this.db.gdriveSyncQueueCount();
@@ -907,6 +908,7 @@ class GDriveSyncService {
       } else {
         applyAll();
       }
+      this._downloadGate?.notifyChange();
       if (typeof this.db?.gdriveManifestAll === 'function') {
         this.syncedCount = this.db.gdriveManifestAll().length;
       } else {

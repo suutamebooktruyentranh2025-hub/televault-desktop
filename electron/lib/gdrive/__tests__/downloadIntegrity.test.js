@@ -144,3 +144,35 @@ test('_syncFile does not upload when download integrity check fails', async () =
   assert.equal(recorded_errors.length, 1);
   assert.match(recorded_errors[0].errorMessage, /size mismatch/i);
 });
+
+test('verifyDownloadedFile populates both md5 and sha256 in resultHolder in one pass', async () => {
+  const content = Buffer.from('single-pass-hash-payload');
+  const { tempDir, tempPath } = createTempFile(content);
+  const expectedMd5 = crypto.createHash('md5').update(content).digest('hex');
+  const expectedSha256 = crypto.createHash('sha256').update(content).digest('hex');
+  const resultHolder = {};
+
+  try {
+    const actualSize = await verifyDownloadedFile({
+      filePath: tempPath,
+      expectedSize: content.length,
+      expectedMd5,
+      resultHolder,
+    });
+    assert.equal(actualSize, content.length);
+    assert.equal(resultHolder.md5, expectedMd5);
+    assert.equal(resultHolder.sha256, expectedSha256);
+
+    const noMd5Holder = {};
+    const actualSize2 = await verifyDownloadedFile({
+      filePath: tempPath,
+      expectedSize: content.length,
+      expectedMd5: null,
+      resultHolder: noMd5Holder,
+    });
+    assert.equal(actualSize2, content.length);
+    assert.equal(noMd5Holder.sha256, expectedSha256);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

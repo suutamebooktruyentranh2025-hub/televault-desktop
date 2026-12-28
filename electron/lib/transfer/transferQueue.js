@@ -250,6 +250,7 @@ class TransferQueue {
 
   /** @param {TransferTask} task */
   async _execute(task) {
+    const isBotPoolTask = Boolean(task.metadata?.preferBotPool);
     task.status = 'running';
     this._notify(task);
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
@@ -260,14 +261,14 @@ class TransferQueue {
           task.speedTracker.reset();
           task.abortController = new AbortController();
         }
-        if (task.kind === 'upload' && this.uploadGate && !task.metadata?.preferBotPool) {
+        if (task.kind === 'upload' && this.uploadGate && !isBotPoolTask) {
           await this.uploadGate.wait(task.abortController.signal);
         }
         task.error = null;
         let slowReportedForAttempt = false;
         await task.run((f) => {
           task._report(f);
-          if (task.kind === 'upload' && this.healthMonitor) {
+          if (task.kind === 'upload' && this.healthMonitor && !isBotPoolTask) {
             const snap = task.speedTracker.getSnapshot();
             this.healthMonitor.recordProgress({
               totalBytes: task.totalBytes || 0,
@@ -285,7 +286,7 @@ class TransferQueue {
         if (task.status === 'cancelled') return;
         task.status = 'done';
         task.phase = 'done';
-        if (task.kind === 'upload') {
+        if (task.kind === 'upload' && !isBotPoolTask) {
           this.healthMonitor?.recordSuccess({ bytes: task.totalBytes || 0 });
           this.onUploadSuccess?.({ bytes: task.totalBytes || 0, task });
           const effectivePacingMs = this.healthMonitor
@@ -301,21 +302,21 @@ class TransferQueue {
         task.error = e;
         const floodWaitSec = parseFloodWaitSeconds(e);
         const isStall = Boolean(e?.isUploadStall) || /Upload stalled/i.test(String(e?.message || ''));
-        if (task.kind === 'upload' && floodWaitSec != null) {
+        if (task.kind === 'upload' && !isBotPoolTask && floodWaitSec != null) {
           this.healthMonitor?.recordFloodWait({ waitSec: floodWaitSec });
           this.onThrottleDetected?.({ reason: 'flood', waitSec: floodWaitSec, task, error: e });
-        } else if (task.kind === 'upload' && isStall) {
+        } else if (task.kind === 'upload' && !isBotPoolTask && isStall) {
           const cooldownMs = this.healthMonitor?.recordStall() ?? 0;
           if (cooldownMs > 0 && this.uploadGate) {
             this.uploadGate.defer(Math.ceil(cooldownMs / 1000));
           }
           this.onThrottleDetected?.({ reason: 'stall', cooldownMs, task, error: e });
         }
-        const gated = floodWaitSec != null && this.uploadGate;
+        const gated = !isBotPoolTask && floodWaitSec != null && this.uploadGate;
         if (gated) this.uploadGate.defer(floodWaitSec);
         if (attempt === this.maxAttempts || (gated && floodWaitSec > 60)) {
           task.status = 'failed';
-          if (floodWaitSec != null) {
+          if (floodWaitSec != null && !isBotPoolTask) {
             this.pausedForFlood = true;
             if (gated && task.kind === 'upload') task.error = Object.assign(new Error(e.message || String(e), { cause: e }), {
               uploadPaused: true, code: 429, waitSec: floodWaitSec,
@@ -325,7 +326,7 @@ class TransferQueue {
           return;
         }
         if (gated && task.kind === 'upload') continue;
-        if (isStall && task.kind === 'upload' && this.uploadGate) continue;
+        if (isStall && !isBotPoolTask && task.kind === 'upload' && this.uploadGate) continue;
         const delayMs = floodWaitSec != null
           ? floodWaitSec * 1000
           : this.baseBackoffMs * attempt;

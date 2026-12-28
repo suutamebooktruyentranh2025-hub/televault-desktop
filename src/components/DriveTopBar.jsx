@@ -274,7 +274,7 @@ export function DriveTopBar({
   const { t } = useI18n();
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-3 bg-[var(--gd-surface)] px-4">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--gd-border)] bg-[var(--gd-surface)] px-4">
       {selectionBar ? (
         <div className="flex min-w-0 flex-1 items-center justify-between gap-4">
           <div className="min-w-0 flex-1">{selectionBar}</div>
@@ -336,7 +336,7 @@ export function DriveTopBar({
                 type="button"
                 onClick={helpAction}
                 tooltip={t('helpButtonTooltip')}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] transition-colors cursor-pointer"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--gd-text-secondary)] hover:bg-[var(--gd-hover)] hover:text-[var(--gd-text)] transition-colors cursor-pointer"
                 aria-label={t('helpButtonTooltip')}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">

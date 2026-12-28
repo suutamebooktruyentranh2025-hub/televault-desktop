@@ -134,7 +134,7 @@ export function DriveSidebar({
   };
 
   return (
-    <aside className="relative z-20 flex h-full min-h-0 w-[256px] shrink-0 flex-col bg-[var(--gd-bg)] py-2 pl-2">
+    <aside className="relative z-20 flex h-full min-h-0 w-[256px] shrink-0 flex-col border-r border-[var(--gd-border)] bg-[var(--gd-bg)] py-2 px-2.5">
       <div className="mb-3 flex items-center gap-2 px-3 py-2">
         <IconDriveLogo className="h-8 w-8 shrink-0" />
         <span className="text-[22px] font-normal text-[var(--gd-text)]">{t('appName')}</span>
@@ -596,7 +596,7 @@ function NavItem({ active, icon, label, onClick, className = '', ariaExpanded })
       type="button"
       onClick={onClick}
       aria-expanded={ariaExpanded}
-      className={`gd-nav-item flex h-10 items-center gap-4 px-4 text-sm cursor-pointer ${active ? 'active' : ''} ${className}`}
+      className={`gd-nav-item flex h-9 items-center gap-3 px-3 text-sm cursor-pointer ${active ? 'active' : ''} ${className}`}
     >
       <span className="flex h-5 w-5 shrink-0 items-center justify-center">{icon}</span>
       <span className="truncate">{label}</span>

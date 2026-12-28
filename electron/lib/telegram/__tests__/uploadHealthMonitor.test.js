@@ -218,4 +218,34 @@ describe('UploadHealthMonitor', () => {
     ]);
     assert.equal(peak, 2);
   });
+
+  it('TransferQueue isolates preferBotPool uploads from main healthMonitor and inter-file pacing sleep', async () => {
+    const { TransferQueue, TransferTask } = require('../../transfer/transferQueue');
+
+    const monitor = new UploadHealthMonitor();
+    const sleeps = [];
+    const queue = new TransferQueue({
+      healthMonitor: monitor,
+      maxConcurrent: 2,
+      pacingMs: 1500,
+      sleep: async (ms) => { sleeps.push(ms); },
+    });
+
+    const botTask = new TransferTask({
+      id: 'bot-slow',
+      kind: 'upload',
+      label: 'slow-bot.cbz',
+      totalBytes: 10 * 1024 * 1024,
+      metadata: { preferBotPool: true },
+      run: async (report) => {
+        report(0.5);
+        report(1);
+      },
+    });
+
+    await queue.add(botTask);
+    assert.equal(sleeps.length, 0);
+    assert.equal(monitor.getRollingBytes24h(), 0);
+    assert.equal(monitor.getSnapshot().degraded, false);
+  });
 });

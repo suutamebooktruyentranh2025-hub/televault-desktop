@@ -1,4 +1,5 @@
 const { createAbortError, FRIENDLY_AUTH_ERROR_MSG } = require('./gdriveFloodController');
+const { DownloadGate } = require('./downloadGate');
 
 const queueWorkerMethods = {
   _stopActiveWorkersAndClaims() {
@@ -128,9 +129,20 @@ const queueWorkerMethods = {
       }
       // Maintenance may have started during the flood wait.
       if (this.vault?.versionOperation || this._pathMaintenance || this.scanPhase) continue;
-      const next = db.gdriveSyncQueueClaimNext(workerId);
+      if (this._activeWorkers > this.throttleController.getConcurrency()) continue;
+      const gate = this._downloadGate ??= new DownloadGate();
+      // Avoid querying SQLite when even a single byte cannot be admitted.
+      let blocked = !gate.canStart(1);
+      const next = blocked ? null : db.gdriveSyncQueueClaimNext(workerId, size => {
+        blocked = !gate.canStart(size);
+        return !blocked;
+      });
+      if (blocked) {
+        await gate.waitForChange(abort_controller.signal);
+        continue;
+      }
       if (!next) {
-        if (this.status === 'syncing' && !this._syncInProgress) {
+        if (this.status === 'syncing' && !this._syncInProgress && !this._activeWorkersMap?.size) {
           this.status = 'idle';
           this.currentSyncFile = null;
           this.currentSyncProgress = 0;
@@ -358,6 +370,7 @@ const queueWorkerMethods = {
   removeQueueItem(driveFileId) {
     this.db.gdriveSyncQueueRemove(driveFileId);
     this.pendingCount = this.db.gdriveSyncQueueCount();
+    this._downloadGate?.notifyChange();
     if (typeof this.onChange === 'function') this.onChange();
   },
 
@@ -371,12 +384,14 @@ const queueWorkerMethods = {
       }
     }
     this.pendingCount = this.db.gdriveSyncQueueCount();
+    this._downloadGate?.notifyChange();
     if (typeof this.onChange === 'function') this.onChange();
   },
 
   clearQueue() {
     this.db.gdriveSyncQueueClear();
     this.pendingCount = 0;
+    this._downloadGate?.notifyChange();
     if (typeof this.onChange === 'function') this.onChange();
   },
 

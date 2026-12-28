@@ -1281,14 +1281,14 @@ function openIndexDb(dbPath) {
       });
       return batchTx(items);
     },
-    gdriveSyncQueueClaimNext(workerId) {
+    gdriveSyncQueueClaimNext(workerId, canClaimSize = null) {
       const claimTx = db.transaction(() => {
         const r = db.prepare(
           `SELECT * FROM gdrive_sync_queue
            WHERE status = 'queued' OR status IS NULL OR status = ''
            ORDER BY added_at ASC LIMIT 1`,
         ).get();
-        if (!r) return null;
+        if (!r || (canClaimSize && !canClaimSize(r.size))) return null;
         const now = new Date().toISOString();
         const updated = db.prepare(
           `UPDATE gdrive_sync_queue
@@ -1308,6 +1308,12 @@ function openIndexDb(dbPath) {
         };
       });
       return claimTx();
+    },
+    gdriveSyncQueueUpdateMetadataIfOwner(driveFileId, workerId, { size, md5Checksum, modifiedTime }) {
+      db.prepare(
+        `UPDATE gdrive_sync_queue SET size = ?, md5_checksum = ?, modified_time = ?
+         WHERE drive_file_id = ? AND status = 'running' AND claimed_by = ?`,
+      ).run(size, md5Checksum, modifiedTime, driveFileId, workerId);
     },
     gdriveSyncQueueReleaseToQueued(driveFileId) {
       db.prepare(

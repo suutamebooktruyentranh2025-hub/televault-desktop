@@ -1022,6 +1022,7 @@ const scannerMethods = {
 
       if (!this._isLifecycleCurrent(captured_generation)) return;
       this.db.gdriveStateSet('changes_page_token', newStartPageToken);
+      this._downloadGate?.notifyChange();
       this.lastSyncAt = new Date().toISOString();
       const isAutoSync = typeof this.isAutoSyncEnabled === 'function'
         ? this.isAutoSyncEnabled()

@@ -6,6 +6,7 @@ import { DashboardRankList } from '../components/DashboardRankList';
 import { DashboardDayDetail } from '../components/DashboardDayDetail';
 import { IconFolder, IconFile } from '../components/DriveIcons';
 import { formatSize, formatDate } from '../utils/format';
+import { applyConditionalTruncationTitle } from '../utils/coverUrl';
 
 export function DashboardScreen({ onOpenFolder, onOpenFile }) {
   const { t } = useI18n();
@@ -57,11 +58,17 @@ export function DashboardScreen({ onOpenFolder, onOpenFile }) {
           <div className="flex items-center gap-2 min-w-0">
             <IconFolder className="h-4 w-4 shrink-0 text-amber-500" />
             <div className="min-w-0 truncate">
-              <span className="font-medium truncate" title={row.name}>
+              <span
+                className="font-medium truncate block"
+                onMouseEnter={(e) => applyConditionalTruncationTitle(e, row.name)}
+              >
                 {row.name}
               </span>
               {row.subtext && (
-                <span className="text-xs text-[var(--gd-text-secondary)] block truncate" title={row.subtext}>
+                <span
+                  className="text-xs text-[var(--gd-text-secondary)] block truncate"
+                  onMouseEnter={(e) => applyConditionalTruncationTitle(e, row.subtext)}
+                >
                   {row.subtext}
                 </span>
               )}
@@ -100,7 +107,10 @@ export function DashboardScreen({ onOpenFolder, onOpenFile }) {
         render: (row) => (
           <div className="flex items-center gap-2 min-w-0">
             <IconFile className="h-4 w-4 shrink-0 text-slate-400" />
-            <span className="font-medium truncate" title={row.name}>
+            <span
+              className="font-medium truncate"
+              onMouseEnter={(e) => applyConditionalTruncationTitle(e, row.name)}
+            >
               {row.name}
             </span>
           </div>
@@ -202,27 +212,39 @@ export function DashboardScreen({ onOpenFolder, onOpenFile }) {
         <div className="gd-dashboard-card gd-dashboard-card--chart">
         <div className="gd-dashboard-card-header">
           <h3 className="gd-dashboard-card-title">{t('dashboardUploadTrend')}</h3>
-          <div className="gd-dashboard-toggles">
-            <div className="gd-dashboard-toggle-group" role="group" aria-label={t('dashboardUploadTrend')}>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-bg)] p-1" role="group" aria-label={t('dashboardUploadTrend')}>
               <button
                 type="button"
-                className={`gd-dashboard-toggle ${chartMode === 'count' ? 'active' : ''}`}
+                className={`h-7 px-3 rounded-lg border text-xs transition-colors ${
+                  chartMode === 'count'
+                    ? 'border-[var(--gd-primary)]/30 bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold'
+                    : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] font-medium'
+                }`}
                 onClick={() => setChartMode('count')}
               >
                 {t('dashboardModeCount')}
               </button>
               <button
                 type="button"
-                className={`gd-dashboard-toggle ${chartMode === 'bytes' ? 'active' : ''}`}
+                className={`h-7 px-3 rounded-lg border text-xs transition-colors ${
+                  chartMode === 'bytes'
+                    ? 'border-[var(--gd-primary)]/30 bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold'
+                    : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] font-medium'
+                }`}
                 onClick={() => setChartMode('bytes')}
               >
                 {t('dashboardModeBytes')}
               </button>
             </div>
-            <div className="gd-dashboard-toggle-group" role="group" aria-label={t('dashboardUploadTrend')}>
+            <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-bg)] p-1" role="group" aria-label={t('dashboardUploadTrend')}>
               <button
                 type="button"
-                className={`gd-dashboard-toggle ${rangeDays === 7 ? 'active' : ''}`}
+                className={`h-7 px-3 rounded-lg border text-xs transition-colors ${
+                  rangeDays === 7
+                    ? 'border-[var(--gd-primary)]/30 bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold'
+                    : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] font-medium'
+                }`}
                 onClick={() => {
                   setRangeDays(7);
                   setUserDismissed(false);
@@ -232,7 +254,11 @@ export function DashboardScreen({ onOpenFolder, onOpenFile }) {
               </button>
               <button
                 type="button"
-                className={`gd-dashboard-toggle ${rangeDays === 30 ? 'active' : ''}`}
+                className={`h-7 px-3 rounded-lg border text-xs transition-colors ${
+                  rangeDays === 30
+                    ? 'border-[var(--gd-primary)]/30 bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold'
+                    : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] font-medium'
+                }`}
                 onClick={() => {
                   setRangeDays(30);
                   setUserDismissed(false);

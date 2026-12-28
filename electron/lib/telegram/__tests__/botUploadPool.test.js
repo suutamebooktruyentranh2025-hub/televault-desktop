@@ -242,6 +242,56 @@ describe('BotUploadPool', () => {
     await pool.dispose();
   });
 
+  it('routes uploads away from a slow-cooled bot, falls back when all are slow, and clears cooldown on fast upload', async () => {
+    let now = 1_000_000;
+    const store = new BotPoolStore(tmpDir);
+    store.setEnabled(true);
+    const botA = store.addBot({ token: '444444:DDDsecretToken444444444', name: 'Bot A' });
+    const botB = store.addBot({ token: '555555:EEEsecretToken555555555', name: 'Bot B' });
+
+    const { factory } = makeFakeClientFactory({
+      [botA.id]: { username: 'bot_a' },
+      [botB.id]: { username: 'bot_b' },
+    });
+
+    const pool = new BotUploadPool({
+      store,
+      rootUserDataPath: tmpDir,
+      getApiCredentials: () => ({ apiId: 12345, apiHash: 'hash' }),
+      createClient: factory,
+      now: () => now,
+    });
+
+    const lease1 = await pool.acquireBot(-1004310533766);
+    assert.equal(lease1.botId, botA.id);
+    // Simulate a slow >= 5 MB upload (< 250 KB/s) on Bot A
+    lease1.reportSuccess(10 * 1024 * 1024, 100 * 1024);
+    lease1.release();
+
+    // Even though Bot B gets more bytes24h, Bot A is slow-cooled so Bot B must be picked
+    const lease2 = await pool.acquireBot(-1004310533766);
+    assert.equal(lease2.botId, botB.id);
+    lease2.reportSuccess(50 * 1024 * 1024, 5 * 1024 * 1024);
+    lease2.release();
+
+    const lease3 = await pool.acquireBot(-1004310533766);
+    assert.equal(lease3.botId, botB.id);
+    // Now make Bot B slow too at a later timestamp -> acquireBot must still return Bot A (earliest cooldown expiry)
+    now += 10_000;
+    lease3.reportSuccess(10 * 1024 * 1024, 100 * 1024);
+    lease3.release();
+
+    const lease4 = await pool.acquireBot(-1004310533766);
+    assert.equal(lease4.botId, botA.id);
+    // Fast upload clears slow cooldown and records EWMA speed
+    lease4.reportSuccess(10 * 1024 * 1024, 4 * 1024 * 1024);
+    lease4.release();
+    assert.equal(pool._workers.get(botA.id).slowCooldownUntil, 0);
+    assert.ok(pool._workers.get(botA.id).ewmaSpeedBps > 0);
+
+    await pool.dispose();
+  });
+
   it('VaultService routes Shared Vault uploads via BotUploadPool and falls back to main client on bot failure', async () => {
     const { VaultService } = require('../../vault/vaultService');
     const { TransferQueue } = require('../../transfer/transferQueue');
@@ -538,5 +588,175 @@ describe('BotUploadPool', () => {
     assert.deepEqual(floodedBots, [{ botId: 'bot-1', sec: 120 }]);
     assert.equal(upserts[0].messageId, 9222);
     assert.equal(up.task.metadata.uploaderLabel, '@bot_2');
+  });
+
+  it('waits for booting bot instead of stacking onto busy bot during syncClients()', async () => {
+    const store = new BotPoolStore(tmpDir);
+    store.setEnabled(true);
+    const bot1 = store.addBot({ token: '111111111:AAAbbbCCCdddEEEfffGGGhhhIII1111', name: 'Bot 1' });
+    const bot2 = store.addBot({ token: '222222222:JJJkkkLLLmmmNNNoooPPPqqqRRR2222', name: 'Bot 2' });
+
+    let releaseBot2Auth;
+    const bot2Gate = new Promise((resolve) => {
+      releaseBot2Auth = resolve;
+    });
+
+    const createClient = ({ botId }) => {
+      const ee = new EventEmitter();
+      return {
+        on: ee.on.bind(ee),
+        off: ee.off.bind(ee),
+        invoke: async (req) => {
+          if (req._ === 'getAuthorizationState') {
+            return { _: 'authorizationStateWaitPhoneNumber' };
+          }
+          if (req._ === 'checkAuthenticationBotToken') {
+            if (botId === bot2.id) await bot2Gate;
+            setImmediate(() => {
+              ee.emit('update', {
+                _: 'updateAuthorizationState',
+                authorization_state: { _: 'authorizationStateReady' },
+              });
+            });
+            return { _: 'ok' };
+          }
+          if (req._ === 'getMe') {
+            return {
+              id: botId === bot1.id ? 1 : 2,
+              first_name: botId === bot1.id ? 'BotOne' : 'BotTwo',
+              usernames: { active_usernames: [botId === bot1.id ? 'bot_one' : 'bot_two'] },
+            };
+          }
+          if (req._ === 'getChat') {
+            return {
+              id: req.chat_id,
+              title: 'Shared Vault',
+              type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 4310533766 },
+            };
+          }
+          return { _: 'ok' };
+        },
+        close: async () => {},
+      };
+    };
+
+    const pool = new BotUploadPool({
+      store,
+      rootUserDataPath: tmpDir,
+      getApiCredentials: () => ({ apiId: 123, apiHash: 'hash' }),
+      createClient,
+    });
+
+    const syncPromise = pool.syncClients();
+
+    try {
+      const lease1 = await pool.acquireBot(-1004310533766);
+      assert.equal(lease1.botId, bot1.id);
+
+      let lease2Resolved = false;
+      const lease2Promise = pool.acquireBot(-1004310533766).then((lease) => {
+        lease2Resolved = true;
+        return lease;
+      });
+
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(lease2Resolved, false, 'should wait for booting bot 2 instead of stacking onto busy bot 1');
+
+      releaseBot2Auth();
+      const lease2 = await lease2Promise;
+      assert.equal(lease2.botId, bot2.id);
+
+      lease1.release();
+      lease2.release();
+    } finally {
+      releaseBot2Auth();
+      await syncPromise;
+      await pool.dispose();
+    }
+  });
+
+  it('falls back to busy ready bot if booting bot fails', async () => {
+    const store = new BotPoolStore(tmpDir);
+    store.setEnabled(true);
+    const bot1 = store.addBot({ token: '333333333:AAAbbbCCCdddEEEfffGGGhhhIII3333', name: 'Bot 1' });
+    const bot2 = store.addBot({ token: '444444444:JJJkkkLLLmmmNNNoooPPPqqqRRR4444', name: 'Bot 2' });
+
+    let failBot2Auth;
+    const bot2Gate = new Promise((_resolve, reject) => {
+      failBot2Auth = () => reject(new Error('Invalid bot token'));
+    });
+
+    const createClient = ({ botId }) => {
+      const ee = new EventEmitter();
+      return {
+        on: ee.on.bind(ee),
+        off: ee.off.bind(ee),
+        invoke: async (req) => {
+          if (req._ === 'getAuthorizationState') {
+            return { _: 'authorizationStateWaitPhoneNumber' };
+          }
+          if (req._ === 'checkAuthenticationBotToken') {
+            if (botId === bot2.id) await bot2Gate;
+            setImmediate(() => {
+              ee.emit('update', {
+                _: 'updateAuthorizationState',
+                authorization_state: { _: 'authorizationStateReady' },
+              });
+            });
+            return { _: 'ok' };
+          }
+          if (req._ === 'getMe') {
+            return {
+              id: 1,
+              first_name: 'BotOne',
+              usernames: { active_usernames: ['bot_one'] },
+            };
+          }
+          if (req._ === 'getChat') {
+            return {
+              id: req.chat_id,
+              title: 'Shared Vault',
+              type: { _: 'chatTypeSupergroup', is_channel: true, supergroup_id: 4310533766 },
+            };
+          }
+          return { _: 'ok' };
+        },
+        close: async () => {},
+      };
+    };
+
+    const pool = new BotUploadPool({
+      store,
+      rootUserDataPath: tmpDir,
+      getApiCredentials: () => ({ apiId: 123, apiHash: 'hash' }),
+      createClient,
+    });
+
+    const syncPromise = pool.syncClients();
+
+    try {
+      const lease1 = await pool.acquireBot(-1004310533766);
+      assert.equal(lease1.botId, bot1.id);
+
+      let lease2Resolved = false;
+      const lease2Promise = pool.acquireBot(-1004310533766).then((lease) => {
+        lease2Resolved = true;
+        return lease;
+      });
+
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(lease2Resolved, false, 'should wait while bot 2 is still booting');
+
+      failBot2Auth();
+      const lease2 = await lease2Promise;
+      assert.equal(lease2.botId, bot1.id, 'should fall back to busy bot 1 after bot 2 boot fails');
+
+      lease1.release();
+      lease2.release();
+    } finally {
+      failBot2Auth();
+      await syncPromise;
+      await pool.dispose();
+    }
   });
 });

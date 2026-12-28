@@ -203,6 +203,12 @@ function registerSessionHandlers(ctx) {
       await svc.start().catch((err) => console.error('[SyncService start failed]', err));
     }
     if (telegram.db && telegram.vault && !gdriveSyncService) {
+      syncQueueAndGDriveConcurrency();
+      if (botPoolStore.isEnabled()) {
+        void botUploadPool.syncClients().catch((err) => {
+          console.warn('[BotUploadPool] syncClients failed:', err?.message || err);
+        });
+      }
       const gsvc = createGDriveSyncService();
       gdriveSyncService = gsvc;
       await gsvc.startPolling().catch((err) => console.error('[gdrive startPolling failed]', err));
@@ -339,9 +345,7 @@ function registerSessionHandlers(ctx) {
         void botUploadPool.syncClients().catch((err) => {
           console.warn('[BotUploadPool] syncClients failed:', err?.message || err);
         });
-        if (telegram?.queue) {
-          telegram.queue.setMaxConcurrent(computeDesiredGDriveConcurrency().maxConcurrency);
-        }
+        syncQueueAndGDriveConcurrency();
       }
       await runLifecycle(() => ensureBackgroundServicesStarted());
       safeBroadcast('uploadBoost:changed', {});
@@ -378,6 +382,18 @@ function registerSessionHandlers(ctx) {
     return readVaultIgnoredFormats(ctx.userDataPath, chatId);
   }
 
+  function syncQueueAndGDriveConcurrency() {
+    const desired = computeDesiredGDriveConcurrency();
+    if (telegram?.queue) {
+      const baseSetting = Number(telegram?.db?.getSetting?.('max_concurrent_transfers', '2') || 2);
+      const targetQueueMax = botPoolStore.isEnabled()
+        ? Math.max(baseSetting, desired.maxConcurrency)
+        : Math.max(1, Math.min(5, baseSetting));
+      telegram.queue.setMaxConcurrent(targetQueueMax);
+    }
+    gdriveSyncService?.syncConcurrency?.();
+  }
+
   registerVaultHandlers(ipcMain, {
     versionBusy: () => Boolean(accountTransitionInProgress || syncService?._syncInProgress || gdriveSyncService?._scanPending
       || gdriveSyncService?._syncInProgress || gdriveSyncService?._pathMaintenance
@@ -399,7 +415,7 @@ function registerSessionHandlers(ctx) {
     switchOwnedVault: (chatId) => telegram.switchOwnedVault(chatId),
     createOwnedVault: (title) => telegram.createOwnedVault(title),
     onMaxConcurrentChanged: () => {
-      gdriveSyncService?.syncConcurrency?.();
+      syncQueueAndGDriveConcurrency();
     },
     isReady: () => phase === 'ready' && Boolean(telegram.db),
     guardUpload,
@@ -458,15 +474,7 @@ function registerSessionHandlers(ctx) {
     getBaseConcurrency: () => telegram?.queue?.maxConcurrent ?? Number(telegram?.db?.getSetting?.('max_concurrent_transfers', '2') || 2),
     rotateAccountNow: () => triggerAccountRotation({ reason: 'manual', markCurrentCooldown: false }),
     onBoostChanged: () => {
-      const desired = computeDesiredGDriveConcurrency();
-      if (telegram?.queue) {
-        const baseSetting = Number(telegram?.db?.getSetting?.('max_concurrent_transfers', '2') || 2);
-        const targetQueueMax = botPoolStore.isEnabled()
-          ? Math.max(baseSetting, desired.maxConcurrency)
-          : Math.max(1, Math.min(5, baseSetting));
-        telegram.queue.setMaxConcurrent(targetQueueMax);
-      }
-      gdriveSyncService?.syncConcurrency?.();
+      syncQueueAndGDriveConcurrency();
       safeBroadcast('uploadBoost:changed', {});
     },
   });

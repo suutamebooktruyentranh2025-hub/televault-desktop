@@ -494,7 +494,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 disabled
                 tooltip={t('coverPrefetchTooltip')}
                 aria-label={t('coverPrefetchButton')}
-                className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--gd-primary)]/40 bg-[var(--gd-primary-light)] px-2.5 text-xs font-medium text-[var(--gd-primary)] opacity-90 cursor-default"
+                className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--gd-primary)]/40 bg-[var(--gd-primary-light)] px-2.5 text-xs font-medium text-[var(--gd-primary)] opacity-90 cursor-default"
               >
                 <svg className="h-3.5 w-3.5 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
@@ -510,7 +510,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 onClick={handlePrefetchCovers}
                 tooltip={t('coverPrefetchTooltip')}
                 aria-label={t('coverPrefetchButton')}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--gd-border)] text-[var(--gd-text-secondary)] transition-colors hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] cursor-pointer"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--gd-border)] text-[var(--gd-text-secondary)] transition-colors hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] cursor-pointer"
               >
                 <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <rect x="3" y="3" width="18" height="18" rx="3" />
@@ -529,7 +529,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
               <IconDuplicate className="h-4 w-4 shrink-0" />
             </TooltipButton>
             {vaultRescanBusy ? (
-              <div className="flex h-9 items-center gap-1.5 rounded-full bg-[var(--gd-primary)] text-white pl-2.5 pr-1 text-xs font-semibold shadow-xs">
+              <div className="flex h-9 items-center gap-1.5 rounded-xl bg-[var(--gd-primary)] text-white pl-2.5 pr-1 text-xs font-semibold shadow-xs">
                 <IconRefresh className="h-3.5 w-3.5 shrink-0 animate-spin text-white" />
                 <span className="text-white tabular-nums">
                   {rescanProgress > 0 ? t('rescanVaultProgress', { n: rescanProgress }) : t('rescanVaultBusy')}
@@ -552,7 +552,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 onClick={handleRescanVault}
                 tooltip={t('rescanVaultTooltip')}
                 aria-label={t('rescanVaultButton')}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--gd-primary)] hover:opacity-90 text-white transition-opacity shadow-xs cursor-pointer"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--gd-primary)] hover:bg-[var(--gd-primary-hover)] text-white transition-colors shadow-xs cursor-pointer"
               >
                 <IconRefresh className="h-4 w-4 shrink-0 text-white" />
               </TooltipButton>
@@ -582,7 +582,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 disabled
                 tooltip={t('coverPrefetchTooltip')}
                 aria-label={t('coverPrefetchButton')}
-                className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--gd-primary)]/40 bg-[var(--gd-primary-light)] px-2.5 text-xs font-medium text-[var(--gd-primary)] opacity-90 cursor-default"
+                className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--gd-primary)]/40 bg-[var(--gd-primary-light)] px-2.5 text-xs font-medium text-[var(--gd-primary)] opacity-90 cursor-default"
               >
                 <svg className="h-3.5 w-3.5 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
@@ -598,7 +598,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 onClick={handlePrefetchCovers}
                 tooltip={t('coverPrefetchTooltip')}
                 aria-label={t('coverPrefetchButton')}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--gd-border)] text-[var(--gd-text-secondary)] transition-colors hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] cursor-pointer"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--gd-border)] text-[var(--gd-text-secondary)] transition-colors hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)] cursor-pointer"
               >
                 <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <rect x="3" y="3" width="18" height="18" rx="3" />
@@ -610,7 +610,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           </>
         )}
         {vaultRescanBusy ? (
-          <div className="flex h-9 items-center gap-1.5 rounded-full bg-[var(--gd-primary)] text-white pl-2.5 pr-1 text-xs font-semibold shadow-xs">
+          <div className="flex h-9 items-center gap-1.5 rounded-xl bg-[var(--gd-primary)] text-white pl-2.5 pr-1 text-xs font-semibold shadow-xs">
             <IconRefresh className="h-3.5 w-3.5 shrink-0 animate-spin text-white" />
             <span className="text-white tabular-nums">
               {rescanProgress > 0 ? t('rescanVaultProgress', { n: rescanProgress }) : t('rescanVaultBusy')}
@@ -633,7 +633,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
             onClick={handleRescanVault}
             tooltip={t('rescanVaultTooltip')}
             aria-label={t('rescanVaultButton')}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--gd-primary)] hover:opacity-90 text-white transition-opacity shadow-xs cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--gd-primary)] hover:bg-[var(--gd-primary-hover)] text-white transition-colors shadow-xs cursor-pointer"
           >
             <IconRefresh className="h-4 w-4 shrink-0 text-white" />
           </TooltipButton>

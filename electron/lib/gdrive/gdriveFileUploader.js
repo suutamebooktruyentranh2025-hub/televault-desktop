@@ -5,6 +5,7 @@ const { stage, publish, pinned } = require('../vault/versionArchive');
 const { isInTrash } = require('@televault/core');
 const { shouldSkipDownload, resolveConflictVaultPath } = require('./gdriveDiscovery');
 const { createSpeedTracker } = require('../transfer/transferMetrics');
+const { DownloadGate } = require('./downloadGate');
 const { createAbortError } = require('./gdriveFloodController');
 
 function isDownloadIntegrityMismatch(err) {
@@ -50,9 +51,8 @@ const uploaderMethods = {
     return entries.filter((e) => e.path === vaultPath && !isInTrash(e.path));
   },
 
-  async _syncFile({
-    driveFileId, fileName, drivePath, vaultPath, size, modifiedTime, md5Checksum = null,
-  }, signal, workerId) {
+  async _syncFile(item, signal, workerId) {
+    let { driveFileId, fileName, drivePath, vaultPath, size, modifiedTime, md5Checksum = null } = item;
     if (typeof this._isVaultAlignedWithActiveDb === 'function' && !this._isVaultAlignedWithActiveDb()) {
       throw createAbortError();
     }
@@ -74,8 +74,6 @@ const uploaderMethods = {
       }
       if (typeof this.onChange === 'function') this.onChange();
 
-      // Do not download more Drive bytes while Telegram is flood-waiting.
-      await this._awaitTelegramFloodClear(signal);
       if (signal?.aborted) throw createAbortError();
 
       const existing_manifest = this.db.gdriveManifestGet(driveFileId);
@@ -106,11 +104,14 @@ const uploaderMethods = {
 
       // Download to temp
       const customTempDir = this.db.gdriveStateGet('temp_download_dir', '');
-      const download_started_at = Date.now();
+      const gate = this._downloadGate ??= new DownloadGate();
       let resultHolder = {};
-      let tempPath;
-      try {
-        tempPath = await this.api.downloadFile(driveFileId, fileName, customTempDir, (progress) => {
+      const download = () => gate.run(size, signal, async () => {
+        // A flood wait may have started while this file waited for capacity.
+        await this._awaitTelegramFloodClear(signal);
+        if (signal?.aborted) throw createAbortError();
+        const startedAt = Date.now();
+        const file = await this.api.downloadFile(driveFileId, fileName, customTempDir, (progress) => {
           this._noteDownloadProgress(progress, size, workerId);
         }, {
           signal,
@@ -118,6 +119,14 @@ const uploaderMethods = {
           expectedMd5: md5Checksum,
           resultHolder,
         });
+        const elapsed_sec = Math.max(0.001, (Date.now() - startedAt) / 1000);
+        const mbps = (Number(size) || 0) / elapsed_sec / (1024 * 1024);
+        console.log(`[GDrive] download done ${fileName}: ${mbps.toFixed(2)} MB/s (${size || 0} bytes in ${elapsed_sec.toFixed(1)}s)`);
+        return file;
+      });
+      let tempPath;
+      try {
+        tempPath = await download();
       } catch (downloadErr) {
         if (signal?.aborted || !isDownloadIntegrityMismatch(downloadErr) || typeof this.api?.getFile !== 'function') {
           throw downloadErr;
@@ -139,27 +148,27 @@ const uploaderMethods = {
         md5Checksum = freshMd5 || md5Checksum;
         if (freshSize > 0) size = freshSize;
         if (fresh.modifiedTime) modifiedTime = fresh.modifiedTime;
+        if (workerId) {
+          // Worker retries reuse this item. Pause/resume claims it from SQLite again.
+          Object.assign(item, { size, md5Checksum, modifiedTime });
+          this.db.gdriveSyncQueueUpdateMetadataIfOwner(driveFileId, workerId, item);
+          const task = this._activeWorkersMap?.get(workerId);
+          if (task) {
+            task.size = size;
+            task.speedTracker?.reset();
+            this._noteDownloadProgress(0, size, workerId);
+          }
+        }
         resultHolder = {};
         console.warn(`[GDriveSyncService] Refreshed stale Drive metadata for ${fileName} after integrity mismatch; retrying download`);
-        tempPath = await this.api.downloadFile(driveFileId, fileName, customTempDir, (progress) => {
-          this._noteDownloadProgress(progress, size, workerId);
-        }, {
-          signal,
-          expectedSize: size,
-          expectedMd5: md5Checksum,
-          resultHolder,
-        });
-      }
-      {
-        const elapsed_sec = Math.max(0.001, (Date.now() - download_started_at) / 1000);
-        const mbps = (Number(size) || 0) / elapsed_sec / (1024 * 1024);
-        console.log(`[GDrive] download done ${fileName}: ${mbps.toFixed(2)} MB/s (${size || 0} bytes in ${elapsed_sec.toFixed(1)}s)`);
+        tempPath = await download();
       }
 
       // Only an active upload or a failed transfer awaiting retry needs this download.
       let keepTemp = false;
       let uploadCompleted = false;
       try {
+        if (signal?.aborted) throw createAbortError();
         const verified_size = fs.statSync(tempPath).size;
         let sha256 = resultHolder.sha256;
         if (!sha256) {
@@ -250,14 +259,24 @@ const uploaderMethods = {
             if (signal?.aborted) active_cancellation();
 
             active_unsubscribe = pending_upload.task.onProgress((progress) => {
+              const uploadSpeedBps = Number(pending_upload.task.speedBps) > 0
+                ? Number(pending_upload.task.speedBps)
+                : (pending_upload.task.speedTracker?.getSnapshot?.().speedBps || 0);
               this._noteUploadProgress(
                 progress,
-                pending_upload.task.speedBps,
+                uploadSpeedBps,
                 workerId,
                 pending_upload.task.metadata?.uploaderLabel || null,
                 pending_upload.task.metadata?.uploaderType || null,
               );
             });
+            this._noteUploadProgress(
+              0,
+              0,
+              workerId,
+              pending_upload.task.metadata?.uploaderLabel || null,
+              pending_upload.task.metadata?.uploaderType || null,
+            );
             await pending_upload.done;
             if (pending_upload.task.status === 'failed') {
               const upload_error = pending_upload.task.error || new Error('Upload failed');

@@ -1032,6 +1032,7 @@ class VaultService {
       if (this.botUploadPool?.isEnabled?.()) {
         const lease = await this.botUploadPool.acquireBot(this.chatId);
         if (lease) {
+          const botUploadStartMs = Date.now();
           try {
             if (task) {
               task.metadata = {
@@ -1070,7 +1071,8 @@ class VaultService {
               tdId: (v) => this._tdId(v),
               onChange: () => this.onChange(),
             });
-            lease.reportSuccess(stat.size);
+            const elapsedSec = Math.max(0.05, (Date.now() - botUploadStartMs) / 1000);
+            lease.reportSuccess(stat.size, stat.size / elapsedSec);
             return;
           } catch (botErr) {
             if (signal?.aborted) throw botErr;
@@ -1129,6 +1131,7 @@ class VaultService {
         const lease = await this.botUploadPool.acquireBot(this.chatId, { excludeBotIds: triedBots });
         if (!lease) break;
         triedBots.add(lease.botId);
+        const botUploadStartMs = Date.now();
         try {
           if (task) {
             task.metadata = {
@@ -1139,7 +1142,8 @@ class VaultService {
             this.queue.onChange?.();
           }
           await this._sendSingleUploadOnClient(lease.client, { entry, localPath, destPath, report, signal, task });
-          lease.reportSuccess(stat.size);
+          const elapsedSec = Math.max(0.05, (Date.now() - botUploadStartMs) / 1000);
+          lease.reportSuccess(stat.size, stat.size / elapsedSec);
           return;
         } catch (botErr) {
           if (signal?.aborted) throw botErr;

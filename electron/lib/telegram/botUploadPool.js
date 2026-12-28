@@ -7,6 +7,9 @@ const { isWritableSupergroupStatus } = require('../vault/sharedVaultPermissions'
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SUPERGROUP_OFFSET = 1_000_000_000_000;
 const BOT_AUTH_TIMEOUT_MS = 25_000;
+const SLOW_BOT_MIN_BYTES = 5 * 1024 * 1024;
+const SLOW_BOT_SPEED_BPS = 250 * 1024;
+const SLOW_BOT_COOLDOWN_MS = 60_000;
 
 /**
  * Convert a TDLib channel/supergroup chat_id (-100XXXXXXXXXX) into its numeric supergroup_id.
@@ -145,6 +148,8 @@ class BotUploadPool {
         status: 'error',
         lastError: 'Telegram API credentials unavailable',
         cooldownUntil: 0,
+        slowCooldownUntil: 0,
+        ewmaSpeedBps: 0,
         activeUploads: 0,
         inaccessibleChats: new Set(),
         resolvedChats: new Set(),
@@ -162,6 +167,8 @@ class BotUploadPool {
       status: 'starting',
       lastError: null,
       cooldownUntil: 0,
+      slowCooldownUntil: 0,
+      ewmaSpeedBps: 0,
       activeUploads: 0,
       inaccessibleChats: new Set(),
       resolvedChats: new Set(),
@@ -348,31 +355,64 @@ class BotUploadPool {
     const bots = this.store.getInternalBots().filter((b) => b.enabled !== false);
     if (bots.length === 0) return null;
 
-    // Ensure enabled bots have started if not yet booted
-    const unbooted = bots.filter((b) => !this._workers.has(b.id));
-    if (unbooted.length > 0) {
-      await Promise.all(unbooted.map((b) => this._bootWorker(b)));
+    // Kick off booting for any enabled, non-excluded bots not yet started
+    // without blocking if an idle ready bot is already available.
+    for (const bot of bots) {
+      if (excludeBotIds?.has(bot.id)) continue;
+      if (!this._workers.has(bot.id)) {
+        void this._bootWorker(bot);
+      }
     }
 
-    const candidates = [];
-    for (let idx = 0; idx < bots.length; idx += 1) {
-      const bot = bots[idx];
-      if (excludeBotIds?.has(bot.id)) continue;
-      const worker = this._workers.get(bot.id);
-      if (!worker || !worker.ready || !worker.client) continue;
-      if (worker.cooldownUntil > now) continue;
-      if (worker.inaccessibleChats.has(numericId)) continue;
-      candidates.push({
-        worker,
-        activeUploads: worker.activeUploads,
-        bytes24h: this._bytes24h(worker, now),
-        order: (idx - this._rrCursor + bots.length) % bots.length,
-      });
+    const collectCandidates = () => {
+      const ts = this._now();
+      const list = [];
+      for (let idx = 0; idx < bots.length; idx += 1) {
+        const bot = bots[idx];
+        if (excludeBotIds?.has(bot.id)) continue;
+        const worker = this._workers.get(bot.id);
+        if (!worker || !worker.ready || !worker.client) continue;
+        if (worker.cooldownUntil > ts) continue;
+        if (worker.inaccessibleChats.has(numericId)) continue;
+        list.push({
+          worker,
+          activeUploads: worker.activeUploads,
+          isSlow: (worker.slowCooldownUntil || 0) > ts,
+          slowCooldownUntil: worker.slowCooldownUntil || 0,
+          bytes24h: this._bytes24h(worker, ts),
+          order: (idx - this._rrCursor + bots.length) % bots.length,
+        });
+      }
+      return list;
+    };
+
+    const waitedPromises = new Set();
+    let candidates = collectCandidates();
+    while (!candidates.some((c) => c.activeUploads === 0 && !c.isSlow)) {
+      const pendingBoots = [];
+      for (const bot of bots) {
+        if (excludeBotIds?.has(bot.id)) continue;
+        const worker = this._workers.get(bot.id);
+        if (worker?.bootPromise && !waitedPromises.has(worker.bootPromise)) {
+          pendingBoots.push(worker.bootPromise);
+        }
+      }
+      if (pendingBoots.length === 0) break;
+      await Promise.race(
+        pendingBoots.map((p) => p.then(
+          () => { waitedPromises.add(p); },
+          () => { waitedPromises.add(p); },
+        )),
+      );
+      if (this._disposed) return null;
+      candidates = collectCandidates();
     }
 
     if (candidates.length === 0) return null;
     candidates.sort((a, b) => (
       a.activeUploads - b.activeUploads
+      || Number(a.isSlow) - Number(b.isSlow)
+      || (a.isSlow && b.isSlow ? a.slowCooldownUntil - b.slowCooldownUntil : 0)
       || a.bytes24h - b.bytes24h
       || a.order - b.order
     ));
@@ -408,11 +448,23 @@ class BotUploadPool {
         chosen.activeUploads = Math.max(0, chosen.activeUploads - 1);
         this.onChange();
       },
-      reportSuccess: (bytes = 0) => {
+      reportSuccess: (bytes = 0, speedBps = 0) => {
         const ts = this._now();
-        if (Number(bytes) > 0) {
-          chosen.uploadEvents.push({ ts, bytes: Number(bytes) });
+        const safeBytes = Number(bytes) || 0;
+        const safeSpeed = Number(speedBps) || 0;
+        if (safeBytes > 0) {
+          chosen.uploadEvents.push({ ts, bytes: safeBytes });
           this._pruneEvents(chosen, ts);
+        }
+        if (safeSpeed > 0) {
+          chosen.ewmaSpeedBps = chosen.ewmaSpeedBps > 0
+            ? Math.round(chosen.ewmaSpeedBps * 0.6 + safeSpeed * 0.4)
+            : Math.round(safeSpeed);
+          if (safeBytes >= SLOW_BOT_MIN_BYTES && safeSpeed < SLOW_BOT_SPEED_BPS) {
+            chosen.slowCooldownUntil = ts + SLOW_BOT_COOLDOWN_MS;
+          } else if (safeSpeed >= SLOW_BOT_SPEED_BPS) {
+            chosen.slowCooldownUntil = 0;
+          }
         }
         chosen.lastError = null;
         if (chosen.cooldownUntil <= ts) chosen.status = 'ready';

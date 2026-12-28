@@ -11,8 +11,8 @@ const { downloadParallelChunks, PARALLEL_DOWNLOAD_THRESHOLD } = require('./gdriv
 const sharedHttpsAgent = new https.Agent({
   keepAlive: true,
   keepAliveMsecs: 60000,
-  maxSockets: 16,
-  maxFreeSockets: 8,
+  maxSockets: 32,
+  maxFreeSockets: 16,
   timeout: 60000,
 });
 
@@ -246,12 +246,9 @@ class GDriveApi {
             filePath: tempPath,
             expectedSize: expected_size,
             expectedMd5: expected_md5,
+            resultHolder: opts.resultHolder,
+            signal: opts.signal,
           });
-
-          if (opts.resultHolder && typeof opts.resultHolder === 'object') {
-            opts.resultHolder.md5 = null;
-            opts.resultHolder.sha256 = null;
-          }
 
           return tempPath;
         }

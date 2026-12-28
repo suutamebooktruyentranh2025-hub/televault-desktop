@@ -30,3 +30,55 @@ test('sha256Stream reports progress', async () => {
   assert.ok(lastFraction >= 0.99);
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+
+test('sha256Stream with already-aborted signal followed by immediate unlink does not emit uncaught ENOENT', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-hash-abort-'));
+  const filePath = path.join(tmpDir, 'aborted.bin');
+  fs.writeFileSync(filePath, Buffer.alloc(64 * 1024, 0x11));
+
+  const uncaught = [];
+  const onUncaught = (err) => uncaught.push(err);
+  process.on('uncaughtException', onUncaught);
+
+  try {
+    const controller = new AbortController();
+    controller.abort();
+
+    await assert.rejects(
+      sha256Stream(filePath, { signal: controller.signal }),
+      /Hash aborted/,
+    );
+    fs.unlinkSync(filePath);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.deepEqual(uncaught, []);
+  } finally {
+    process.removeListener('uncaughtException', onUncaught);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('sha256Stream aborted mid-open followed by immediate unlink does not emit uncaught ENOENT', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-hash-mid-abort-'));
+  const filePath = path.join(tmpDir, 'mid-abort.bin');
+  fs.writeFileSync(filePath, Buffer.alloc(64 * 1024, 0x22));
+
+  const uncaught = [];
+  const onUncaught = (err) => uncaught.push(err);
+  process.on('uncaughtException', onUncaught);
+
+  try {
+    const controller = new AbortController();
+    const pending = sha256Stream(filePath, { signal: controller.signal });
+    controller.abort();
+
+    await assert.rejects(pending, /Hash aborted/);
+    fs.unlinkSync(filePath);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.deepEqual(uncaught, []);
+  } finally {
+    process.removeListener('uncaughtException', onUncaught);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

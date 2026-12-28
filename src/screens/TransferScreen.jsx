@@ -3,20 +3,11 @@ import { useI18n } from '../context/I18nContext';
 import { useTransfers } from '../hooks/useTransfers';
 import { TransferProgressRing } from '../components/TransferProgressRing';
 import { IconClose, IconFolder } from '../components/DriveIcons';
+import { TooltipButton } from '../components/TooltipButton';
+import { WorkspaceSubHeader } from '../components/WorkspaceSubHeader';
 import { formatEta, formatSpeed } from '../utils/format';
 import { summarizeTransferTasks } from '../utils/transferViewState';
-
-function FloatingTooltip({ label }) {
-  return (
-    <div
-      role="tooltip"
-      className="pointer-events-none absolute right-0 top-full mt-1.5 z-40 hidden group-hover/tip:flex flex-col items-center whitespace-nowrap rounded-md bg-zinc-900/95 dark:bg-zinc-800/95 px-2.5 py-1 text-xs font-medium text-white shadow-lg border border-white/10 backdrop-blur-xs"
-    >
-      <span className="absolute -top-1 right-2.5 h-2 w-2 rotate-45 bg-zinc-900/95 dark:bg-zinc-800/95 border-t border-l border-white/10" />
-      <span className="relative z-10">{label}</span>
-    </div>
-  );
-}
+import { getSubTabButtonClass, getActionButtonClass } from '../utils/workspaceUi';
 
 function renderStatusPill(status, t) {
   switch (status) {
@@ -97,18 +88,14 @@ export function TransferScreen() {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)]">
-      {/* Unified h-9 Header matching Google Drive tab */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-[var(--gd-surface)] px-4 pb-3 pt-1">
+      {/* Unified h-9 Header matching Workspace Canvas standard */}
+      <WorkspaceSubHeader>
         {/* Left: 2 Soft Primary Tabs */}
         <div className="flex items-center gap-1.5 text-xs shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('active')}
-            className={`h-9 px-3.5 rounded-xl border transition-all cursor-pointer inline-flex items-center gap-2 ${
-              activeTab === 'active'
-                ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
-                : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
-            }`}
+            className={getSubTabButtonClass(activeTab === 'active')}
           >
             <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4" />
@@ -130,11 +117,7 @@ export function TransferScreen() {
           <button
             type="button"
             onClick={() => setActiveTab('finished')}
-            className={`h-9 px-3.5 rounded-xl border transition-all cursor-pointer inline-flex items-center gap-2 ${
-              activeTab === 'finished'
-                ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
-                : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
-            }`}
+            className={getSubTabButtonClass(activeTab === 'finished')}
           >
             <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -158,9 +141,9 @@ export function TransferScreen() {
 
         {/* Right: Search + Contextual Actions */}
         <div className="flex items-center gap-2 shrink-0">
-          <div className="relative">
+          <div className="tv-focus-ring relative flex h-9 items-center rounded-xl border border-[var(--gd-border)] bg-[var(--gd-bg)]">
             <svg
-              className="h-4 w-4 text-[var(--gd-text-secondary)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="h-4 w-4 text-[var(--gd-text-secondary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -173,7 +156,7 @@ export function TransferScreen() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t('transfersSearchPlaceholder')}
-              className="h-9 pl-8 pr-3 rounded-xl bg-[var(--gd-bg)] border border-[var(--gd-border)] text-xs text-[var(--gd-text)] placeholder:text-[var(--gd-text-secondary)]/70 w-44 sm:w-56 focus:border-[var(--gd-primary)] focus:outline-none"
+              className="h-full pl-9 pr-3 bg-transparent text-xs text-[var(--gd-text)] placeholder:text-[var(--gd-text-secondary)]/70 w-44 sm:w-56"
             />
           </div>
 
@@ -182,7 +165,7 @@ export function TransferScreen() {
               type="button"
               disabled={retryingAll}
               onClick={handleRetryAllFailed}
-              className="h-9 px-3 rounded-xl bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border border-[var(--gd-primary)]/30 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
+              className={getActionButtonClass('soft-primary')}
             >
               {t('transfersRetryAllFailed')}
             </button>
@@ -192,13 +175,13 @@ export function TransferScreen() {
             <button
               type="button"
               onClick={() => transfers.clearFinished()}
-              className="h-9 px-3 rounded-xl hover:bg-red-500/10 text-red-500 text-xs font-semibold transition-colors cursor-pointer"
+              className={getActionButtonClass('danger')}
             >
               {t('transfersClear')}
             </button>
           )}
         </div>
-      </div>
+      </WorkspaceSubHeader>
 
       {/* Slim Live Speed & Progress Strip */}
       {runningCount > 0 && (
@@ -276,12 +259,12 @@ export function TransferScreen() {
                             {task.label}
                           </div>
                           {task.metadata?.vaultPath && (
-                            <div className="text-[11px] text-[var(--gd-text-secondary)] truncate mt-0.5">
+                            <div className="text-xs text-[var(--gd-text-secondary)] truncate mt-0.5">
                               {task.metadata.vaultPath}
                             </div>
                           )}
                           {task.error && (
-                            <div className="text-[11px] text-red-500 mt-0.5">
+                            <div className="text-xs text-[var(--gd-danger)] mt-0.5">
                               {task.error}
                             </div>
                           )}
@@ -292,7 +275,7 @@ export function TransferScreen() {
                               <div className="flex items-center justify-between gap-2 font-mono">
                                 <span className="text-[var(--gd-primary)] font-semibold tabular-nums">{pct}%</span>
                                 {metaText && (
-                                  <span className="text-[11px] text-[var(--gd-text-secondary)] truncate">{metaText}</span>
+                                  <span className="text-xs text-[var(--gd-text-secondary)] truncate">{metaText}</span>
                                 )}
                               </div>
                               <div className="h-1.5 rounded-full bg-[var(--gd-border)] overflow-hidden">
@@ -316,65 +299,57 @@ export function TransferScreen() {
                         <td className="px-3 py-2.5 text-right">
                           <div className="inline-flex items-center justify-end gap-1">
                             {task.status === 'failed' && (
-                              <div className="relative group/tip">
-                                <button
-                                  type="button"
-                                  aria-label={t('transferRetry')}
-                                  onClick={() => transfers.retry(task.id)}
-                                  className="h-7 px-2.5 rounded-lg bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-                                >
-                                  {t('transferRetry')}
-                                </button>
-                                <FloatingTooltip label={t('transferRetry')} />
-                              </div>
+                              <TooltipButton
+                                type="button"
+                                tooltip={t('transferRetry')}
+                                aria-label={t('transferRetry')}
+                                onClick={() => transfers.retry(task.id)}
+                                className="h-8 px-2.5 rounded-lg bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border border-[var(--gd-primary)]/30 font-semibold hover:bg-[var(--gd-primary)]/20 transition-colors"
+                              >
+                                {t('transferRetry')}
+                              </TooltipButton>
                             )}
 
                             {task.status === 'paused' && (
-                              <div className="relative group/tip">
-                                <button
-                                  type="button"
-                                  aria-label={t('transferResume')}
-                                  onClick={() => transfers.resume(task.id)}
-                                  className="h-7 px-2.5 rounded-lg bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-                                >
-                                  {t('transferResume')}
-                                </button>
-                                <FloatingTooltip label={t('transferResume')} />
-                              </div>
+                              <TooltipButton
+                                type="button"
+                                tooltip={t('transferResume')}
+                                aria-label={t('transferResume')}
+                                onClick={() => transfers.resume(task.id)}
+                                className="h-8 px-2.5 rounded-lg bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border border-[var(--gd-primary)]/30 font-semibold hover:bg-[var(--gd-primary)]/20 transition-colors"
+                              >
+                                {t('transferResume')}
+                              </TooltipButton>
                             )}
 
                             {(task.status === 'queued' || task.status === 'running') && (
-                              <div className="relative group/tip">
-                                <button
-                                  type="button"
-                                  aria-label={t('transfersActionCancel')}
-                                  onClick={() => transfers.cancel(task.id)}
-                                  className="h-7 w-7 rounded-lg hover:bg-red-500/10 text-[var(--gd-text-secondary)] hover:text-red-500 inline-flex items-center justify-center transition-colors cursor-pointer"
-                                >
-                                  <IconClose className="h-4 w-4" />
-                                </button>
-                                <FloatingTooltip label={t('transfersActionCancel')} />
-                              </div>
+                              <TooltipButton
+                                type="button"
+                                tooltip={t('transfersActionCancel')}
+                                aria-label={t('transfersActionCancel')}
+                                onClick={() => transfers.cancel(task.id)}
+                                className="h-8 w-8 rounded-lg hover:bg-red-500/10 text-[var(--gd-text-secondary)] hover:text-red-500 inline-flex items-center justify-center transition-colors"
+                              >
+                                <IconClose className="h-4 w-4" />
+                              </TooltipButton>
                             )}
 
                             {task.status === 'done' && task.metadata?.vaultPath && (
-                              <div className="relative group/tip">
-                                <button
-                                  type="button"
-                                  aria-label={t('openFolder')}
-                                  onClick={() => {
-                                    const vaultDir = task.metadata.vaultPath.substring(
-                                      0,
-                                      task.metadata.vaultPath.lastIndexOf('/'),
-                                    );
-                                    window.dispatchEvent(new CustomEvent('gd-navigate', { detail: `${vaultDir}/` }));
-                                  }}
-                                  className="h-7 w-7 rounded-lg hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] inline-flex items-center justify-center transition-colors cursor-pointer"
-                                >
-                                  <IconFolder className="h-4 w-4" />
-                                </button>
-                                <FloatingTooltip label={t('openFolder')} />
-                              </div>
+                              <TooltipButton
+                                type="button"
+                                tooltip={t('openFolder')}
+                                aria-label={t('openFolder')}
+                                onClick={() => {
+                                  const vaultDir = task.metadata.vaultPath.substring(
+                                    0,
+                                    task.metadata.vaultPath.lastIndexOf('/'),
+                                  );
+                                  window.dispatchEvent(new CustomEvent('gd-navigate', { detail: `${vaultDir}/` }));
+                                }}
+                                className="h-8 w-8 rounded-lg hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] inline-flex items-center justify-center transition-colors"
+                              >
+                                <IconFolder className="h-4 w-4" />
+                              </TooltipButton>
                             )}
                           </div>
                         </td>

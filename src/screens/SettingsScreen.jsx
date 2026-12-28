@@ -5,6 +5,9 @@ import { InitialSyncDialog } from '../components/InitialSyncDialog';
 import { useI18n } from '../context/I18nContext';
 import { useTheme } from '../context/ThemeContext';
 import { useDialog } from '../context/DialogContext';
+import { WorkspaceSubHeader } from '../components/WorkspaceSubHeader';
+import { TooltipButton } from '../components/TooltipButton';
+import { getSubTabButtonClass } from '../utils/workspaceUi';
 import { useToast } from '../context/ToastContext';
 import { AdminContactLinks } from '../components/AdminContactLinks';
 import { UpdateChecker } from '../components/updater/UpdateChecker';
@@ -17,18 +20,6 @@ import { formatBackupExportProgress } from '../utils/backupProgress';
 const settingsApi = window.televault?.settings;
 const sessionApi = window.televault?.session;
 const backupApi = window.televault?.backup;
-
-function FloatingTooltip({ label }) {
-  return (
-    <div
-      role="tooltip"
-      className="pointer-events-none absolute right-0 top-full mt-1.5 z-40 hidden group-hover/tip:flex flex-col items-center whitespace-nowrap rounded-md bg-zinc-900/95 dark:bg-zinc-800/95 px-2.5 py-1 text-xs font-medium text-white shadow-lg border border-white/10 backdrop-blur-xs"
-    >
-      <span className="absolute -top-1 right-2.5 h-2 w-2 rotate-45 bg-zinc-900/95 dark:bg-zinc-800/95 border-t border-l border-white/10" />
-      <span className="relative z-10">{label}</span>
-    </div>
-  );
-}
 
 function SettingsToggle({ checked, onChange, label }) {
   return (
@@ -298,7 +289,7 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)]">
       {/* Unified h-9 Header Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-[var(--gd-surface)] px-4 pb-3 pt-1">
+      <WorkspaceSubHeader>
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
@@ -307,11 +298,7 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
-                className={`h-9 px-3.5 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-2 whitespace-nowrap ${
-                  active
-                    ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
-                    : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
-                }`}
+                className={getSubTabButtonClass(active)}
               >
                 {tab.icon}
                 <span>{tab.label}</span>
@@ -319,10 +306,10 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
             );
           })}
         </div>
-      </div>
+      </WorkspaceSubHeader>
 
       {/* Scrollable Full-Width Tab Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-4">
+      <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4">
         {activeTab === 'appearance' && (
           <div className="space-y-4">
             <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs">
@@ -428,17 +415,15 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                 <SettingsField title={t('settingsSaveAs')} hint={t('settingsSaveAsHint')}>
                   <div className="gd-settings-path-row">
                     <div className="gd-settings-path-field">{saveAsDir}</div>
-                    <div className="relative group/tip">
-                      <button
-                        type="button"
-                        className="gd-settings-path-btn"
-                        onClick={() => void pickSaveAsDir()}
-                        aria-label={t('settingsSaveAsChoose')}
-                      >
-                        <IconFolder className="h-5 w-5" />
-                      </button>
-                      <FloatingTooltip label={t('settingsSaveAsChoose')} />
-                    </div>
+                    <TooltipButton
+                      type="button"
+                      className="gd-settings-path-btn"
+                      tooltip={t('settingsSaveAsChoose')}
+                      onClick={() => void pickSaveAsDir()}
+                      aria-label={t('settingsSaveAsChoose')}
+                    >
+                      <IconFolder className="h-5 w-5" />
+                    </TooltipButton>
                   </div>
                 </SettingsField>
               </div>
@@ -454,17 +439,15 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
                 <SettingsField title={t('syncFolder')}>
                   <div className="gd-settings-path-row">
                     <div className="gd-settings-path-field">{syncFolder || t('syncFolderNone')}</div>
-                    <div className="relative group/tip">
-                      <button
-                        type="button"
-                        className="gd-settings-path-btn"
-                        onClick={() => void pickSyncFolder()}
-                        aria-label={t('syncFolderChoose')}
-                      >
-                        <IconFolder className="h-5 w-5" />
-                      </button>
-                      <FloatingTooltip label={t('syncFolderChoose')} />
-                    </div>
+                    <TooltipButton
+                      type="button"
+                      className="gd-settings-path-btn"
+                      tooltip={t('syncFolderChoose')}
+                      onClick={() => void pickSyncFolder()}
+                      aria-label={t('syncFolderChoose')}
+                    >
+                      <IconFolder className="h-5 w-5" />
+                    </TooltipButton>
                   </div>
                 </SettingsField>
 

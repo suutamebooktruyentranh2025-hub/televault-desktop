@@ -55,7 +55,7 @@ export function TagSelectDropdown({ tagFilter, onCreateTag }) {
         onClick={() => setIsOpen((prev) => !prev)}
         tooltip={isOpen ? undefined : tooltip}
         aria-label={t('tagFilterSelect')}
-        className={`flex h-9 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors cursor-pointer select-none ${
+        className={`flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-medium transition-colors cursor-pointer select-none ${
           activeCount > 0
             ? 'border-[var(--gd-primary)] bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold shadow-xs'
             : 'border-[var(--gd-border)] text-[var(--gd-text-secondary)] hover:border-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] hover:text-[var(--gd-primary)]'

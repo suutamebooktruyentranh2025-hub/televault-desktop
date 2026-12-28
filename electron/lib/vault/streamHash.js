@@ -4,6 +4,12 @@ const crypto = require('crypto');
 /** Chunk size matches TeleVault-elpideus hash-worker (64 MB). */
 const CHUNK_SIZE = 64 * 1024 * 1024;
 
+function createHashAbortError() {
+  const err = new Error('Hash aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
 /**
  * Stream SHA-256 of a file without loading it fully into RAM.
  * @param {string} filePath
@@ -11,6 +17,9 @@ const CHUNK_SIZE = 64 * 1024 * 1024;
  * @returns {Promise<string>} hex digest
  */
 async function sha256Stream(filePath, { onProgress, signal } = {}) {
+  if (signal?.aborted) {
+    throw createHashAbortError();
+  }
   const totalSize = fs.statSync(filePath).size;
   const hash = crypto.createHash('sha256');
   let bytesRead = 0;
@@ -20,8 +29,13 @@ async function sha256Stream(filePath, { onProgress, signal } = {}) {
 
     const onAbort = () => {
       readStream.destroy();
-      reject(new Error('Hash aborted'));
+      reject(createHashAbortError());
     };
+
+    readStream.on('error', (err) => {
+      signal?.removeEventListener('abort', onAbort);
+      reject(err);
+    });
 
     if (signal?.aborted) {
       onAbort();
@@ -35,10 +49,6 @@ async function sha256Stream(filePath, { onProgress, signal } = {}) {
       if (totalSize > 0 && onProgress) {
         onProgress(bytesRead / totalSize);
       }
-    });
-    readStream.on('error', (err) => {
-      signal?.removeEventListener('abort', onAbort);
-      reject(err);
     });
     readStream.on('end', () => {
       signal?.removeEventListener('abort', onAbort);

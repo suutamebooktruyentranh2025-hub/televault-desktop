@@ -4,6 +4,11 @@ import { restoredDuplicateGroups } from '../utils/folderNavigation';
 import { IconDeleteForever, IconFolder, IconRename } from '../components/DriveIcons';
 import { FolderSearchToggle } from '../components/FolderSearchToggle';
 import { SettingsSelect } from '../components/SettingsSelect';
+import { TooltipButton } from '../components/TooltipButton';
+import { WorkspaceSubHeader } from '../components/WorkspaceSubHeader';
+import { BulkSelectionStrip } from '../components/BulkSelectionStrip';
+import { getActionButtonClass } from '../utils/workspaceUi';
+import { applyConditionalTruncationTitle } from '../utils/coverUrl';
 import {
   filterDuplicateGroups,
   groupWastedBytes,
@@ -453,185 +458,198 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
   }
 
   return (
-    <div className="gd-settings flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)] p-4">
-      <section className="gd-settings-group shrink-0 !mb-0 relative z-20">
-        <div className="gd-settings-card !overflow-visible">
-          <div className="flex flex-col gap-2.5 p-3">
-            <div className="flex items-center gap-2">
-              <div className="@container relative flex pr-1 min-w-[160px] flex-1 items-center rounded-lg border border-[var(--gd-border)] bg-[var(--gd-input-bg)] focus-within:border-[var(--gd-primary)] transition-colors">
-                <input
-                  type="search"
-                  value={search_query}
-                  onChange={(event_object) => set_search_query(event_object.target.value)}
-                  placeholder={searchLabel}
-                  className="h-9 min-w-0 flex-1 bg-transparent pl-8 pr-1 text-xs text-[var(--gd-text)] placeholder:text-[var(--gd-text-secondary)] focus:outline-hidden"
-                  aria-label={searchLabel}
-                />
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)] text-[var(--gd-text)]">
+      <WorkspaceSubHeader>
+        <div className="flex flex-1 flex-wrap items-center gap-2 min-w-0">
+          <div className="@container tv-focus-ring relative flex h-9 min-w-[180px] flex-1 items-center rounded-xl border border-[var(--gd-border)] bg-[var(--gd-bg)] pr-1">
+            <input
+              type="search"
+              value={search_query}
+              onChange={(event_object) => set_search_query(event_object.target.value)}
+              placeholder={searchLabel}
+              className="h-full min-w-0 flex-1 bg-transparent pl-9 pr-1 text-xs text-[var(--gd-text)] placeholder:text-[var(--gd-text-secondary)]/70"
+              aria-label={searchLabel}
+            />
+            <svg
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--gd-text-secondary)]"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={1.8}
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z" />
+            </svg>
+            <FolderSearchToggle foldersOnly={foldersOnly} onChange={setFoldersOnly} />
+          </div>
+
+          <div className="inline-flex h-9 shrink-0 items-center rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] px-3 text-xs font-medium text-[var(--gd-text-secondary)] whitespace-nowrap tabular-nums">
+            {search_query.trim()
+              ? t('duplicatesSummaryFiltered', {
+                  shownGroups: visible_summary.groupCount,
+                  shownFiles: visible_summary.fileCount,
+                  groups: summary_state.groupCount,
+                  files: summary_state.fileCount,
+                })
+              : t('duplicatesSummary', {
+                  groups: summary_state.groupCount,
+                  files: summary_state.fileCount,
+                })}
+          </div>
+
+          <SettingsSelect
+            value={sort_field}
+            onChange={(next_field) => set_sort_field(next_field)}
+            options={[
+              { value: 'wasted', label: t('duplicatesSortWasted') },
+              { value: 'count', label: t('duplicatesSortCount') },
+              { value: 'path', label: t('duplicatesSortPath') },
+              { value: 'originalSmaller', label: t('duplicatesSortOriginalSmaller') },
+            ]}
+            className="shrink-0"
+            size="sm"
+            ariaLabel={t('duplicatesSortLabel')}
+          />
+
+          <TooltipButton
+            type="button"
+            className={getActionButtonClass('icon')}
+            onClick={() =>
+              set_sort_direction((previous_direction) =>
+                previous_direction === 'desc' ? 'asc' : 'desc',
+              )
+            }
+            tooltip={
+              sort_direction === 'desc'
+                ? t('duplicatesSortDesc')
+                : t('duplicatesSortAsc')
+            }
+            aria-label={
+              sort_direction === 'desc'
+                ? t('duplicatesSortDesc')
+                : t('duplicatesSortAsc')
+            }
+          >
+            {sort_direction === 'desc' ? (
+              <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 4h13M3 8h9M3 12h5m10-4v12m0 0l-4-4m4 4l4-4" />
+              </svg>
+            ) : (
+              <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 4h13M3 8h9M3 12h5m10 8V8m0 0l-4 4m4-4l4 4" />
+              </svg>
+            )}
+          </TooltipButton>
+
+          <button
+            type="button"
+            className={getActionButtonClass('primary')}
+            onClick={() => {
+              pendingRestore.current = null;
+              void run_scan();
+            }}
+            disabled={loading_state || actions_busy}
+          >
+            {loading_state ? (
+              <>
+                <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                <span>{t('duplicatesScanning')}</span>
+              </>
+            ) : (
+              <>
                 <svg
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--gd-text-secondary)] opacity-60 pointer-events-none"
-                  fill="none"
+                  className="h-4 w-4 shrink-0"
                   viewBox="0 0 24 24"
+                  fill="none"
                   stroke="currentColor"
+                  strokeWidth={1.8}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 >
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                 </svg>
-                <FolderSearchToggle foldersOnly={foldersOnly} onChange={setFoldersOnly} />
-              </div>
+                <span>{t('duplicatesScan')}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </WorkspaceSubHeader>
 
-              <div className="shrink-0 flex items-center h-[38px] px-3 text-xs font-medium text-[var(--gd-text-secondary)] bg-[var(--gd-hover)]/70 rounded-lg border border-[var(--gd-border)]/60 whitespace-nowrap">
-                {search_query.trim()
-                  ? t('duplicatesSummaryFiltered', {
-                      shownGroups: visible_summary.groupCount,
-                      shownFiles: visible_summary.fileCount,
-                      groups: summary_state.groupCount,
-                      files: summary_state.fileCount,
-                    })
-                  : t('duplicatesSummary', {
-                      groups: summary_state.groupCount,
-                      files: summary_state.fileCount,
-                    })}
-              </div>
-
-              <SettingsSelect
-                value={sort_field}
-                onChange={(next_field) => set_sort_field(next_field)}
-                options={[
-                  { value: 'wasted', label: t('duplicatesSortWasted') },
-                  { value: 'count', label: t('duplicatesSortCount') },
-                  { value: 'path', label: t('duplicatesSortPath') },
-                  { value: 'originalSmaller', label: t('duplicatesSortOriginalSmaller') },
-                ]}
-                className="shrink-0"
-                size="sm"
-                ariaLabel={t('duplicatesSortLabel')}
-              />
-
-              <button
-                type="button"
-                className="gd-settings-btn shrink-0 flex items-center justify-center w-[38px] h-[38px] !p-0 text-sm font-semibold rounded-lg hover:border-[var(--gd-primary)] transition-colors"
-                onClick={() =>
-                  set_sort_direction((previous_direction) =>
-                    previous_direction === 'desc' ? 'asc' : 'desc',
-                  )
-                }
-                title={
-                  sort_direction === 'desc'
-                    ? t('duplicatesSortDesc')
-                    : t('duplicatesSortAsc')
-                }
-                aria-label={
-                  sort_direction === 'desc'
-                    ? t('duplicatesSortDesc')
-                    : t('duplicatesSortAsc')
-                }
-              >
-                {sort_direction === 'desc' ? '↓' : '↑'}
-              </button>
-
-              <button
-                type="button"
-                className="gd-settings-btn shrink-0 flex items-center gap-1.5 h-[38px] px-3 text-xs font-medium text-[var(--gd-primary)] hover:bg-[var(--gd-primary)]/10 transition-colors"
-                onClick={() => {
-                  pendingRestore.current = null;
-                  void run_scan();
-                }}
-                disabled={loading_state || actions_busy}
-              >
-                {loading_state ? (
-                  <>
-                    <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-[var(--gd-primary)] border-t-transparent" />
-                    <span>{t('duplicatesScanning')}</span>
-                  </>
-                ) : (
-                  <>
-                    <svg
-                      className="w-3.5 h-3.5 shrink-0"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3" />
-                    </svg>
-                    <span>{t('duplicatesScan')}</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {visible_duplicate_ids.length > 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <span className="text-sm text-[var(--gd-text-secondary)]">
-                  {selected_message_ids.length > 0
-                    ? t('duplicatesSelectedRatio', {
-                        selected: selected_message_ids.length,
-                        total: visible_duplicate_ids.length,
-                      })
-                    : t('duplicatesNoneSelected')}
-                </span>
-                <div className="flex items-center gap-2">
-                  {are_all_visible_selected ? (
-                    <button
-                      type="button"
-                      className="gd-settings-btn"
-                      onClick={deselect_all_visible_duplicates}
-                      disabled={actions_busy}
-                    >
-                      {t('duplicatesClearSelection')}
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="gd-settings-btn"
-                        onClick={select_all_visible_duplicates}
-                        disabled={actions_busy}
-                      >
-                        {t('duplicatesSelectAllCopies', { n: visible_duplicate_ids.length })}
-                      </button>
-                      {selected_message_ids.length > 0 ? (
-                        <button
-                          type="button"
-                          className="gd-settings-btn"
-                          onClick={() => set_selected_message_ids([])}
-                          disabled={actions_busy}
-                        >
-                          {t('duplicatesClearSelection')}
-                        </button>
-                      ) : null}
-                    </>
-                  )}
+      {visible_duplicate_ids.length > 0 ? (
+        <div className="px-3 pt-3 shrink-0">
+          <BulkSelectionStrip
+            rounded
+            summary={
+              selected_message_ids.length > 0
+                ? t('duplicatesSelectedRatio', {
+                    selected: selected_message_ids.length,
+                    total: visible_duplicate_ids.length,
+                  })
+                : t('duplicatesNoneSelected')
+            }
+            actions={
+              <>
+                {are_all_visible_selected ? (
                   <button
                     type="button"
-                    className="gd-dialog-btn gd-dialog-btn--primary"
-                    onClick={() => void run_delete_forever(selected_message_ids)}
-                    disabled={actions_busy || selected_message_ids.length === 0}
+                    className={getActionButtonClass('secondary', 'sm')}
+                    onClick={deselect_all_visible_duplicates}
+                    disabled={actions_busy}
                   >
-                    {is_deleting
-                      ? delete_progress?.total
-                        ? `${delete_progress.done}/${delete_progress.total} (${delete_progress.percent}%)`
-                        : t('duplicatesDeleting')
-                      : t('duplicatesDeleteSelected', { n: selected_message_ids.length })}
+                    {t('duplicatesClearSelection')}
                   </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={getActionButtonClass('secondary', 'sm')}
+                      onClick={select_all_visible_duplicates}
+                      disabled={actions_busy}
+                    >
+                      {t('duplicatesSelectAllCopies', { n: visible_duplicate_ids.length })}
+                    </button>
+                    {selected_message_ids.length > 0 ? (
+                      <button
+                        type="button"
+                        className={getActionButtonClass('secondary', 'sm')}
+                        onClick={() => set_selected_message_ids([])}
+                        disabled={actions_busy}
+                      >
+                        {t('duplicatesClearSelection')}
+                      </button>
+                    ) : null}
+                  </>
+                )}
+                <button
+                  type="button"
+                  className={getActionButtonClass('danger', 'sm')}
+                  onClick={() => void run_delete_forever(selected_message_ids)}
+                  disabled={actions_busy || selected_message_ids.length === 0}
+                >
+                  {is_deleting
+                    ? delete_progress?.total
+                      ? `${delete_progress.done}/${delete_progress.total} (${delete_progress.percent}%)`
+                      : t('duplicatesDeleting')
+                    : t('duplicatesDeleteSelected', { n: selected_message_ids.length })}
+                </button>
+              </>
+            }
+          />
         </div>
-      </section>
+      ) : null}
 
-      <section ref={listRef} className="gd-settings-group mt-3 mb-0 min-h-0 flex-1 overflow-auto"
-        onScroll={event => {
+      <section
+        ref={listRef}
+        className="min-h-0 flex-1 overflow-auto p-3"
+        onScroll={(event) => {
           const saved = history.current()?.duplicateState;
           if (saved && !pendingRestore.current) {
             history.remember({ duplicateState: { ...saved, top: event.currentTarget.scrollTop } });
           }
-        }}>
-        {error_text ? <p className="mb-3 text-sm text-red-500">{error_text}</p> : null}
+        }}
+      >
+        {error_text ? <p className="mb-3 text-xs font-medium text-[var(--gd-danger)]">{error_text}</p> : null}
         {resolving_group_id ? (
-          <p className="mb-3 text-sm text-[var(--gd-text-secondary)]">{t('duplicatesResolving')}</p>
+          <p className="mb-3 text-xs text-[var(--gd-text-secondary)]">{t('duplicatesResolving')}</p>
         ) : null}
         {is_deleting ? (
           <div className="mb-3 rounded-lg border border-[var(--gd-border)] bg-[var(--gd-card)] p-3 shadow-sm">
@@ -658,20 +676,20 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
         ) : null}
 
         {loading_state && group_list.length === 0 ? (
-          <div className="gd-settings-card p-4 text-sm text-[var(--gd-text-secondary)]">{t('duplicatesScanning')}</div>
+          <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-8 text-center text-xs text-[var(--gd-text-secondary)]">{t('duplicatesScanning')}</div>
         ) : null}
 
         {!loading_state && group_list.length === 0 ? (
-          <div className="gd-settings-card p-4 text-sm text-[var(--gd-text-secondary)]">{t('duplicatesEmpty')}</div>
+          <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-8 text-center text-xs text-[var(--gd-text-secondary)]">{t('duplicatesEmpty')}</div>
         ) : null}
 
         {!loading_state && group_list.length > 0 && visible_groups.length === 0 ? (
-          <div className="gd-settings-card p-4 text-sm text-[var(--gd-text-secondary)]">
+          <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-8 text-center text-xs text-[var(--gd-text-secondary)]">
             {t('duplicatesSearchEmpty')}
           </div>
         ) : null}
 
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2.5">
           {visible_groups.map((group_item) => {
             const is_open = expanded_id_set.has(group_item.id);
             const is_resolving = resolving_group_id === group_item.id;
@@ -694,12 +712,12 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
               <div
                 key={group_item.id}
                 data-duplicate-group={group_item.id}
-                className={`gd-settings-card overflow-hidden ${
+                className={`rounded-xl border bg-[var(--gd-surface)] shadow-xs overflow-hidden ${
                   original_undersized
                     ? 'border-[var(--gd-danger)]'
                     : has_group_selection
                       ? 'border-[var(--gd-primary)]'
-                      : ''
+                      : 'border-[var(--gd-border)]'
                 } ${has_group_selection ? 'bg-[var(--gd-selected)]' : ''} ${
                   original_undersized && !has_group_selection
                     ? 'bg-[color-mix(in_srgb,var(--gd-danger)_10%,transparent)]'
@@ -707,7 +725,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                 }`}
               >
                 <div
-                  className={`flex items-center gap-2 px-4 py-3 hover:bg-[var(--gd-hover)] ${
+                  className={`flex items-center gap-2 px-4 py-3 hover:bg-[var(--gd-surface-hover)] transition-colors ${
                     has_group_selection
                       ? 'bg-[var(--gd-selected)]'
                       : original_undersized
@@ -723,12 +741,12 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                          className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
                             group_item.kind === 'same_hash'
                               ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20'
                               : group_item.kind === 'conflict_name'
                                 ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
-                                : 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20'
+                                : 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border border-[var(--gd-primary)]/25'
                           }`}
                         >
                           {group_item.kind === 'same_hash'
@@ -743,6 +761,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                               ? 'text-[var(--gd-danger)]'
                               : 'text-[var(--gd-text)]'
                           }`}
+                          onMouseEnter={(e) => applyConditionalTruncationTitle(e, group_item.originalPath)}
                         >
                           {group_item.originalPath}
                         </span>
@@ -791,25 +810,25 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                             : t('duplicatesSameContent')}
                     </span>
                   </button>
-                  <button
+                  <TooltipButton
                     type="button"
                     className="gd-row-action shrink-0"
-                    title={t('duplicatesOpenFolder')}
+                    tooltip={t('duplicatesOpenFolder')}
                     aria-label={t('duplicatesOpenFolder')}
                     onClick={() => openFolderFromGroup(group_item.originalPath, group_item.id)}
                   >
                     <IconFolder className="h-5 w-5" />
-                  </button>
+                  </TooltipButton>
                 </div>
 
                 {is_open ? (
                   <div>
-                    <div className="flex flex-wrap items-center justify-between gap-3 bg-[var(--gd-surface-elevated)] px-4 py-2 text-xs text-[var(--gd-text-secondary)]">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-b border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] px-4 py-2 text-xs text-[var(--gd-text-secondary)]">
                       <div className="flex items-center gap-3">
-                        <label className="inline-flex items-center gap-2">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
                           <input
                             type="checkbox"
-                            className="gd-duplicates-checkbox"
+                            className="gd-row-checkbox"
                             checked={all_group_selected}
                             onChange={(event_object) =>
                               set_group_selection(group_item, event_object.target.checked)
@@ -819,10 +838,10 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                           <span>{t('duplicatesSelectAllInGroup')}</span>
                         </label>
                         {group_item.kind === 'same_hash' && (group_item.members?.length || 0) > 1 ? (
-                          <div className="flex items-center gap-1.5 border-l border-[var(--gd-border)] pl-3">
+                          <div className="flex items-center gap-1 border-l border-[var(--gd-border)] pl-3">
                             <button
                               type="button"
-                              className="text-xs font-medium text-[var(--gd-primary)] hover:underline"
+                              className="rounded-md px-2 py-0.5 text-xs font-medium text-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] transition-colors"
                               onClick={() => select_keep_oldest_in_group(group_item)}
                               disabled={group_busy}
                             >
@@ -831,7 +850,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                             <span className="text-[var(--gd-border)]">·</span>
                             <button
                               type="button"
-                              className="text-xs font-medium text-[var(--gd-primary)] hover:underline"
+                              className="rounded-md px-2 py-0.5 text-xs font-medium text-[var(--gd-primary)] hover:bg-[var(--gd-primary-light)] transition-colors"
                               onClick={() => select_keep_newest_in_group(group_item)}
                               disabled={group_busy}
                             >
@@ -861,7 +880,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                         return (
                           <li
                             key={member_item.messageId}
-                            className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--gd-hover)] ${
+                            className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--gd-surface-hover)] transition-colors ${
                               is_undersized_original
                                 ? 'bg-[color-mix(in_srgb,var(--gd-danger)_12%,transparent)]'
                                 : member_selected
@@ -875,7 +894,7 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                             <div className="flex min-w-0 items-start gap-3">
                               <input
                                 type="checkbox"
-                                className="gd-duplicates-checkbox mt-1"
+                                className="gd-row-checkbox mt-1"
                                 checked={member_selected}
                                 onChange={() => toggle_member_selected(member_item.messageId)}
                                 onClick={(event_object) => event_object.stopPropagation()}
@@ -889,6 +908,12 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                                       ? 'text-[var(--gd-danger)]'
                                       : 'text-[var(--gd-text)]'
                                   }`}
+                                  onMouseEnter={(e) =>
+                                    applyConditionalTruncationTitle(
+                                      e,
+                                      member_item.path?.split('/').pop() || member_item.path,
+                                    )
+                                  }
                                 >
                                   {member_item.path?.split('/').pop() || member_item.path}
                                 </div>
@@ -899,7 +924,12 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                                       : 'text-[var(--gd-text-secondary)]'
                                   }`}
                                 >
-                                  <div className="truncate">{member_item.path}</div>
+                                  <div
+                                    className="truncate"
+                                    onMouseEnter={(e) => applyConditionalTruncationTitle(e, member_item.path)}
+                                  >
+                                    {member_item.path}
+                                  </div>
                                   <div className="mt-0.5">
                                     {format_size(member_item.size)} · {short_sha(member_item.sha256)}
                                     {member_item.isOriginal ? ` · ${t('duplicatesBadgeOriginal')}` : ''}
@@ -915,52 +945,52 @@ export function DuplicatesScreen({ history, onOpenFolder }) {
                             </div>
 
                             <div
-                              className="flex shrink-0 items-center gap-2"
+                              className="flex shrink-0 items-center gap-1.5"
                               onClick={(event_object) => event_object.stopPropagation()}
                             >
                               {group_item.kind === 'same_hash' ? (
-                                <button
+                                <TooltipButton
                                   type="button"
                                   className="gd-row-action"
-                                  title={t('duplicatesOpenFolder')}
+                                  tooltip={t('duplicatesOpenFolder')}
                                   aria-label={t('duplicatesOpenFolder')}
                                   onClick={() => openFolderFromGroup(member_item.path, group_item.id)}
                                   disabled={group_busy}
                                 >
                                   <IconFolder className="h-4 w-4" />
-                                </button>
+                                </TooltipButton>
                               ) : null}
-                              <button
+                              <TooltipButton
                                 type="button"
                                 className="gd-row-action"
-                                title={t('rename')}
+                                tooltip={t('rename')}
                                 aria-label={t('rename')}
                                 onClick={() => void run_rename(member_item)}
                                 disabled={group_busy}
                               >
-                                <IconRename className="h-5 w-5" />
-                              </button>
-                              <button
+                                <IconRename className="h-4 w-4" />
+                              </TooltipButton>
+                              <TooltipButton
                                 type="button"
-                                className="gd-row-action text-[var(--gd-danger, #c5221f)]"
-                                title={t('duplicatesDeleteForever')}
+                                className="gd-row-action text-[var(--gd-danger)]"
+                                tooltip={t('duplicatesDeleteForever')}
                                 aria-label={t('duplicatesDeleteForever')}
                                 onClick={() => void run_delete_forever([member_item.messageId])}
                                 disabled={group_busy}
                               >
                                 {member_deleting ? (
                                   <span
-                                    className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent"
+                                    className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
                                     role="status"
                                   />
                                 ) : (
-                                  <IconDeleteForever className="h-5 w-5" />
+                                  <IconDeleteForever className="h-4 w-4" />
                                 )}
-                              </button>
+                              </TooltipButton>
                               {can_keep ? (
                                 <button
                                   type="button"
-                                  className="gd-dialog-btn gd-dialog-btn--primary"
+                                  className={getActionButtonClass('soft-primary', 'sm')}
                                   onClick={() =>
                                     void run_keep(
                                       group_item.id,
