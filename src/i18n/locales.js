@@ -1183,6 +1183,11 @@ export const vi = {
   updateTypeNew: 'Mới',
   updateTypeFix: 'Sửa lỗi',
   updateTypeImprove: 'Cải tiến',
+  updateFilterAll: 'Tất cả',
+  updateStatusAvailable: 'Phiên bản khả dụng',
+  updateStatusDownloading: 'Đang tải xuống',
+  updateStatusReady: 'Đã sẵn sàng',
+  updateItemCount: '{count} mục',
   updateCheckFailed: 'Không thể kiểm tra cập nhật',
   updateDownloadFailed: 'Tải bản cập nhật thất bại',
 
@@ -2459,6 +2464,11 @@ export const en = {
   updateTypeNew: 'New',
   updateTypeFix: 'Fix',
   updateTypeImprove: 'Improvement',
+  updateFilterAll: 'All',
+  updateStatusAvailable: 'Update available',
+  updateStatusDownloading: 'Downloading',
+  updateStatusReady: 'Ready to install',
+  updateItemCount: '{count} items',
   updateCheckFailed: 'Failed to check for updates',
   updateDownloadFailed: 'Failed to download update',
 
