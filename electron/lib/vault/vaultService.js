@@ -1294,7 +1294,7 @@ class VaultService {
             const file = /** @type {Record<string, unknown>} */ (u.file);
             if (uploadFileId != null && this._tdId(file.id) !== uploadFileId) break;
             const remote = /** @type {Record<string, unknown>} */ (file.remote || {});
-            const size = Number(file.size) || 0;
+            const size = Number(file.size) || Number(file.expected_size) || 0;
             const up = Number(remote.uploaded_size) || 0;
             if (size > 0) {
               lastProgressAt = Date.now();

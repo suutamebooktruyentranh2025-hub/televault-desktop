@@ -195,3 +195,67 @@ test('multi-worker progress tracks individual tasks without speed or progress co
   assert.ok(t2.speedBps > 0, `t2 speed should be > 0, got ${t2.speedBps}`);
 });
 
+test('_notifyProgress flushes trailing update when a second worker updates within the 200ms throttle window', async () => {
+  const sync_service = makeService();
+  const payloads = [];
+  sync_service.onProgress = (payload) => payloads.push(payload);
+  sync_service._activeWorkersMap = new Map([
+    ['w1', {
+      workerId: 'w1',
+      driveFileId: 'id-1',
+      fileName: 'file1.mobi',
+      size: 10_000_000,
+      phase: 'upload',
+      progress: 0.2,
+      downloadProgress: 1,
+      uploadProgress: 0.2,
+      speedBps: 500_000,
+    }],
+  ]);
+
+  let fake_now = 1_000_000;
+  sync_service._now = () => fake_now;
+  sync_service._lastProgressNotifyAt = 0;
+
+  sync_service._notifyProgress();
+  assert.equal(payloads.length, 1);
+  assert.equal(payloads[0].activeTasks[0].uploadProgress, 0.2);
+
+  // Within the 200ms window, worker updates upload progress
+  fake_now += 50;
+  sync_service._activeWorkersMap.get('w1').uploadProgress = 0.65;
+  sync_service._activeWorkersMap.get('w1').progress = 0.65;
+  sync_service._notifyProgress();
+  assert.equal(payloads.length, 1, 'should not emit synchronously inside throttle window');
+
+  // After trailing delay elapses, latest state must be flushed
+  await new Promise((resolve) => setTimeout(resolve, 210));
+  assert.equal(payloads.length, 2, 'trailing progress update must be flushed');
+  assert.equal(payloads[1].activeTasks[0].uploadProgress, 0.65);
+});
+
+test('dispose cancels pending trailing progress flush', async () => {
+  const sync_service = makeService();
+  const payloads = [];
+  sync_service.onProgress = (payload) => payloads.push(payload);
+  sync_service.stopPolling = () => {};
+  sync_service._getAccountDb = () => null;
+  sync_service._closeSharedDb = () => {};
+  sync_service.auth = null;
+
+  let fake_now = 1_000_000;
+  sync_service._now = () => fake_now;
+  sync_service._lastProgressNotifyAt = 0;
+
+  sync_service._notifyProgress();
+  assert.equal(payloads.length, 1);
+
+  fake_now += 40;
+  sync_service._notifyProgress();
+  assert.equal(payloads.length, 1);
+
+  sync_service.dispose();
+  await new Promise((resolve) => setTimeout(resolve, 210));
+  assert.equal(payloads.length, 1, 'must not emit stale trailing progress after dispose');
+});
+

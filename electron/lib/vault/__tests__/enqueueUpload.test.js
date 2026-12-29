@@ -182,6 +182,44 @@ describe('VaultService.enqueueUpload', () => {
     assert.equal(realId, 999);
   });
 
+  test('_awaitUploadComplete falls back to file.expected_size when file.size is 0', async () => {
+    let updateHandler = null;
+    vault.client = {
+      invoke: async () => ({}),
+      on: (event, handler) => {
+        if (event === 'update') updateHandler = handler;
+      },
+      off: (event, handler) => {
+        if (event === 'update' && updateHandler === handler) updateHandler = null;
+      },
+    };
+
+    const reported = [];
+    const promise = vault._awaitUploadComplete(101, (f) => reported.push(f), 7);
+
+    try {
+      updateHandler({
+        _: 'updateFile',
+        file: {
+          id: 7,
+          size: 0,
+          expected_size: 1000,
+          remote: { uploaded_size: 400, is_uploading_completed: false },
+        },
+      });
+      assert.deepEqual(reported, [0.4]);
+    } finally {
+      updateHandler?.({
+        _: 'updateMessageSendSucceeded',
+        old_message_id: 101,
+        message: { id: 1001 },
+      });
+    }
+
+    const realId = await promise;
+    assert.equal(realId, 1001);
+  });
+
   test('does not persist gdrive uploads into the manual transfers table', async () => {
     const filePath = path.join(tmpDir, 'gdrive_item.cbz');
     fs.writeFileSync(filePath, 'gdrive content');

@@ -79,12 +79,36 @@ const downloaderMethods = {
     };
   },
 
+  _clearProgressNotifyTimer() {
+    if (this._progressNotifyTimer) {
+      clearTimeout(this._progressNotifyTimer);
+      this._progressNotifyTimer = null;
+    }
+  },
+
   _notifyProgress() {
+    if (this._disposed) return;
     const now = typeof this._now === 'function' ? this._now() : Date.now();
-    if (now - this._lastProgressNotifyAt < 200) return;
-    this._lastProgressNotifyAt = now;
-    if (typeof this.onProgress === 'function') {
-      this.onProgress(this.getProgressSnapshot());
+    const elapsed = now - (this._lastProgressNotifyAt || 0);
+    if (elapsed >= 200) {
+      this._clearProgressNotifyTimer();
+      this._lastProgressNotifyAt = now;
+      if (typeof this.onProgress === 'function') {
+        this.onProgress(this.getProgressSnapshot());
+      }
+      return;
+    }
+    if (!this._progressNotifyTimer) {
+      const delay = Math.max(1, 200 - elapsed);
+      this._progressNotifyTimer = setTimeout(() => {
+        this._progressNotifyTimer = null;
+        if (this._disposed) return;
+        this._lastProgressNotifyAt = typeof this._now === 'function' ? this._now() : Date.now();
+        if (typeof this.onProgress === 'function') {
+          this.onProgress(this.getProgressSnapshot());
+        }
+      }, delay);
+      this._progressNotifyTimer.unref?.();
     }
   },
 

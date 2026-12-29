@@ -101,6 +101,7 @@ class GDriveSyncService {
     this._uploadFraction = 0;
     this._downloadSpeedTracker = createSpeedTracker();
     this._lastProgressNotifyAt = 0;
+    this._progressNotifyTimer = null;
     this.scanPhase = null; // 'scanning' | 'syncing' | null
     this.scanInfo = null;  // { currentFolder, filesFound }
     /** @type {NodeJS.Timeout | null} */
@@ -339,6 +340,7 @@ class GDriveSyncService {
     }
 
     this._lifecycleGeneration = (this._lifecycleGeneration || 0) + 1;
+    this._clearProgressNotifyTimer?.();
     this.stopPolling();
     this._activeAbortController?.abort();
     this._pollAbortController?.abort();
@@ -1000,6 +1002,7 @@ class GDriveSyncService {
 
   disconnect({ keepCredentials = true, clearSubscriptions = false } = {}) {
     this._lifecycleGeneration = (this._lifecycleGeneration || 0) + 1;
+    this._clearProgressNotifyTimer?.();
     this.stopPolling();
     this._activeAbortController?.abort();
     this._pollAbortController?.abort();
@@ -1040,6 +1043,7 @@ class GDriveSyncService {
 
   dispose() {
     this._disposed = true;
+    this._clearProgressNotifyTimer?.();
     this._lifecycleGeneration = (this._lifecycleGeneration || 0) + 1;
     this.stopPolling?.();
     this._activeAbortController?.abort();
