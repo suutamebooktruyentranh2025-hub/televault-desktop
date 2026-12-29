@@ -145,6 +145,18 @@ app.whenReady().then(async () => {
     return { ok: true, path: result.filePaths[0] };
   });
 
+  ipcMain.handle('shell:showItemInFolder', async (_evt, { path: targetPath } = {}) => {
+    const fs = require('fs');
+    const resolved = typeof targetPath === 'string' ? targetPath.trim() : '';
+    if (resolved && fs.existsSync(resolved)) {
+      shell.showItemInFolder(resolved);
+      return { ok: true };
+    }
+    const downloadsDir = app.getPath('downloads');
+    await shell.openPath(downloadsDir);
+    return { ok: true, fallback: true };
+  });
+
   const { registerSessionHandlers } = require('./lib/ipc/sessionHandlers');
   const sessionController = registerSessionHandlers({ userDataPath: app.getPath('userData') });
   createWindow();

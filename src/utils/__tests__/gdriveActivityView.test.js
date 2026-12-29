@@ -45,7 +45,7 @@ test('classifyQueueItemStage resolves active tasks, fallback sync, and waiting s
   assert.equal(fb.downloadProgress, 0.5);
 });
 
-test('summarizeQueueTelemetry sums speed and deduplicates active bots', () => {
+test('summarizeQueueTelemetry sums speed by phase and deduplicates active bots', () => {
   const activeTasks = [
     { driveFileId: '1', phase: 'download', speedBps: 512, uploaderLabel: '@botA', uploaderType: 'bot' },
     { driveFileId: '2', phase: 'upload', speedBps: 1024, uploaderLabel: '@botA', uploaderType: 'bot' },
@@ -54,16 +54,29 @@ test('summarizeQueueTelemetry sums speed and deduplicates active bots', () => {
   ];
   assert.deepEqual(summarizeQueueTelemetry(activeTasks, null), {
     totalSpeedBps: 1892,
+    downloadSpeedBps: 512,
+    uploadSpeedBps: 1380,
     activeCount: 4,
     botCount: 2,
   });
   assert.deepEqual(summarizeQueueTelemetry([], { fileName: 'a.cbz', phase: 'download', speedBps: 300 }), {
     totalSpeedBps: 300,
+    downloadSpeedBps: 300,
+    uploadSpeedBps: 0,
+    activeCount: 1,
+    botCount: 0,
+  });
+  assert.deepEqual(summarizeQueueTelemetry([], { fileName: 'b.cbz', phase: 'upload', speedBps: 450 }), {
+    totalSpeedBps: 450,
+    downloadSpeedBps: 0,
+    uploadSpeedBps: 450,
     activeCount: 1,
     botCount: 0,
   });
   assert.deepEqual(summarizeQueueTelemetry([], null), {
     totalSpeedBps: 0,
+    downloadSpeedBps: 0,
+    uploadSpeedBps: 0,
     activeCount: 0,
     botCount: 0,
   });

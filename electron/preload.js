@@ -104,9 +104,12 @@ contextBridge.exposeInMainWorld('televault', {
     readFileText: (messageId) => ipcRenderer.invoke('vault:readFileText', { messageId }),
     getTransfers: () => ipcRenderer.invoke('vault:getTransfers'),
     cancelTransfer: (taskId) => ipcRenderer.invoke('vault:cancelTransfer', { taskId }),
+    cancelAllTransfers: () => ipcRenderer.invoke('vault:cancelAllTransfers'),
     retryTransfer: (taskId) => ipcRenderer.invoke('vault:retryTransfer', { taskId }),
+    pauseTransfer: (taskId) => ipcRenderer.invoke('vault:pauseTransfer', { taskId }),
     resumeTransfer: (taskId) => ipcRenderer.invoke('vault:resumeTransfer', { taskId }),
     clearFinishedTransfers: () => ipcRenderer.invoke('vault:clearFinishedTransfers'),
+    openDownloadFolder: (targetPath) => ipcRenderer.invoke('vault:openDownloadFolder', { path: targetPath }),
     onChanged: (callback) => {
       const listener = () => callback();
       ipcRenderer.on('vault:changed', listener);
@@ -305,6 +308,7 @@ contextBridge.exposeInMainWorld('televault', {
   shell: {
     openExternal: (url) => ipcRenderer.invoke('shell:openExternal', { url }),
     pickDirectory: () => ipcRenderer.invoke('shell:pickDirectory'),
+    showItemInFolder: (targetPath) => ipcRenderer.invoke('shell:showItemInFolder', { path: targetPath }),
   },
   updater: {
     getVersion: () => ipcRenderer.invoke('update:getVersion'),

@@ -12,7 +12,10 @@ export function sortTransferTasks(tasks) {
     .sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9));
 }
 
-function matchesQuery(task, normalizedQuery) {
+function matchesFilter(task, normalizedQuery, kindFilter) {
+  if (kindFilter && kindFilter !== 'all' && task.kind !== kindFilter) {
+    return false;
+  }
   if (!normalizedQuery) return true;
   const label = String(task.label || '').toLowerCase();
   const vaultPath = String(task.metadata?.vaultPath || '').toLowerCase();
@@ -20,28 +23,47 @@ function matchesQuery(task, normalizedQuery) {
 }
 
 /**
- * Compute sorted/filtered active & finished transfer lists and aggregate speed/progress.
+ * Compute sorted/filtered active, failed, history & finished transfer lists
+ * and aggregate separated download/upload speeds and progress.
  *
  * @param {Array<object>} tasks
- * @param {string} query
+ * @param {string} [query='']
+ * @param {'all' | 'upload' | 'download'} [kindFilter='all']
  */
-export function summarizeTransferTasks(tasks, query = '') {
+export function summarizeTransferTasks(tasks, query = '', kindFilter = 'all') {
   const sorted = sortTransferTasks(tasks);
   const active = sorted.filter(
     (task) => task.status === 'running' || task.status === 'queued' || task.status === 'paused',
   );
+  const failed = sorted.filter((task) => task.status === 'failed');
+  const history = sorted.filter((task) => task.status === 'done');
   const finished = sorted.filter((task) => task.status === 'done' || task.status === 'failed');
 
   const normalizedQuery = String(query || '').trim().toLowerCase();
-  const filteredActive = active.filter((task) => matchesQuery(task, normalizedQuery));
-  const filteredFinished = finished.filter((task) => matchesQuery(task, normalizedQuery));
+  const filteredActive = active.filter((task) => matchesFilter(task, normalizedQuery, kindFilter));
+  const filteredFailed = failed.filter((task) => matchesFilter(task, normalizedQuery, kindFilter));
+  const filteredHistory = history.filter((task) => matchesFilter(task, normalizedQuery, kindFilter));
+  const filteredFinished = finished.filter((task) => matchesFilter(task, normalizedQuery, kindFilter));
 
   const running = active.filter((task) => task.status === 'running');
   const runningCount = running.length;
-  const failedCount = finished.filter((task) => task.status === 'failed').length;
-  const doneCount = finished.filter((task) => task.status === 'done').length;
+  const failedCount = failed.length;
+  const doneCount = history.length;
 
-  const totalSpeedBps = running.reduce((sum, task) => sum + (Number(task.speedBps) || 0), 0);
+  let totalSpeedBps = 0;
+  let downloadSpeedBps = 0;
+  let uploadSpeedBps = 0;
+
+  for (const task of running) {
+    const speed = Number(task.speedBps) || 0;
+    totalSpeedBps += speed;
+    if (task.kind === 'download') {
+      downloadSpeedBps += speed;
+    } else if (task.kind === 'upload') {
+      uploadSpeedBps += speed;
+    }
+  }
+
   const averageProgressPct =
     runningCount > 0
       ? Math.min(
@@ -57,13 +79,19 @@ export function summarizeTransferTasks(tasks, query = '') {
 
   return {
     active,
+    failed,
+    history,
     finished,
     filteredActive,
+    filteredFailed,
+    filteredHistory,
     filteredFinished,
     runningCount,
     failedCount,
     doneCount,
     totalSpeedBps,
+    downloadSpeedBps,
+    uploadSpeedBps,
     averageProgressPct,
   };
 }

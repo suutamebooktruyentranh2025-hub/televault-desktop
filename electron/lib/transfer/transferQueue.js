@@ -175,22 +175,59 @@ class TransferQueue {
   }
 
   cancel(taskId) {
-    let canceled = false;
-    for (const [task] of this._waiting) {
-      if (task.id === taskId && task.status === 'queued') {
-        task.status = 'cancelled';
-        this._notify(task);
-        canceled = true;
-      }
+    const waitingIdx = this._waiting.findIndex(([task]) => task.id === taskId && task.status === 'queued');
+    if (waitingIdx !== -1) {
+      const [task, , reject] = this._waiting.splice(waitingIdx, 1)[0];
+      task.status = 'cancelled';
+      this._notify(task);
+      reject?.(new Error('Transfer cancelled'));
+      return true;
     }
-    if (!canceled) {
-      const runningTask = this.tasks.find((t) => t.id === taskId && t.status === 'running');
-      if (runningTask) {
-        runningTask.status = 'cancelled';
-        runningTask.abortController.abort();
-        this._notify(runningTask);
+    const task = this.tasks.find(
+      (t) => t.id === taskId && (t.status === 'running' || t.status === 'paused'),
+    );
+    if (task) {
+      const wasRunning = task.status === 'running';
+      const wasPaused = task.status === 'paused';
+      task.status = 'cancelled';
+      if (wasRunning) {
+        task.abortController.abort();
       }
+      this._notify(task);
+      if (wasPaused) {
+        task._rejectOnCancel?.();
+      }
+      return true;
     }
+    return false;
+  }
+
+  cancelAll() {
+    const activeIds = this.tasks
+      .filter((t) => t.status === 'queued' || t.status === 'running' || t.status === 'paused')
+      .map((t) => t.id);
+    for (const id of activeIds) {
+      this.cancel(id);
+    }
+    return activeIds.length;
+  }
+
+  pauseTask(taskId) {
+    const waitingIdx = this._waiting.findIndex(([task]) => task.id === taskId && task.status === 'queued');
+    if (waitingIdx !== -1) {
+      const [task] = this._waiting.splice(waitingIdx, 1)[0];
+      task.status = 'paused';
+      this._notify(task);
+      return true;
+    }
+    const runningTask = this.tasks.find((t) => t.id === taskId && t.status === 'running');
+    if (runningTask) {
+      runningTask.status = 'paused';
+      runningTask.abortController.abort();
+      this._notify(runningTask);
+      return true;
+    }
+    return false;
   }
 
   clearFinished() {
@@ -283,7 +320,7 @@ class TransferQueue {
           this._touchProgressNotify();
         }, task.abortController.signal);
 
-        if (task.status === 'cancelled') return;
+        if (task.status === 'cancelled' || task.status === 'paused') return;
         task.status = 'done';
         task.phase = 'done';
         if (task.kind === 'upload' && !isBotPoolTask) {
@@ -298,7 +335,7 @@ class TransferQueue {
         }
         return;
       } catch (e) {
-        if (task.status === 'cancelled') return;
+        if (task.status === 'cancelled' || task.status === 'paused') return;
         task.error = e;
         const floodWaitSec = parseFloodWaitSeconds(e);
         const isStall = Boolean(e?.isUploadStall) || /Upload stalled/i.test(String(e?.message || ''));

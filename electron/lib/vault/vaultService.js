@@ -1369,7 +1369,13 @@ class VaultService {
       run: async (report, signal) =>
         this._runDownload(entry, report, resolvePath, rejectPath, signal, task),
     });
+    task._rejectOnCancel = () => rejectPath(new Error('Transfer cancelled'));
     const done = this.queue.add(task);
+    done.catch((err) => {
+      if (task.status !== 'paused') {
+        rejectPath(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
     return { task, done: pathPromise };
   }
 
@@ -1523,7 +1529,9 @@ class VaultService {
       this._evictCacheAfterDownload();
       resolvePath(localPath);
     } catch (e) {
-      rejectPath(e instanceof Error ? e : new Error(String(e)));
+      if (task?.status !== 'paused') {
+        rejectPath(e instanceof Error ? e : new Error(String(e)));
+      }
       throw e;
     }
   }
@@ -1645,6 +1653,12 @@ class VaultService {
         const { done } = this.enqueueDownload(entry);
         void Promise.resolve(done).catch(() => {});
       }
+    }
+  }
+
+  pauseTransfer(task) {
+    if (this.queue.pauseTask(task.id) && task.persistId != null) {
+      this.db.transferUpdate(task.persistId, { status: 'paused' });
     }
   }
 

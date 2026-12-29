@@ -161,8 +161,14 @@ export function useVaultNavigation({ t, vault, sharedVaults }) {
     const isLocalConfigured = Boolean(local?.enabled || (local?.syncEnabled && local?.syncFolder));
     const isGDriveConnected = Boolean(gd?.connected);
 
-    const isLocalSyncing = isLocalConfigured && local?.status === 'syncing';
-    const isGDriveSyncing = isGDriveConnected && (gd?.status === 'syncing' || Boolean(gd?.scanPhase) || Boolean(gd?.currentSyncFile));
+    const isLocalPaused = isLocalConfigured && local?.status === 'paused';
+    const isGDrivePaused = isGDriveConnected && Boolean(gd?.isPaused || gd?.status === 'paused');
+
+    const isLocalSyncing = isLocalConfigured && !isLocalPaused && local?.status === 'syncing';
+    const isGDriveSyncing =
+      isGDriveConnected &&
+      !isGDrivePaused &&
+      (gd?.status === 'syncing' || Boolean(gd?.scanPhase) || Boolean(gd?.currentSyncFile));
 
     const isLocalError = isLocalConfigured && (local?.status === 'error' || Boolean(local?.lastError));
     const isGDriveError = isGDriveConnected && (gd?.status === 'error' || Boolean(gd?.lastError));
@@ -171,9 +177,6 @@ export function useVaultNavigation({ t, vault, sharedVaults }) {
 
     const isLocalPending = isLocalConfigured && (local?.pendingCount > 0);
     const isGDrivePending = isGDriveConnected && (gd?.pendingCount > 0);
-
-    const isLocalPaused = isLocalConfigured && local?.status === 'paused';
-    const isGDrivePaused = isGDriveConnected && (gd?.isPaused || gd?.status === 'paused');
 
     const totalPendingCount = (isLocalConfigured ? (local?.pendingCount || 0) : 0) +
                               (isGDriveConnected ? (gd?.pendingCount || 0) : 0);
@@ -190,12 +193,12 @@ export function useVaultNavigation({ t, vault, sharedVaults }) {
     } else if (isLocalConflict) {
       status = 'conflict';
       labelKey = 'syncStatusConflict';
-    } else if (isLocalPending || isGDrivePending) {
-      status = 'pending';
-      labelKey = 'syncStatusPending';
     } else if (isLocalPaused || isGDrivePaused) {
       status = 'paused';
       labelKey = 'syncStatusPaused';
+    } else if (isLocalPending || isGDrivePending) {
+      status = 'pending';
+      labelKey = 'syncStatusPending';
     } else if (isGDriveConnected || isLocalConfigured) {
       const gdSynced = isGDriveConnected && (gd?.syncedCount > 0 || (!gd?.pendingCount && !gd?.scanPhase));
       const localSynced = isLocalConfigured && (local?.lastSyncAt || !local?.pendingCount);

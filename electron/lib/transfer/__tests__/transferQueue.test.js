@@ -195,3 +195,80 @@ test('setMaxConcurrent allows scaling above 5 up to hard cap of 20', () => {
   queue.setMaxConcurrent(0);
   assert.equal(queue.maxConcurrent, 1);
 });
+
+test('pauseTask pauses running and queued tasks cleanly without marking failed', async () => {
+  const queue = new TransferQueue({ maxConcurrent: 1, pacingMs: 0 });
+  let aborted = false;
+  const t1 = new TransferTask({
+    id: 'p1',
+    kind: 'upload',
+    label: 'one.cbz',
+    run: (_report, signal) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => {
+        aborted = true;
+        reject(new Error('aborted'));
+      });
+    }),
+  });
+  const t2 = new TransferTask({
+    id: 'p2',
+    kind: 'upload',
+    label: 'two.cbz',
+    run: async () => {},
+  });
+
+  queue.add(t1);
+  queue.add(t2);
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(t1.status, 'running');
+  assert.equal(t2.status, 'queued');
+
+  assert.equal(queue.pauseTask('p2'), true);
+  assert.equal(t2.status, 'paused');
+
+  assert.equal(queue.pauseTask('p1'), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(aborted, true);
+  assert.equal(t1.status, 'paused');
+  assert.equal(t1.error, null);
+});
+
+test('cancel works on paused tasks and cancelAll cancels all active tasks without touching finished ones', async () => {
+  const queue = new TransferQueue({ maxConcurrent: 1, pacingMs: 0 });
+  const tRunning = new TransferTask({
+    id: 'c1',
+    kind: 'upload',
+    label: 'running.cbz',
+    run: (_report, signal) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+    }),
+  });
+  const tQueued = new TransferTask({ id: 'c2', kind: 'download', label: 'queued.cbz', run: async () => {} });
+  const tPaused = new TransferTask({ id: 'c3', kind: 'download', label: 'paused.cbz', run: async () => {} });
+  tPaused.status = 'paused';
+  const tDone = new TransferTask({ id: 'c4', kind: 'upload', label: 'done.cbz', run: async () => {} });
+  tDone.status = 'done';
+
+  queue.add(tRunning).catch(() => {});
+  queue.add(tQueued).catch(() => {});
+  queue.tasks.push(tPaused, tDone);
+  await new Promise((r) => setImmediate(r));
+
+  // Cancel a single paused task
+  queue.cancel('c3');
+  assert.equal(tPaused.status, 'cancelled');
+
+  // Re-add another paused task and test cancelAll
+  const tPaused2 = new TransferTask({ id: 'c5', kind: 'upload', label: 'paused2.cbz', run: async () => {} });
+  tPaused2.status = 'paused';
+  queue.tasks.push(tPaused2);
+
+  queue.cancelAll();
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(tRunning.status, 'cancelled');
+  assert.equal(tQueued.status, 'cancelled');
+  assert.equal(tPaused2.status, 'cancelled');
+  assert.equal(tDone.status, 'done');
+});

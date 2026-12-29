@@ -4,6 +4,7 @@ import {
   getScanPhaseProgress,
   computeSyncProgressPercent,
 } from '../../../utils/gdriveWorkspaceState';
+import { summarizeQueueTelemetry } from '../../../utils/gdriveActivityView';
 
 function formatSpeed(bps) {
   if (!bps || bps <= 0) return '';
@@ -44,6 +45,7 @@ export function GDriveLiveActivityStrip({
   gdrivePendingCount = 0,
   gdriveCurrentSyncFile,
   gdriveCurrentSyncSpeedBps = 0,
+  gdriveSyncPhase = null,
   gdriveActiveTasks = [],
   telegramFloodWaitSec = 0,
   inlineHeader = false,
@@ -113,39 +115,50 @@ export function GDriveLiveActivityStrip({
     pendingCount: remainingCount,
     activeCount,
   });
-  const speedText = formatSpeed(gdriveCurrentSyncSpeedBps);
+  const telemetry = summarizeQueueTelemetry(gdriveActiveTasks, {
+    fileName: gdriveCurrentSyncFile,
+    phase: gdriveSyncPhase,
+    speedBps: gdriveCurrentSyncSpeedBps,
+  });
+  const downloadSpeedText = formatSpeed(telemetry.downloadSpeedBps);
+  const uploadSpeedText = formatSpeed(telemetry.uploadSpeedBps);
+  const fallbackSpeedText = !downloadSpeedText && !uploadSpeedText ? formatSpeed(gdriveCurrentSyncSpeedBps) : '';
 
   return (
     <div className={getGDriveActivityStripContainerClass(inlineHeader)}>
       <div className={`flex items-center gap-2 min-w-0 ${inlineHeader ? '' : 'flex-1'}`}>
-        {gdriveIsPaused ? (
+        {gdriveIsPaused && (
           <svg className="h-4 w-4 text-amber-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M10 9v6m4-6v6" />
           </svg>
-        ) : (
-          <svg className="animate-spin h-4 w-4 text-[var(--gd-primary)] shrink-0" viewBox="0 0 24 24" fill="none">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-            <path className="opacity-80" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-          </svg>
         )}
 
-        <span className="font-semibold text-[var(--gd-text)] truncate">
-          {gdriveIsPaused
-            ? t('gdriveLivePausedSummary')
-            : gdriveTotalCount > 0
-              ? t('gdriveLiveSyncSummary', { synced: gdriveSyncedCount.toLocaleString(), total: gdriveTotalCount.toLocaleString() })
-              : t('gdriveStatusSyncing')}
-        </span>
-
-        {gdriveCurrentSyncFile && (
-          <span className="text-[var(--gd-text-secondary)] truncate max-w-xs hidden sm:inline">
-            · {gdriveCurrentSyncFile}
+        {gdriveIsPaused && (
+          <span className="font-semibold text-[var(--gd-text)] truncate">
+            {t('gdriveLivePausedSummary')}
           </span>
         )}
 
-        {speedText && !gdriveIsPaused && (
-          <span className="font-mono text-[var(--gd-text-secondary)] hidden md:inline shrink-0">
-            · {speedText}
+        {gdriveCurrentSyncFile && (
+          <span className="text-[var(--gd-text-secondary)] truncate max-w-xs hidden sm:inline">
+            {gdriveIsPaused ? `· ${gdriveCurrentSyncFile}` : gdriveCurrentSyncFile}
+          </span>
+        )}
+
+        {(downloadSpeedText || uploadSpeedText || fallbackSpeedText) && !gdriveIsPaused && (
+          <span className="font-mono text-[var(--gd-text-secondary)] hidden md:inline-flex items-center gap-2 shrink-0 tabular-nums">
+            <span aria-hidden="true">·</span>
+            {downloadSpeedText && (
+              <span className="text-[var(--gd-primary)]" title={t('gdriveSpeedDownloadTooltip')}>
+                ↓ {downloadSpeedText}
+              </span>
+            )}
+            {uploadSpeedText && (
+              <span className="text-emerald-600 dark:text-emerald-400" title={t('gdriveSpeedUploadTooltip')}>
+                ↑ {uploadSpeedText}
+              </span>
+            )}
+            {fallbackSpeedText && <span>{fallbackSpeedText}</span>}
           </span>
         )}
 
@@ -169,9 +182,7 @@ export function GDriveLiveActivityStrip({
               />
             </div>
             <span className="font-semibold text-[var(--gd-primary)] tabular-nums whitespace-nowrap">
-              {remainingCount > 0
-                ? t('gdriveLiveSyncPercentRemaining', { percent: pct, remaining: remainingCount.toLocaleString() })
-                : t('gdriveLiveSyncPercent', { percent: pct })}
+              {t('gdriveLiveSyncPercent', { percent: pct })}
             </span>
           </div>
         )}

@@ -50,8 +50,29 @@ export function useTransfers({ enabled = true } = {}) {
     await refresh();
   }, [refresh]);
 
+  const cancelAll = useCallback(async (kind = null) => {
+    if (kind) {
+      const targets = tasks.filter(
+        (t) =>
+          (t.status === 'running' || t.status === 'queued' || t.status === 'paused') &&
+          t.kind === kind,
+      );
+      for (const t of targets) {
+        await api?.cancelTransfer?.(t.id);
+      }
+    } else {
+      await api?.cancelAllTransfers?.();
+    }
+    await refresh();
+  }, [tasks, refresh]);
+
   const retry = useCallback(async (taskId) => {
     await api?.retryTransfer(taskId);
+    await refresh();
+  }, [refresh]);
+
+  const pause = useCallback(async (taskId) => {
+    await api?.pauseTransfer?.(taskId);
     await refresh();
   }, [refresh]);
 
@@ -60,6 +81,26 @@ export function useTransfers({ enabled = true } = {}) {
     await refresh();
   }, [refresh]);
 
+  const pauseAll = useCallback(async (kind = null) => {
+    const targets = tasks.filter(
+      (t) => (t.status === 'running' || t.status === 'queued') && (!kind || t.kind === kind),
+    );
+    for (const t of targets) {
+      await api?.pauseTransfer?.(t.id);
+    }
+    await refresh();
+  }, [tasks, refresh]);
+
+  const resumeAll = useCallback(async (kind = null) => {
+    const targets = tasks.filter(
+      (t) => t.status === 'paused' && (!kind || t.kind === kind),
+    );
+    for (const t of targets) {
+      await api?.resumeTransfer?.(t.id);
+    }
+    await refresh();
+  }, [tasks, refresh]);
+
   const clearFinished = useCallback(async () => {
     await api?.clearFinishedTransfers();
     await refresh();
@@ -67,5 +108,5 @@ export function useTransfers({ enabled = true } = {}) {
 
   const activeCount = tasks.filter((t) => t.status === 'queued' || t.status === 'running').length;
 
-  return { tasks, activeCount, refresh, cancel, retry, resume, clearFinished };
+  return { tasks, activeCount, refresh, cancel, cancelAll, retry, pause, resume, pauseAll, resumeAll, clearFinished };
 }

@@ -744,7 +744,7 @@ export function VaultContentArea({
               : 'hidden'
           }
         >
-          <TransferScreen />
+          <TransferScreen isActive={section === 'transfers'} />
         </div>
       )}
 

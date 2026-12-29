@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { dialog, shell, BrowserWindow } = require('electron');
+const { app, dialog, shell, BrowserWindow } = require('electron');
 const { resolveSaveAsDirectory, copyToSaveDirectory, exportVaultFolder } = require('../../vault/fileExport');
 const { walkFilesEntries } = require('./vaultShared');
 
@@ -72,10 +72,14 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
       const saveDir = await resolveSaveAsDirectory(getAccountDb());
       if (!saveDir) return { ok: false, cancelled: true };
 
-      const { done } = vault.enqueueDownload(entry);
+      const { task, done } = vault.enqueueDownload(entry);
       const localPath = await done;
       const fileName = entry.path.split('/').pop() || 'download';
       const destPath = copyToSaveDirectory(localPath, saveDir, fileName);
+      if (task) {
+        task.metadata = { ...(task.metadata || {}), localPath: destPath };
+        vault.queue?.onChange?.();
+      }
       shell.showItemInFolder(destPath);
       return { ok: true, path: destPath, saveDir };
     } catch (e) {
@@ -99,7 +103,7 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
           evt.sender.send('vault:downloadFolderProgress', { current, total, name, folderPath });
         },
       });
-      if (!result) return { ok: false, cancelled: true };
+      if (!result || result.cancelled) return { ok: false, cancelled: true };
       if (fs.existsSync(result.destRoot)) shell.showItemInFolder(result.destRoot);
       return { ok: true, ...result };
     } catch (e) {
@@ -187,8 +191,29 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
     return { ok: true, tasks: queue.snapshot() };
   });
 
+  ipcMain.handle('vault:openDownloadFolder', async (_evt, { path: targetPath } = {}) => {
+    const resolved = typeof targetPath === 'string' ? targetPath.trim() : '';
+    if (resolved && fs.existsSync(resolved)) {
+      shell.showItemInFolder(resolved);
+      return { ok: true, path: resolved, target: 'file' };
+    }
+    const configuredDir = getAccountDb()?.getSaveAsDirectory?.();
+    if (configuredDir && fs.existsSync(configuredDir)) {
+      await shell.openPath(configuredDir);
+      return { ok: true, path: configuredDir, target: 'folder' };
+    }
+    const downloadsDir = app.getPath('downloads');
+    await shell.openPath(downloadsDir);
+    return { ok: true, path: downloadsDir, target: 'folder', fallback: true };
+  });
+
   ipcMain.handle('vault:cancelTransfer', (_evt, { taskId }) => {
     ctx.getQueue()?.cancel(taskId);
+    return { ok: true };
+  });
+
+  ipcMain.handle('vault:cancelAllTransfers', () => {
+    ctx.getQueue()?.cancelAll();
     return { ok: true };
   });
 
@@ -239,6 +264,21 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
       const targetVault = await resolveTaskVault(task);
       if (!targetVault) return { ok: false, error: 'not_ready' };
       targetVault.retryTransfer(task);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+
+  ipcMain.handle('vault:pauseTransfer', async (_evt, { taskId }) => {
+    const queue = ctx.getQueue();
+    if (!queue) return { ok: false, error: 'not_ready' };
+    const task = queue.tasks.find((t) => t.id === taskId);
+    if (!task) return { ok: false, error: 'not_found' };
+    try {
+      const targetVault = await resolveTaskVault(task);
+      if (!targetVault) return { ok: false, error: 'not_ready' };
+      targetVault.pauseTransfer(task);
       return { ok: true };
     } catch (e) {
       return { ok: false, error: String(e.message || e) };

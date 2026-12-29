@@ -94,29 +94,61 @@ async function exportVaultFolder({ db, settingsDb = db, vault, folderPrefix, onP
   const destRoot = path.join(saveDir, rootName);
   let saved = 0;
   let failed = 0;
+  let cancelledCount = 0;
+  let completed = 0;
 
-  for (let i = 0; i < files.length; i += 1) {
-    const entry = files[i];
+  // Enqueue all uncached files upfront so the Transfer queue & UI show the full folder batch immediately
+  const jobs = files.map((entry) => {
     const fileName = entry.path.split('/').pop() || '';
-    onProgress?.(i + 1, files.length, fileName);
-    try {
-      const localPath = await ensureLocalPath(vault, entry);
-      const relUnderFolder = entry.path.slice(folderPrefix.length);
-      const relativePath = path.join(rootName, relUnderFolder);
-      const destDir =
-        path.dirname(relativePath) === '.'
-          ? saveDir
-          : path.join(saveDir, path.dirname(relativePath));
-      fs.mkdirSync(destDir, { recursive: true });
-      const dest = uniqueDestPath(destDir, path.basename(relativePath));
-      fs.copyFileSync(localPath, dest);
-      saved += 1;
-    } catch {
-      failed += 1;
-    }
-  }
+    const hasCached = Boolean(entry.localPath && fs.existsSync(entry.localPath));
+    const queued = hasCached ? null : vault.enqueueDownload(entry);
+    return { entry, fileName, hasCached, queued };
+  });
 
-  return { saved, failed, destRoot, total: files.length };
+  onProgress?.(0, files.length, jobs[0]?.fileName || '');
+
+  await Promise.all(
+    jobs.map(async ({ entry, fileName, hasCached, queued }) => {
+      try {
+        const localPath = hasCached ? entry.localPath : await queued.done;
+        if (!localPath || !fs.existsSync(localPath)) {
+          throw new Error(`Không tải được ${fileName}`);
+        }
+        const relUnderFolder = entry.path.slice(folderPrefix.length);
+        const relativePath = path.join(rootName, relUnderFolder);
+        const destDir =
+          path.dirname(relativePath) === '.'
+            ? saveDir
+            : path.join(saveDir, path.dirname(relativePath));
+        fs.mkdirSync(destDir, { recursive: true });
+        const dest = uniqueDestPath(destDir, path.basename(relativePath));
+        fs.copyFileSync(localPath, dest);
+        if (queued?.task) {
+          queued.task.metadata = { ...(queued.task.metadata || {}), localPath: dest };
+          vault.queue?.onChange?.();
+        }
+        saved += 1;
+      } catch {
+        if (queued?.task?.status === 'cancelled') {
+          cancelledCount += 1;
+        } else {
+          failed += 1;
+        }
+      } finally {
+        completed += 1;
+        onProgress?.(completed, files.length, fileName);
+      }
+    }),
+  );
+
+  return {
+    saved,
+    failed,
+    cancelledCount,
+    cancelled: saved === 0 && failed === 0 && cancelledCount > 0,
+    destRoot,
+    total: files.length,
+  };
 }
 
 module.exports = {

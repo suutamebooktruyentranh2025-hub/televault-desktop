@@ -1,7 +1,8 @@
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { GDriveFilePicker } from '../../components/GDriveFilePicker';
-import { IconClose, IconSearch } from '../../components/DriveIcons';
+import { IconClose } from '../../components/DriveIcons';
+import { ActivityWorkspaceCard } from '../../components/ActivityWorkspaceCard';
 import { SettingsSelect } from '../../components/SettingsSelect';
 import { useGDriveSyncState } from './useGDriveSyncState';
 import { GDriveAuthForm } from './tabs/GDriveAuthForm';
@@ -304,6 +305,7 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
       gdrivePendingCount={gdriveQueue.length}
       gdriveCurrentSyncFile={gdriveCurrentSyncFile}
       gdriveCurrentSyncSpeedBps={gdriveCurrentSyncSpeedBps}
+      gdriveSyncPhase={gdriveSyncPhase}
       gdriveActiveTasks={gdriveActiveTasks}
       telegramFloodWaitSec={telegramFloodWaitSec}
       inlineHeader={Boolean(activeHeaderSlotEl)}
@@ -374,11 +376,6 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
                 {gdriveQueue.length > 0 && (
                   <span className="text-xs px-1.5 py-0.5 rounded-full font-semibold tabular-nums leading-none bg-amber-500/15 text-amber-700 dark:text-amber-300">
                     {gdriveQueue.length.toLocaleString()}
-                  </span>
-                )}
-                {gdriveErrors.length > 0 && (
-                  <span className="text-xs px-1.5 py-0.5 rounded-full font-semibold tabular-nums leading-none bg-red-500/15 text-red-600 dark:text-red-400">
-                    {gdriveErrors.length.toLocaleString()}
                   </span>
                 )}
               </button>
@@ -585,63 +582,16 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
             )}
 
             {workspaceTab === 'activity' && (
-              <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs overflow-hidden">
-                {/* Header: Sub-tabs + Live Telemetry + Density + Global Action */}
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--gd-surface)] px-3.5 py-2 border-b border-[var(--gd-border)] text-xs">
-                  <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => selectActivitySubTab('queue')}
-                      className={`h-8 px-3 rounded-lg border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                        activitySubTab === 'queue'
-                          ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
-                          : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
-                      }`}
-                    >
-                      <span>{t('gdriveTabQueue')}</span>
-                      {gdriveQueue.length > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                          {gdriveQueue.length.toLocaleString()}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => selectActivitySubTab('errors')}
-                      className={`h-8 px-3 rounded-lg border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                        activitySubTab === 'errors'
-                          ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
-                          : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
-                      }`}
-                    >
-                      <span>{t('gdriveTabErrors')}</span>
-                      {gdriveErrors.length > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums bg-red-500/15 text-red-600 dark:text-red-400">
-                          {gdriveErrors.length.toLocaleString()}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => selectActivitySubTab('history')}
-                      className={`h-8 px-3 rounded-lg border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                        activitySubTab === 'history'
-                          ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
-                          : 'border-transparent text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] font-medium'
-                      }`}
-                    >
-                      <span>{t('gdriveTabHistory')}</span>
-                      {gdriveRecentSynced.length > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                          {gdriveRecentSynced.length.toLocaleString()}
-                        </span>
-                      )}
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
+              <ActivityWorkspaceCard
+                tabs={[
+                  { key: 'queue', label: t('gdriveTabQueue'), count: gdriveQueue.length, badgeTone: 'amber' },
+                  { key: 'errors', label: t('gdriveTabErrors'), count: gdriveErrors.length, badgeTone: 'red' },
+                  { key: 'history', label: t('gdriveTabHistory'), count: gdriveRecentSynced.length, badgeTone: 'emerald' },
+                ]}
+                activeTab={activitySubTab}
+                onSelectTab={selectActivitySubTab}
+                headerRight={
+                  <>
                     {activitySubTab === 'queue' && gdriveQueue.length > 0 && (
                       <button
                         type="button"
@@ -709,95 +659,85 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
                         {t('gdriveBtnClearAll')}
                       </button>
                     )}
-                  </div>
-                </div>
-
-                {/* Contextual Second Bar: Bulk Selection OR Search + Stage Filters */}
-                {activeSelection.selectedCount > 0 ? (
-                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--gd-primary-light)]/60 px-3.5 py-2 border-b border-[var(--gd-primary)]/25 text-xs">
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-semibold text-[var(--gd-primary)] tabular-nums">
-                        {t('gdriveSelectedFilesCount', { n: activeSelection.selectedCount })}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={deletingSelected}
-                        className="h-7 px-2.5 rounded-lg text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface)] font-medium transition-colors cursor-pointer disabled:opacity-50"
-                        onClick={handleClearActiveSelection}
-                      >
-                        {t('gdriveBtnDeselect')}
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {activitySubTab === 'errors' && (
+                  </>
+                }
+                selectionBar={
+                  activeSelection.selectedCount > 0 ? (
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--gd-primary-light)]/60 px-3.5 py-2 border-b border-[var(--gd-primary)]/25 text-xs">
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-semibold text-[var(--gd-primary)] tabular-nums">
+                          {t('gdriveSelectedFilesCount', { n: activeSelection.selectedCount })}
+                        </span>
                         <button
                           type="button"
                           disabled={deletingSelected}
-                          className="h-8 px-3 rounded-lg bg-[var(--gd-surface)] text-[var(--gd-primary)] border border-[var(--gd-primary)]/30 font-semibold hover:bg-[var(--gd-primary-light)] transition-colors cursor-pointer disabled:opacity-50"
-                          onClick={async () => {
-                            const ids = errorSelection.selectedIds;
-                            if (typeof handleRetryErrors === 'function') {
-                              await handleRetryErrors(ids);
-                            } else {
-                              for (const id of ids) {
-                                await handleRetryFile(id);
-                              }
-                            }
-                            setSelectedErrorIds(new Set());
-                            if (lastSelectedErrorRef) lastSelectedErrorRef.current = null;
-                          }}
+                          className="h-7 px-2.5 rounded-lg text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface)] font-medium transition-colors cursor-pointer disabled:opacity-50"
+                          onClick={handleClearActiveSelection}
                         >
-                          {t('gdriveBtnRetrySelectedCount', { count: errorSelection.selectedCount })}
+                          {t('gdriveBtnDeselect')}
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={deletingSelected}
-                        className="h-8 px-3 rounded-lg bg-[var(--gd-surface)] hover:bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/30 font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                        onClick={handleDeleteActiveSelection}
-                      >
-                        {deletingSelected ? (
-                          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                        ) : (
-                          <IconClose className="h-3.5 w-3.5" />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {activitySubTab === 'errors' && (
+                          <button
+                            type="button"
+                            disabled={deletingSelected}
+                            className="h-8 px-3 rounded-lg bg-[var(--gd-surface)] text-[var(--gd-primary)] border border-[var(--gd-primary)]/30 font-semibold hover:bg-[var(--gd-primary-light)] transition-colors cursor-pointer disabled:opacity-50"
+                            onClick={async () => {
+                              const ids = errorSelection.selectedIds;
+                              if (typeof handleRetryErrors === 'function') {
+                                await handleRetryErrors(ids);
+                              } else {
+                                for (const id of ids) {
+                                  await handleRetryFile(id);
+                                }
+                              }
+                              setSelectedErrorIds(new Set());
+                              if (lastSelectedErrorRef) lastSelectedErrorRef.current = null;
+                            }}
+                          >
+                            {t('gdriveBtnRetrySelectedCount', { count: errorSelection.selectedCount })}
+                          </button>
                         )}
-                        <span>{t('gdriveBtnDeleteSelectedCount', { count: activeSelection.selectedCount })}</span>
-                      </button>
+                        <button
+                          type="button"
+                          disabled={deletingSelected}
+                          className="h-8 px-3 rounded-lg bg-[var(--gd-surface)] hover:bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/30 font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                          onClick={handleDeleteActiveSelection}
+                        >
+                          {deletingSelected ? (
+                            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                          ) : (
+                            <IconClose className="h-3.5 w-3.5" />
+                          )}
+                          <span>{t('gdriveBtnDeleteSelectedCount', { count: activeSelection.selectedCount })}</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 bg-[var(--gd-surface-elevated)]/65 px-3.5 py-2 border-b border-[var(--gd-border)]/70 text-xs">
-                    <div className="relative flex-1 min-w-[200px] max-w-md">
-                      <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--gd-text-secondary)]" />
-                      <input
-                        type="search"
-                        value={activitySearch}
-                        onChange={(e) => setActivitySearch(e.target.value)}
-                        placeholder={t('gdriveActivitySearchPlaceholder')}
-                        aria-label={t('gdriveActivitySearchPlaceholder')}
-                        className="h-8 w-full rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface)] pl-8 pr-3 text-xs text-[var(--gd-text)] placeholder:text-[var(--gd-text-secondary)] outline-none focus:border-[var(--gd-primary)] focus:ring-2 focus:ring-[var(--gd-primary)]/20"
-                      />
-                    </div>
-                    {activitySubTab === 'queue' && (
-                      <SettingsSelect
-                        value={activityStageFilter}
-                        onChange={(val) => setActivityStageFilter(val)}
-                        ariaLabel={t('gdriveColStatus')}
-                        options={[
-                          { value: 'all', label: t('gdriveActivityFilterAll') },
-                          { value: 'drive', label: t('gdriveActivityFilterDrive') },
-                          { value: 'telegram', label: t('gdriveActivityFilterTelegram') },
-                          { value: 'waiting', label: t('gdriveActivityFilterWaiting') },
-                        ]}
-                        className="shrink-0"
-                        style={{ width: '175px' }}
-                        size="sm"
-                      />
-                    )}
-                  </div>
-                )}
-
-                <div className="flex-1 min-h-0 overflow-hidden">
+                  ) : null
+                }
+                searchValue={activitySearch}
+                onSearchChange={setActivitySearch}
+                searchPlaceholder={t('gdriveActivitySearchPlaceholder')}
+                filterNode={
+                  activitySubTab === 'queue' ? (
+                    <SettingsSelect
+                      value={activityStageFilter}
+                      onChange={(val) => setActivityStageFilter(val)}
+                      ariaLabel={t('gdriveColStatus')}
+                      options={[
+                        { value: 'all', label: t('gdriveActivityFilterAll') },
+                        { value: 'drive', label: t('gdriveActivityFilterDrive') },
+                        { value: 'telegram', label: t('gdriveActivityFilterTelegram') },
+                        { value: 'waiting', label: t('gdriveActivityFilterWaiting') },
+                      ]}
+                      className="shrink-0"
+                      style={{ width: '175px' }}
+                      size="sm"
+                    />
+                  ) : null
+                }
+              >
                   {activitySubTab === 'queue' && (
                     <GDriveQueueTab
                       t={t}
@@ -847,8 +787,7 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
                       searchQuery={activitySearch}
                     />
                   )}
-                </div>
-              </div>
+              </ActivityWorkspaceCard>
             )}
           </div>
 

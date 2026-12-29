@@ -27,6 +27,8 @@ export function SyncingScreen({ scannedCount, floodWaitSec = 0 }) {
         onCancel={(id) => void transfers.cancel(id)}
         onRetry={(id) => void transfers.retry(id)}
         onResume={(id) => void transfers.resume(id)}
+        onPauseAll={() => void transfers.pauseAll()}
+        onResumeAll={() => void transfers.resumeAll()}
       />
     </div>
   );

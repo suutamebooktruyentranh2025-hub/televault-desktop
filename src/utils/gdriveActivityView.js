@@ -114,23 +114,36 @@ export function classifyQueueItemStage(item, activeTasksMap, fallbackSync, allow
 export function summarizeQueueTelemetry(gdriveActiveTasks, fallbackSync) {
   if (Array.isArray(gdriveActiveTasks) && gdriveActiveTasks.length > 0) {
     let totalSpeedBps = 0;
+    let downloadSpeedBps = 0;
+    let uploadSpeedBps = 0;
     const bots = new Set();
     for (const task of gdriveActiveTasks) {
-      totalSpeedBps += Number(task?.speedBps) || 0;
+      const speed = Number(task?.speedBps) || 0;
+      totalSpeedBps += speed;
+      if (task?.phase === 'download') {
+        downloadSpeedBps += speed;
+      } else if (task?.phase === 'upload') {
+        uploadSpeedBps += speed;
+      }
       if (task?.uploaderType === 'bot' && task?.uploaderLabel) {
         bots.add(task.uploaderLabel);
       }
     }
     return {
       totalSpeedBps,
+      downloadSpeedBps,
+      uploadSpeedBps,
       activeCount: gdriveActiveTasks.length,
       botCount: bots.size,
     };
   }
 
   if (fallbackSync?.fileName) {
+    const speed = Number(fallbackSync.speedBps) || 0;
     return {
-      totalSpeedBps: Number(fallbackSync.speedBps) || 0,
+      totalSpeedBps: speed,
+      downloadSpeedBps: fallbackSync.phase === 'download' ? speed : 0,
+      uploadSpeedBps: fallbackSync.phase === 'upload' ? speed : 0,
       activeCount: 1,
       botCount: 0,
     };
@@ -138,6 +151,8 @@ export function summarizeQueueTelemetry(gdriveActiveTasks, fallbackSync) {
 
   return {
     totalSpeedBps: 0,
+    downloadSpeedBps: 0,
+    uploadSpeedBps: 0,
     activeCount: 0,
     botCount: 0,
   };

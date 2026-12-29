@@ -37,7 +37,17 @@ function metricsLabel(task) {
   return parts.join(' · ') || null;
 }
 
-export function UploadActivityPanel({ tasks, onClearFinished, onCancel, onRetry, onResume }) {
+export function UploadActivityPanel({
+  tasks,
+  onClearFinished,
+  onCancel,
+  onRetry,
+  onResume,
+  onPauseAll,
+  onResumeAll,
+  folderProgress = null,
+  embedded = false,
+}) {
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
   const displayed = useMemo(() => sortTasks(tasks), [tasks]);
@@ -45,21 +55,52 @@ export function UploadActivityPanel({ tasks, onClearFinished, onCancel, onRetry,
     (task) => task.status === 'queued' || task.status === 'running' || task.status === 'paused',
   );
   const finished = displayed.filter((task) => task.status === 'done' || task.status === 'failed');
+
+  const folderTotal = Number(folderProgress?.total) || 0;
+  const folderCurrent = Number(folderProgress?.current) || 0;
+  const hasFolderProgress = Boolean(folderProgress);
+
+  const runningDownloadFractionSum = useMemo(() => {
+    let sum = 0;
+    for (const task of displayed) {
+      if (task.kind === 'download' && task.status === 'running') {
+        sum += Math.min(1, Math.max(0, Number(task.progress) || 0));
+      }
+    }
+    return sum;
+  }, [displayed]);
+
+  const folderOverallProgress = useMemo(() => {
+    if (!hasFolderProgress || folderTotal <= 0) return 0;
+    const raw = (folderCurrent + runningDownloadFractionSum) / folderTotal;
+    return Math.min(1, Math.max(0, raw));
+  }, [hasFolderProgress, folderTotal, folderCurrent, runningDownloadFractionSum]);
+
   const activeProgress = useMemo(() => {
+    if (hasFolderProgress && folderTotal > 0) {
+      return folderOverallProgress;
+    }
     const running = displayed.filter((task) => task.status === 'running');
     if (running.length === 0) return 0;
     const total = running.reduce((sum, task) => sum + (task.progress || 0), 0);
     return total / running.length;
-  }, [displayed]);
+  }, [displayed, hasFolderProgress, folderTotal, folderOverallProgress]);
 
-  if (displayed.length === 0) return null;
+  if (displayed.length === 0 && !hasFolderProgress) return null;
 
   const uploads = active.filter((task) => task.kind === 'upload').length;
   const downloads = active.filter((task) => task.kind === 'download').length;
   const numDone = finished.filter((task) => task.status === 'done').length;
+  const hasRunning = active.some((task) => task.status === 'running');
+  const hasQueued = active.some((task) => task.status === 'queued');
+  const allPaused = active.length > 0 && !hasRunning && !hasQueued;
 
   let summaryText = '';
-  if (uploads > 0 && downloads > 0) {
+  if (allPaused) {
+    summaryText = `${t('transfersActionPause')} (${active.length})`;
+  } else if (hasFolderProgress) {
+    summaryText = t('saveFolderProgressTitle');
+  } else if (uploads > 0 && downloads > 0) {
     summaryText = t('transfersSummaryUploadingAndDownloading', { uploads, downloads });
   } else if (uploads > 0) {
     summaryText = t('transfersSummaryUploading', { n: uploads });
@@ -71,24 +112,47 @@ export function UploadActivityPanel({ tasks, onClearFinished, onCancel, onRetry,
     summaryText = t('transfersSummaryProgress');
   }
 
+  const folderPct = Math.min(100, Math.round(folderOverallProgress * 100));
+
+  const wrapperPositionClass = embedded
+    ? 'w-full pointer-events-auto'
+    : 'fixed bottom-5 right-5 md:right-6 z-40 w-[340px] sm:w-[370px]';
+
   if (collapsed) {
     return (
-      <div className="fixed bottom-6 right-6 md:right-8 z-40 w-[300px] md:w-[360px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 text-gray-900 dark:text-gray-100 rounded-2xl shadow-2xl overflow-hidden transition-transform duration-300">
+      <div className={`${wrapperPositionClass} bg-[var(--gd-surface)] border border-[var(--gd-border)] text-[var(--gd-text)] rounded-2xl shadow-xl overflow-hidden`}>
         <button
           type="button"
-          className="flex w-full items-center justify-between px-4 py-3.5 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+          className="flex w-full items-center justify-between px-3.5 py-2.5 hover:bg-[var(--gd-surface-hover)] transition-colors cursor-pointer"
           onClick={() => setCollapsed(false)}
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="text-sm font-medium truncate tracking-wide">{summaryText}</span>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs font-semibold truncate">{summaryText}</span>
+            {hasFolderProgress && folderTotal > 0 && (
+              <span className="shrink-0 text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-full bg-[var(--gd-surface-hover)] text-[var(--gd-text-secondary)] border border-[var(--gd-border)]">
+                {folderCurrent}/{folderTotal}
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-4 shrink-0">
-            <TransferProgressRing
-              progress={activeProgress}
-              status={active.some((task) => task.status === 'running') ? 'running' : active.length > 0 ? 'queued' : 'done'}
-              size={20}
-            />
-            <IconChevronUp className="h-5 w-5 opacity-60" />
+          <div className="flex items-center gap-2.5 shrink-0">
+            {allPaused ? (
+              <svg className="h-4 w-4 text-amber-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M10 9v6m4-6v6" />
+              </svg>
+            ) : (
+              <TransferProgressRing
+                progress={activeProgress}
+                status={
+                  hasRunning || (hasFolderProgress && folderCurrent < folderTotal && !allPaused)
+                    ? 'running'
+                    : hasQueued
+                      ? 'queued'
+                      : 'done'
+                }
+                size={18}
+              />
+            )}
+            <IconChevronUp className="h-4 w-4 text-[var(--gd-text-secondary)]" />
           </div>
         </button>
       </div>
@@ -96,19 +160,55 @@ export function UploadActivityPanel({ tasks, onClearFinished, onCancel, onRetry,
   }
 
   return (
-    <div className="fixed bottom-6 right-6 md:right-8 z-40 w-[320px] md:w-[380px] bg-white dark:bg-zinc-900 rounded-2xl shadow-[0_8px_30px_rgba(0,0,0,0.12)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.6)] border border-gray-200 dark:border-zinc-800 overflow-hidden flex flex-col max-h-[60vh] transition-transform duration-300">
+    <div className={`${wrapperPositionClass} bg-[var(--gd-surface)] rounded-2xl shadow-xl border border-[var(--gd-border)] text-[var(--gd-text)] overflow-hidden flex flex-col max-h-[52vh]`}>
       <div
-        className="flex items-center justify-between px-5 py-3.5 bg-gray-50/80 dark:bg-zinc-800/50 backdrop-blur-sm border-b border-gray-200 dark:border-zinc-800 text-gray-900 dark:text-gray-100 shrink-0 cursor-pointer hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors"
+        className="flex items-center justify-between px-3.5 py-2.5 bg-[var(--gd-surface-elevated)] border-b border-[var(--gd-border)] shrink-0 cursor-pointer hover:bg-[var(--gd-surface-hover)] transition-colors"
         onClick={() => setCollapsed(true)}
       >
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium tracking-wide">{summaryText}</div>
+        <div className="min-w-0 flex-1 flex items-center gap-2">
+          <div className="truncate text-xs font-semibold">{summaryText}</div>
+          {hasFolderProgress && folderTotal > 0 && (
+            <span className="shrink-0 text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-full bg-[var(--gd-surface-hover)] text-[var(--gd-text-secondary)] border border-[var(--gd-border)]">
+              {folderCurrent}/{folderTotal}
+            </span>
+          )}
         </div>
-        <div className="flex shrink-0 items-center gap-3">
-          {finished.length > 0 && (
+        <div className="flex shrink-0 items-center gap-2">
+          {hasFolderProgress && folderTotal > 0 && (
+            <span className="text-xs font-mono font-semibold text-[var(--gd-primary)] tabular-nums">
+              {folderPct}%
+            </span>
+          )}
+          {(hasRunning || hasQueued) && onPauseAll && (
             <button
               type="button"
-              className="text-xs px-2.5 py-1 text-[var(--gd-primary)] hover:bg-black/5 dark:hover:bg-white/10 rounded-md font-medium transition-colors"
+              className="h-7 px-2 rounded-lg text-[11px] font-semibold bg-[var(--gd-primary-soft)] text-[var(--gd-primary)] hover:bg-[var(--gd-primary)]/20 transition-colors cursor-pointer whitespace-nowrap"
+              title={t('transfersPauseAll')}
+              onClick={(e) => {
+                e.stopPropagation();
+                onPauseAll();
+              }}
+            >
+              {t('transfersActionPause')}
+            </button>
+          )}
+          {allPaused && onResumeAll && (
+            <button
+              type="button"
+              className="h-7 px-2 rounded-lg text-[11px] font-semibold bg-[var(--gd-primary-soft)] text-[var(--gd-primary)] hover:bg-[var(--gd-primary)]/20 transition-colors cursor-pointer whitespace-nowrap"
+              title={t('transfersResumeAll')}
+              onClick={(e) => {
+                e.stopPropagation();
+                onResumeAll();
+              }}
+            >
+              {t('transferResume')}
+            </button>
+          )}
+          {finished.length > 0 && !hasFolderProgress && (
+            <button
+              type="button"
+              className="text-xs px-2 py-1 text-[var(--gd-primary)] hover:bg-[var(--gd-primary-soft)] rounded-lg font-semibold transition-colors cursor-pointer"
               onClick={(e) => {
                 e.stopPropagation();
                 onClearFinished();
@@ -119,19 +219,33 @@ export function UploadActivityPanel({ tasks, onClearFinished, onCancel, onRetry,
           )}
           <button
             type="button"
-            className="p-1.5 hover:bg-black/5 dark:hover:bg-white/10 rounded-full transition-colors opacity-70 hover:opacity-100"
+            className="h-7 w-7 inline-flex items-center justify-center hover:bg-[var(--gd-surface-hover)] text-[var(--gd-text-secondary)] rounded-lg transition-colors cursor-pointer"
             onClick={(e) => {
               e.stopPropagation();
               setCollapsed(true);
             }}
             aria-label={t('transfersMinimize')}
           >
-            <IconChevronDown className="h-5 w-5" />
+            <IconChevronDown className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto py-1">
+      {hasFolderProgress && folderTotal > 0 && (
+        <div className="h-1 w-full bg-[var(--gd-border)]/70 shrink-0 overflow-hidden">
+          <div
+            className="h-full bg-[var(--gd-primary)] transition-[width] duration-300"
+            style={{ width: `${folderPct}%` }}
+          />
+        </div>
+      )}
+
+      {displayed.length === 0 && hasFolderProgress ? (
+        <div className="px-3.5 py-3 text-xs text-[var(--gd-text-secondary)] truncate" title={folderProgress.name || '…'}>
+          {folderProgress.name || '…'}
+        </div>
+      ) : (
+      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[var(--gd-border)]/60">
         {displayed.map((task) => {
           const isDone = task.status === 'done';
           const statusText = phaseLabel(task, t);
@@ -139,22 +253,22 @@ export function UploadActivityPanel({ tasks, onClearFinished, onCancel, onRetry,
           return (
             <div
               key={task.id}
-              className="flex items-center gap-4 px-5 py-3 hover:bg-gray-50 dark:hover:bg-zinc-800/40 transition-colors group border-b border-gray-100 dark:border-zinc-800/50 last:border-0"
+              className="flex items-center gap-3 px-3.5 py-2.5 hover:bg-[var(--gd-surface-hover)]/60 transition-colors group"
             >
-              <div className="shrink-0 flex items-center justify-center text-gray-400 dark:text-zinc-500">
+              <div className="shrink-0 flex items-center justify-center text-[var(--gd-text-secondary)]">
                 {task.kind === 'download' ? (
-                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="w-4 h-4 text-[var(--gd-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
                   </svg>
                 ) : (
-                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                   </svg>
                 )}
               </div>
 
               <div className="min-w-0 flex-1 flex flex-col justify-center">
-                <span className="truncate text-[13px] font-medium text-gray-800 dark:text-gray-200" title={task.label}>
+                <span className="truncate text-xs font-medium text-[var(--gd-text)]" title={task.label}>
                   {task.label}
                 </span>
                 {(statusText || metricText) && !task.error && (
@@ -216,6 +330,7 @@ export function UploadActivityPanel({ tasks, onClearFinished, onCancel, onRetry,
           );
         })}
       </div>
+      )}
     </div>
   );
 }
