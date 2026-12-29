@@ -1,6 +1,8 @@
-import React, { useMemo, useCallback, useRef } from 'react';
+import React, { useMemo, useCallback, useRef, useState, useEffect } from 'react';
 import { GDriveQueueRow } from '../components/GDriveQueueRow';
+import { GDrivePaginationFooter } from '../components/GDrivePaginationFooter';
 import { getSelectionSummary, toggleSelectAll } from '../../../utils/gdriveSelection';
+import { paginateItems } from '../../../utils/pagination';
 import {
   buildActiveTasksMap,
   classifyQueueItemStage,
@@ -12,8 +14,6 @@ export function GDriveQueueTab({
   gdriveQueue = [],
   selectedQueueIds,
   setSelectedQueueIds,
-  visibleQueueCount,
-  setVisibleQueueCount,
   lastSelectedRef,
   applyQueueSelection,
   handleSelectionClick,
@@ -29,6 +29,13 @@ export function GDriveQueueTab({
   stageFilter = 'all',
   density = 'comfortable',
 }) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const scrollRef = useRef(null);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, stageFilter]);
   const activeTasksMap = useMemo(
     () => buildActiveTasksMap(gdriveActiveTasks),
     [gdriveActiveTasks],
@@ -64,15 +71,27 @@ export function GDriveQueueTab({
     [enrichedQueue, searchQuery, stageFilter],
   );
 
-  const visibleEntries = useMemo(
-    () => filteredEntries.slice(0, visibleQueueCount),
-    [filteredEntries, visibleQueueCount],
+  const pagination = useMemo(
+    () => paginateItems(filteredEntries, page, pageSize),
+    [filteredEntries, page, pageSize],
   );
+  const visibleEntries = pagination.pageItems;
   const orderedKeysRef = useRef([]);
   orderedKeysRef.current = useMemo(
     () => visibleEntries.map((e) => e.item.driveFileId),
     [visibleEntries],
   );
+
+  const handlePageChange = useCallback((nextPage) => {
+    setPage(nextPage);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, []);
+
+  const handlePageSizeChange = useCallback((nextSize) => {
+    setPageSize(nextSize);
+    setPage(1);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, []);
 
   const filteredItems = useMemo(
     () => filteredEntries.map((e) => e.item),
@@ -119,7 +138,8 @@ export function GDriveQueueTab({
           {t('gdriveActivityNoMatches')}
         </div>
       ) : (
-        <div className={`flex-1 overflow-y-auto overflow-x-auto ${selectionSummary.selectedCount > 0 ? 'gd-list-has-selection' : ''}`}>
+        <>
+          <div ref={scrollRef} className={`flex-1 min-h-0 overflow-y-auto overflow-x-auto ${selectionSummary.selectedCount > 0 ? 'gd-list-has-selection' : ''}`}>
           <table className="w-full min-w-[720px] table-fixed border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-[var(--gd-surface)]">
               <tr className="border-b border-[var(--gd-border)] text-left text-xs font-semibold text-[var(--gd-text-secondary)]">
@@ -168,18 +188,19 @@ export function GDriveQueueTab({
               ))}
             </tbody>
           </table>
-          {visibleQueueCount < filteredEntries.length && (
-            <div className="p-3 flex justify-center">
-              <button
-                type="button"
-                className="px-4 py-2 text-xs font-medium text-[var(--gd-primary)] border border-[var(--gd-primary)]/40 rounded-lg hover:bg-[var(--gd-primary-light)] transition-colors cursor-pointer"
-                onClick={() => setVisibleQueueCount((prev) => prev + 50)}
-              >
-                {t('gdriveShowMore')}
-              </button>
-            </div>
-          )}
         </div>
+        <GDrivePaginationFooter
+          t={t}
+          page={pagination.page}
+          totalPages={pagination.totalPages}
+          pageSize={pagination.pageSize}
+          totalItems={pagination.totalItems}
+          startRow={pagination.startRow}
+          endRow={pagination.endRow}
+          onPageChange={handlePageChange}
+          onPageSizeChange={handlePageSizeChange}
+        />
+        </>
       )}
     </div>
   );

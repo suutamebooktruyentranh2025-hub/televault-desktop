@@ -154,9 +154,6 @@ export function useGDriveSyncState() {
   const [selectedErrorIds, setSelectedErrorIds] = useState(new Set());
   const [selectedHistoryIds, setSelectedHistoryIds] = useState(new Set());
   const [deletingSelected, setDeletingSelected] = useState(false);
-  const [visibleQueueCount, setVisibleQueueCount] = useState(50);
-  const [visibleErrorsCount, setVisibleErrorsCount] = useState(50);
-  const [visibleHistoryCount, setVisibleHistoryCount] = useState(50);
   const lastSelectedRef = useRef(null);
   const lastSelectedErrorRef = useRef(null);
   const lastSelectedHistoryRef = useRef(null);
@@ -981,12 +978,6 @@ export function useGDriveSyncState() {
     handleDeleteSelectedQueue,
     handleDeleteSelectedErrors,
     handleDeleteSelectedHistory,
-    visibleQueueCount,
-    setVisibleQueueCount,
-    visibleErrorsCount,
-    setVisibleErrorsCount,
-    visibleHistoryCount,
-    setVisibleHistoryCount,
     lastSelectedRef,
     lastSelectedErrorRef,
     lastSelectedHistoryRef,

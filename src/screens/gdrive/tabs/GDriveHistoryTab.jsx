@@ -1,7 +1,9 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { IconFolder } from '../../../components/DriveIcons';
+import { GDrivePaginationFooter } from '../components/GDrivePaginationFooter';
 import { formatSize } from '../../../utils/format';
 import { getSelectionSummary, toggleSelectAll } from '../../../utils/gdriveSelection';
+import { paginateItems } from '../../../utils/pagination';
 import {
   EXT_BADGE_CLASSES,
   filterActivityItems,
@@ -13,14 +15,20 @@ export function GDriveHistoryTab({
   gdriveRecentSynced = [],
   selectedHistoryIds,
   setSelectedHistoryIds,
-  visibleHistoryCount,
-  setVisibleHistoryCount,
   lastSelectedHistoryRef,
   applyHistorySelection,
   handleSelectionClick,
   searchQuery = '',
   density = 'comfortable',
 }) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const scrollRef = useRef(null);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery]);
+
   const isCompact = density === 'compact';
   const padY = isCompact ? 'py-2' : 'py-3';
 
@@ -33,6 +41,23 @@ export function GDriveHistoryTab({
       }),
     [gdriveRecentSynced, searchQuery],
   );
+
+  const pagination = useMemo(
+    () => paginateItems(filteredHistory, page, pageSize),
+    [filteredHistory, page, pageSize],
+  );
+  const visibleHistory = pagination.pageItems;
+
+  const handlePageChange = useCallback((nextPage) => {
+    setPage(nextPage);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, []);
+
+  const handlePageSizeChange = useCallback((nextSize) => {
+    setPageSize(nextSize);
+    setPage(1);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, []);
 
   const selectionSummary = useMemo(
     () => getSelectionSummary(selectedHistoryIds, filteredHistory, (item) => item.driveFileId),
@@ -50,7 +75,8 @@ export function GDriveHistoryTab({
           {t('gdriveActivityNoMatches')}
         </div>
       ) : (
-        <div className={`flex-1 overflow-y-auto overflow-x-auto ${selectionSummary.selectedCount > 0 ? 'gd-list-has-selection' : ''}`}>
+        <>
+        <div ref={scrollRef} className={`flex-1 min-h-0 overflow-y-auto overflow-x-auto ${selectionSummary.selectedCount > 0 ? 'gd-list-has-selection' : ''}`}>
           <table className="w-full min-w-[720px] table-fixed border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-[var(--gd-surface)]">
               <tr className="border-b border-[var(--gd-border)] text-left text-xs font-semibold text-[var(--gd-text-secondary)]">
@@ -81,7 +107,7 @@ export function GDriveHistoryTab({
               </tr>
             </thead>
             <tbody>
-              {filteredHistory.slice(0, visibleHistoryCount).map((item, idx) => {
+              {visibleHistory.map((item, idx) => {
                 const fileName = item.drivePath.split('/').at(-1) || item.drivePath;
                 const extBadge = getFileExtensionBadge(fileName);
                 const selected = selectedHistoryIds.has(item.driveFileId);
@@ -95,7 +121,7 @@ export function GDriveHistoryTab({
                       }
                     }}
                     onClick={(e) => {
-                      const orderedKeys = filteredHistory.slice(0, visibleHistoryCount).map((i) => i.driveFileId);
+                      const orderedKeys = visibleHistory.map((i) => i.driveFileId);
                       handleSelectionClick(e, item.driveFileId, orderedKeys, applyHistorySelection);
                     }}
                   >
@@ -160,18 +186,19 @@ export function GDriveHistoryTab({
               })}
             </tbody>
           </table>
-          {visibleHistoryCount < filteredHistory.length && (
-            <div className="p-3 flex justify-center">
-              <button
-                type="button"
-                className="px-4 py-2 text-xs font-medium text-[var(--gd-primary)] border border-[var(--gd-primary)]/40 rounded-lg hover:bg-[var(--gd-primary-light)] transition-colors cursor-pointer"
-                onClick={() => setVisibleHistoryCount((c) => c + 50)}
-              >
-                {t('gdriveShowMore')}
-              </button>
-            </div>
-          )}
         </div>
+        <GDrivePaginationFooter
+          t={t}
+          page={pagination.page}
+          totalPages={pagination.totalPages}
+          pageSize={pagination.pageSize}
+          totalItems={pagination.totalItems}
+          startRow={pagination.startRow}
+          endRow={pagination.endRow}
+          onPageChange={handlePageChange}
+          onPageSizeChange={handlePageSizeChange}
+        />
+        </>
       )}
     </div>
   );

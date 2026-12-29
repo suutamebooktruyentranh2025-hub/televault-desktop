@@ -87,8 +87,6 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
     gdriveQueue,
     selectedQueueIds,
     setSelectedQueueIds,
-    visibleQueueCount,
-    setVisibleQueueCount,
     lastSelectedRef,
     applyQueueSelection,
     handleSelectionClick,
@@ -100,8 +98,6 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
     gdriveErrors,
     selectedErrorIds,
     setSelectedErrorIds,
-    visibleErrorsCount,
-    setVisibleErrorsCount,
     lastSelectedErrorRef,
     applyErrorSelection,
     handleRetryFile,
@@ -114,8 +110,6 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
     handleDeleteSelectedQueue,
     handleDeleteSelectedErrors,
     handleDeleteSelectedHistory,
-    visibleHistoryCount,
-    setVisibleHistoryCount,
     lastSelectedHistoryRef,
     applyHistorySelection,
     showGDrivePicker,
@@ -810,8 +804,6 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
                       gdriveQueue={gdriveQueue}
                       selectedQueueIds={selectedQueueIds}
                       setSelectedQueueIds={setSelectedQueueIds}
-                      visibleQueueCount={visibleQueueCount}
-                      setVisibleQueueCount={setVisibleQueueCount}
                       lastSelectedRef={lastSelectedRef}
                       applyQueueSelection={applyQueueSelection}
                       handleSelectionClick={handleSelectionClick}
@@ -835,8 +827,6 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
                       gdriveErrors={gdriveErrors}
                       selectedErrorIds={selectedErrorIds}
                       setSelectedErrorIds={setSelectedErrorIds}
-                      visibleErrorsCount={visibleErrorsCount}
-                      setVisibleErrorsCount={setVisibleErrorsCount}
                       lastSelectedErrorRef={lastSelectedErrorRef}
                       applyErrorSelection={applyErrorSelection}
                       handleSelectionClick={handleSelectionClick}
@@ -851,8 +841,6 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
                       gdriveRecentSynced={gdriveRecentSynced}
                       selectedHistoryIds={selectedHistoryIds}
                       setSelectedHistoryIds={setSelectedHistoryIds}
-                      visibleHistoryCount={visibleHistoryCount}
-                      setVisibleHistoryCount={setVisibleHistoryCount}
                       lastSelectedHistoryRef={lastSelectedHistoryRef}
                       applyHistorySelection={applyHistorySelection}
                       handleSelectionClick={handleSelectionClick}

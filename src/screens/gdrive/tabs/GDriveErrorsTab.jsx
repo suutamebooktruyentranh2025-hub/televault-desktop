@@ -1,5 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
+import { GDrivePaginationFooter } from '../components/GDrivePaginationFooter';
 import { getSelectionSummary, toggleSelectAll } from '../../../utils/gdriveSelection';
+import { paginateItems } from '../../../utils/pagination';
 import {
   EXT_BADGE_CLASSES,
   filterActivityItems,
@@ -11,8 +13,6 @@ export function GDriveErrorsTab({
   gdriveErrors = [],
   selectedErrorIds,
   setSelectedErrorIds,
-  visibleErrorsCount,
-  setVisibleErrorsCount,
   lastSelectedErrorRef,
   applyErrorSelection,
   handleSelectionClick,
@@ -20,6 +20,14 @@ export function GDriveErrorsTab({
   searchQuery = '',
   density = 'comfortable',
 }) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const scrollRef = useRef(null);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery]);
+
   const isCompact = density === 'compact';
   const padY = isCompact ? 'py-2' : 'py-3';
 
@@ -32,6 +40,23 @@ export function GDriveErrorsTab({
       }),
     [gdriveErrors, searchQuery],
   );
+
+  const pagination = useMemo(
+    () => paginateItems(filteredErrors, page, pageSize),
+    [filteredErrors, page, pageSize],
+  );
+  const visibleErrors = pagination.pageItems;
+
+  const handlePageChange = useCallback((nextPage) => {
+    setPage(nextPage);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, []);
+
+  const handlePageSizeChange = useCallback((nextSize) => {
+    setPageSize(nextSize);
+    setPage(1);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, []);
 
   const selectionSummary = useMemo(
     () => getSelectionSummary(selectedErrorIds, filteredErrors, (item) => item.driveFileId),
@@ -49,7 +74,8 @@ export function GDriveErrorsTab({
           {t('gdriveActivityNoMatches')}
         </div>
       ) : (
-        <div className={`flex-1 overflow-y-auto overflow-x-auto ${selectionSummary.selectedCount > 0 ? 'gd-list-has-selection' : ''}`}>
+        <>
+        <div ref={scrollRef} className={`flex-1 min-h-0 overflow-y-auto overflow-x-auto ${selectionSummary.selectedCount > 0 ? 'gd-list-has-selection' : ''}`}>
           <table className="w-full min-w-[720px] table-fixed border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-[var(--gd-surface)]">
               <tr className="border-b border-[var(--gd-border)] text-left text-xs font-semibold text-[var(--gd-text-secondary)]">
@@ -79,7 +105,7 @@ export function GDriveErrorsTab({
               </tr>
             </thead>
             <tbody>
-              {filteredErrors.slice(0, visibleErrorsCount).map((err, idx) => {
+              {visibleErrors.map((err, idx) => {
                 const extBadge = getFileExtensionBadge(err.fileName);
                 const selected = selectedErrorIds.has(err.driveFileId);
                 return (
@@ -92,7 +118,7 @@ export function GDriveErrorsTab({
                       }
                     }}
                     onClick={(e) => {
-                      const orderedKeys = filteredErrors.slice(0, visibleErrorsCount).map((i) => i.driveFileId);
+                      const orderedKeys = visibleErrors.map((i) => i.driveFileId);
                       handleSelectionClick(e, err.driveFileId, orderedKeys, applyErrorSelection);
                     }}
                   >
@@ -151,18 +177,19 @@ export function GDriveErrorsTab({
               })}
             </tbody>
           </table>
-          {visibleErrorsCount < filteredErrors.length && (
-            <div className="p-3 flex justify-center">
-              <button
-                type="button"
-                className="px-4 py-2 text-xs font-medium text-[var(--gd-primary)] border border-[var(--gd-primary)]/40 rounded-lg hover:bg-[var(--gd-primary-light)] transition-colors cursor-pointer"
-                onClick={() => setVisibleErrorsCount((c) => c + 50)}
-              >
-                {t('gdriveShowMore')}
-              </button>
-            </div>
-          )}
         </div>
+        <GDrivePaginationFooter
+          t={t}
+          page={pagination.page}
+          totalPages={pagination.totalPages}
+          pageSize={pagination.pageSize}
+          totalItems={pagination.totalItems}
+          startRow={pagination.startRow}
+          endRow={pagination.endRow}
+          onPageChange={handlePageChange}
+          onPageSizeChange={handlePageSizeChange}
+        />
+        </>
       )}
     </div>
   );
