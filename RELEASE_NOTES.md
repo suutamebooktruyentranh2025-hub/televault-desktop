@@ -1,3 +1,28 @@
+# Release Notes - TeleVault Desktop v2.3.0
+
+**Ngày phát hành dự kiến / Planned Release Date** 2026-12-29
+
+Đồng nhất giao diện tab Truyền tải với Google Drive Hoạt động, bổ sung phân trang chuẩn cho toàn bộ danh sách tác vụ, tách tốc độ tải xuống/tải lên và làm mới hộp thoại Bản cập nhật mới.
+
+## Tính năng chính
+
+- **Tách riêng Tải lên & Tải xuống trong Truyền tải.** Chia tab Truyền tải thành 2 mục cấp cao **Tải lên** và **Tải xuống** với nút **Tạm dừng / Tiếp tục / Hủy tất cả** độc lập cho từng chiều, dùng chung giao diện thẻ `ActivityWorkspaceCard`, cột chọn hàng loạt và phân trang chuẩn.
+- **Phân trang chuẩn cho Google Drive Hoạt động.** Thay thế nút "Hiển thị thêm" ở 3 tab **Hàng đợi**, **Lỗi** và **Lịch sử** bằng thanh phân trang `25 / 50 / 100 / 200` dòng/trang để duyệt nhanh và mượt hơn với danh sách hàng chục nghìn tệp.
+- **Thanh tiến độ header & tách tốc độ.** Hiển thị tách biệt tốc độ `↓` tải xuống và `↑` tải lên thay vì cộng dồn, gộp thẻ **Đang tải thư mục** và danh sách tải về vào cùng một thẻ nổi gọn gàng, đồng thời đưa pill tiến độ của tab Truyền tải lên header giống Google Drive.
+- **Thiết kế lại hộp thoại Bản cập nhật mới.** Hiển thị tiêu đề in đậm chuẩn xác (loại bỏ dấu `**` thô), thêm chip chuyển phiên bản, bộ lọc nhanh theo loại thay đổi và ghim banner tiến độ/sẵn sàng cài đặt.
+
+## Cải tiến và sửa lỗi
+
+- Đưa toàn bộ các tệp trong thư mục vào hàng đợi tải ngay khi bắt đầu tải thư mục thay vì chờ xong từng tệp một.
+- Sửa lỗi báo sai `0 thành công, N lỗi` khi tạm dừng hoặc hủy tải thư mục; tạm dừng giờ giữ nguyên chờ đến khi bấm **Tiếp tục**, và hủy toàn bộ được ghi nhận đúng là đã hủy.
+- Sửa nút mở thư mục ở tác vụ tải xuống để ưu tiên đúng đường dẫn **Thư mục tải về** đã cấu hình trong Cài đặt.
+- Khắc phục lỗi icon quay vẫn chạy khi đã tạm dừng ở sidebar, thanh header và thẻ nổi tiến trình.
+- Ổn định throughput upload, sửa lỗi race condition khi khởi động bot pool, lỗi ENOENT khi tạm dừng lúc tính hash và bổ sung trailing flush cho progress throttle.
+
+[Toàn bộ thay đổi từ v2.2.0 đến v2.3.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v2.2.0...v2.3.0)
+
+---
+
 # Release Notes - TeleVault Desktop v2.2.0
 
 **Ngày phát hành dự kiến / Planned Release Date** 2026-12-26
