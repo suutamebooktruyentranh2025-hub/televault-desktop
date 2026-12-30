@@ -1,3 +1,26 @@
+# Release Notes - TeleVault Desktop v2.4.0
+
+**Ngày phát hành / Release Date** 2026-12-30
+
+Bổ sung cơ chế mã hoá tệp phía máy khách **`TVENC1`** tương thích hoàn toàn với TeleVault Mobile, nút ổ khoá Khoá/Mở khoá ngay trong Cài đặt và gộp thông minh thư mục con định dạng ở chế độ **Toàn bộ truyện**.
+
+## Tính năng chính
+
+- **Mã hoá tệp khi tải lên (TVENC1).** Hỗ trợ mã hoá AES-256-GCM theo từng chunk trên máy trước khi gửi lên Telegram (cả tải lên 1 phần và chia mảnh multi-part), tương thích hoàn toàn định dạng `TVENC1` và dẫn xuất khoá PBKDF2 / HKDF với TeleVault Mobile. Hộp thoại **Tuỳ chọn tải lên** cho phép bật/tắt mã hoá và tạo tên tệp ngẫu nhiên (giữ nguyên phần mở rộng) kèm xem trước trực tiếp.
+- **Ổ khoá Khoá / Mở khoá trong Cài đặt.** Bổ sung card **Mã hoá tệp (TVENC1)** kèm icon ổ khoá và 6 chính sách tự khoá (`immediate`, `after_1m`, `after_5m`, `after_15m`, `after_30m`, `never`). Ứng dụng mặc định ở trạng thái **Đang khoá** (tải về giữ nguyên bản mã hoá `.tvenc`); khi **Mở khoá**, tải về sẽ tự động giải mã ra định dạng gốc.
+- **Gộp thông minh chế độ Toàn bộ truyện.** Chỉ hiển thị bộ truyện chính (ví dụ `Abc`) thay vì tách riêng các thư mục con định dạng (`Abc (CBZ)`, `Abc (MOBI)`, `EPUB`, `PDF`... hoặc biến thể song ngữ/rút gọn), đồng thời cộng dồn đệ quy dung lượng, số tệp, ảnh bìa và danh sách định dạng.
+
+## Cải tiến và sửa lỗi
+
+- Hiển thị tên hiển thị dễ đọc và badge `TVENC1` cho các tệp mã hoá trong Vault của tôi, Kho chia sẻ và kết quả tìm kiếm.
+- Tự động dọn sạch tệp tạm đã giải mã khi khoá phiên, đổi tài khoản hoặc thoát ứng dụng; nối hook tự khoá theo sự kiện mất/lấy lại tiêu điểm cửa sổ (`browser-window-blur` / `browser-window-focus`).
+- Cảnh báo rõ ràng khi OS Keychain / Credential Store không khả dụng nếu người dùng chọn chính sách lưu lâu dài (`never`).
+- Cộng dồn đệ quy chính xác dung lượng và số tệp con cho các thư mục truyện, giữ nguyên tách biệt đối với thư mục danh mục chứa nhiều truyện khác nhau.
+
+[Toàn bộ thay đổi từ v2.3.0 đến v2.4.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v2.3.0...v2.4.0)
+
+---
+
 # Release Notes - TeleVault Desktop v2.3.0
 
 **Ngày phát hành dự kiến / Planned Release Date** 2026-12-29
