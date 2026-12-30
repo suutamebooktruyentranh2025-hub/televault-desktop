@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createVaultEntry, dirMarker, buildDashboardStats } = require('../src');
+const { createVaultEntry, dirMarker, buildDashboardStats, extractStoryFolder } = require('../src');
 
 function f(id, path, size, mtime) {
   return createVaultEntry({
@@ -97,5 +97,102 @@ describe('buildDashboardStats', () => {
     assert.equal(stats.topFolders[2].name, 'Batman');
     assert.equal(stats.topFolders[2].path, '/Comics/Batman/');
     assert.equal(stats.topFolders[2].bytes, 80);
+  });
+
+  it('extractStoryFolder rolls up compound format, device, edition, numeric, and Vietnamese subfolders', () => {
+    const cases = [
+      [
+        '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/CBZ - Upscale/Vol 01.cbz',
+        '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/',
+      ],
+      [
+        '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/EPUB (Kindle)/Vol 01.epub',
+        '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/',
+      ],
+      [
+        '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/Seeds of Anxiety (Kindle)/Vol 01.mobi',
+        '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/',
+      ],
+      [
+        '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/[CBZ] Seeds of Anxiety/01.cbz',
+        '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/',
+      ],
+      [
+        '/GDrive/Danh sách 2024/Boys on the Run (Upscale)/01-10/chap01.cbz',
+        '/GDrive/Danh sách 2024/Boys on the Run (Upscale)/',
+      ],
+      [
+        '/GDrive/Danh sách 2024/Boys on the Run (Upscale)/Bản đẹp/Vol 01.cbz',
+        '/GDrive/Danh sách 2024/Boys on the Run (Upscale)/',
+      ],
+    ];
+    for (const [input, expectedPath] of cases) {
+      assert.equal(extractStoryFolder(input)?.path, expectedPath, input);
+    }
+  });
+
+  it('extractStoryFolder does NOT roll up real story titles ending in (English Upscale) or (Scan) into category folders', () => {
+    const cases = [
+      [
+        '/GDrive/Danh sách 2024/Danh sách truyện 2024/Seeds of Anxiety (English Upscale)/cover.jpg',
+        '/GDrive/Danh sách 2024/Danh sách truyện 2024/Seeds of Anxiety (English Upscale)/',
+      ],
+      [
+        '/GDrive/Danh sách truyện tranh (Năm 2)/Hanzawa - Chàng hung thủ số nhọ (Scan)/cover.jpg',
+        '/GDrive/Danh sách truyện tranh (Năm 2)/Hanzawa - Chàng hung thủ số nhọ (Scan)/',
+      ],
+    ];
+    for (const [input, expectedPath] of cases) {
+      assert.equal(extractStoryFolder(input)?.path, expectedPath, input);
+    }
+  });
+
+  it('recursively aggregates descendant files into parent story folders while keeping sibling stories under a category', () => {
+    const entries = [
+      f(1, '/GDrive/2024/My Story/cover.jpg', 100_000, '2026-07-01T10:00:00Z'),
+      f(2, '/GDrive/2024/My Story/CustomArc/Vol 01.cbz', 50_000_000, '2026-07-01T11:00:00Z'),
+      f(3, '/GDrive/2024/My Story/CustomArc/DeepNested/Vol 02.cbz', 60_000_000, '2026-07-01T12:00:00Z'),
+      f(4, '/GDrive/2024/readme.txt', 1_000, '2026-07-01T09:00:00Z'),
+      f(5, '/GDrive/2024/Story A/01.cbz', 10_000_000, '2026-07-01T10:00:00Z'),
+      f(6, '/GDrive/2024/Story B/01.cbz', 20_000_000, '2026-07-01T10:00:00Z'),
+    ];
+    const stats = buildDashboardStats(entries, { rangeDays: 7, today: new Date('2026-07-04T12:00:00Z') });
+    const myStory = stats.topFolders.find((row) => row.path === '/GDrive/2024/My Story/');
+    assert.ok(myStory, 'My Story should exist');
+    assert.equal(myStory.bytes, 110_100_000);
+    assert.equal(myStory.fileCount, 3);
+
+    const storyA = stats.topFolders.find((row) => row.path === '/GDrive/2024/Story A/');
+    const storyB = stats.topFolders.find((row) => row.path === '/GDrive/2024/Story B/');
+    assert.ok(storyA, 'Story A should remain present');
+    assert.ok(storyB, 'Story B should remain present');
+  });
+
+  it('extractStoryFolder guards against poisoning category folders with bracketed formats, prefix collisions, years, or ambiguous titles', () => {
+    const cases = [
+      ['/GDrive/Danh sách 2024/Doraemon (CBZ)/Vol 01.cbz', '/GDrive/Danh sách 2024/Doraemon (CBZ)/'],
+      ['/GDrive/Danh sách 2024/[CBZ] One Piece/01.cbz', '/GDrive/Danh sách 2024/[CBZ] One Piece/'],
+      ['/GDrive/Truyện/Truyện Kiều/01.epub', '/GDrive/Truyện/Truyện Kiều/'],
+      ['/GDrive/Manga/Manga Bomber/01.cbz', '/GDrive/Manga/Manga Bomber/'],
+      ['/GDrive/2024/2024 Best/01.cbz', '/GDrive/2024/2024 Best/'],
+      ['/GDrive/Danh sách/2024/note.txt', '/GDrive/Danh sách/2024/'],
+      ['/GDrive/Light Novel/86/Vol 01.epub', '/GDrive/Light Novel/86/'],
+      ['/GDrive/Manga/Act-Age/Vol 01.cbz', '/GDrive/Manga/Act-Age/'],
+    ];
+    for (const [input, expectedPath] of cases) {
+      assert.equal(extractStoryFolder(input)?.path, expectedPath, input);
+    }
+    assert.equal(extractStoryFolder(null), null);
+    assert.equal(extractStoryFolder(''), null);
+  });
+
+  it('buildDashboardStats handles missing size and invalid mtime safely without NaN or RangeError', () => {
+    const entries = [
+      { messageId: 1, path: '/GDrive/Story/a.cbz', size: undefined, mtime: undefined },
+      { messageId: 2, path: '/GDrive/Story/b.cbz', size: 1024, mtime: 'invalid-date' },
+    ];
+    const stats = buildDashboardStats(entries, { rangeDays: 7, today: new Date('2026-07-04T12:00:00Z') });
+    assert.equal(stats.totalBytes, 1024);
+    assert.equal(stats.topFolders[0].bytes, 1024);
   });
 });

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatFolderSummary } from '../folderSummary.js';
+import { formatFolderSummary, formatFolderItemCount, formatFolderTooltip } from '../folderSummary.js';
 
 // Mock translation function mimicking I18nContext
 const dict = {
   folderItemCountEmpty: 'Trống',
+  folderCountLabel: '{n} thư mục con',
   fileCountLabel: '{n} tệp',
   folderSummaryCounts: '{folders} thư mục con • {files} tệp',
   folderSummaryCountsWithTotal: '{folders} thư mục con • {files} tệp ({totalFiles} tất cả)',
@@ -88,4 +89,31 @@ test('paginated summaries use counts for the entire folder, including items on o
   const counts = { fileCount: 0, folderCount: 150, totalFiles: 7305, totalFolders: 1181 };
   const summary = formatFolderSummary({ folders: [{ name: 'A' }], counts, paginated: true, t });
   assert.equal(summary.text, '150 thư mục con • 7,305 tệp');
+});
+
+test('formatFolderItemCount shows total recursive file count when subfolders exist', () => {
+  assert.equal(
+    formatFolderItemCount({ folderCount: 1, fileCount: 1, totalFiles: 26 }, t),
+    '1 thư mục con, 26 tệp',
+  );
+  assert.equal(
+    formatFolderItemCount({ folderCount: 2, fileCount: 0, totalFiles: 25 }, t),
+    '2 thư mục con, 25 tệp',
+  );
+  assert.equal(
+    formatFolderItemCount({ folderCount: 0, fileCount: 5, totalFiles: 5 }, t),
+    '5 tệp',
+  );
+  assert.equal(
+    formatFolderItemCount({ folderCount: 0, fileCount: 0, totalFiles: 0 }, t),
+    'Trống',
+  );
+});
+
+test('formatFolderTooltip includes direct and recursive folder/file counts', () => {
+  const tip = formatFolderTooltip(
+    { name: 'Seeds', folderCount: 2, totalFolders: 3, fileCount: 1, totalFiles: 26 },
+    t,
+  );
+  assert.equal(tip, 'Seeds\n2 thư mục con (3 tất cả), 1 tệp (26 tất cả)');
 });

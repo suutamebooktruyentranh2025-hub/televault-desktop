@@ -101,12 +101,10 @@ export function formatFolderItemCount(folder, t) {
 
   const parts = [];
   if (folderCount > 0) {
-    parts.push(t ? t('folderCountLabel', { n: folderCount }) : `${folderCount} thư mục con`);
+    parts.push(t ? t('folderCountLabel', { n: folderCount.toLocaleString() }) : `${folderCount.toLocaleString()} thư mục con`);
   }
-  if (fileCount > 0) {
-    parts.push(t ? t('fileCountLabel', { n: fileCount }) : `${fileCount} tệp`);
-  } else if (totalFiles > 0) {
-    parts.push(`(${t ? t('fileCountLabel', { n: totalFiles }) : `${totalFiles} tệp`})`);
+  if (totalFiles > 0) {
+    parts.push(t ? t('fileCountLabel', { n: totalFiles.toLocaleString() }) : `${totalFiles.toLocaleString()} tệp`);
   }
 
   return parts.join(', ');

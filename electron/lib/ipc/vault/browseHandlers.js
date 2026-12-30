@@ -14,6 +14,7 @@ const {
   buildDashboardStats,
   visibleFiles,
   extractStoryFolder,
+  forEachAncestorPrefix,
   entryName,
   isEligibleCoverEntry,
   scoreCoverCandidate,
@@ -319,60 +320,108 @@ function getDayBoundsUtc(dateStr, timeZone) {
     return readListing(db, 'stories', enrichedOpts, () => buildStories(db, enrichedOpts));
   });
 
+  function dedupeFilesByPath(files) {
+    if (!Array.isArray(files) || files.length <= 1) return files;
+    const byPath = new Map();
+    for (const file of files) {
+      const key = typeof file.path === 'string' ? file.path.normalize('NFC') : file.path;
+      const existing = byPath.get(key);
+      if (!existing) {
+        byPath.set(key, file);
+        continue;
+      }
+      const nextId = file.messageId;
+      const prevId = existing.messageId;
+      if (nextId != null && (prevId == null || nextId > prevId)) {
+        byPath.set(key, file);
+      }
+    }
+    return [...byPath.values()];
+  }
+
   function buildStories(db, { trash = false, sortField = 'size', sortDirection = 'desc' }) {
-    const { files, counts } = flatListing(db, trash);
+    const { files: rawFiles, counts } = flatListing(db, trash);
+    const files = dedupeFilesByPath(rawFiles);
     const folderMap = new Map();
 
-    for (const file of files) {
+    // Pass 1: discover story folders keyed by logical NFC path (with trailing '/')
+    const normalizedFiles = files.map((file) => {
       const logicalPath = trash ? pathFromTrash(file.path) : file.path;
-      const story = extractStoryFolder(logicalPath);
-      if (!story) continue;
-      const storyOriginalPrefix = story.path.normalize('NFC');
-      // Group by original location, but keep actions inside Trash.
-      if (trash) story.path = pathInTrash(story.path);
-      let row = folderMap.get(story.path);
-      if (!row) {
-        row = {
-          path: story.path,
-          name: story.name,
-          subtext: story.subtext,
-          size: 0,
-          fileCount: 0,
-          folderCount: 0,
-          totalFiles: 0,
-          totalFolders: 0,
-          mtime: new Date(0),
-          bestCover: null,
-          bestCoverScore: null,
-          formats: new Set(),
-        };
-        folderMap.set(story.path, row);
-      }
-      row.size += file.size || 0;
-      row.fileCount += 1;
-      row.totalFiles += 1;
-      const fileMtime = file.mtime instanceof Date ? file.mtime : new Date(file.mtime || 0);
-      if (fileMtime > row.mtime) {
-        row.mtime = fileMtime;
-      }
+      const normLogical = typeof logicalPath === 'string' ? logicalPath.normalize('NFC') : logicalPath;
+      return { file, normLogical };
+    });
 
-      const normLogical = logicalPath.normalize('NFC');
-      if (normLogical.startsWith(storyOriginalPrefix)) {
-        const rel = normLogical.slice(storyOriginalPrefix.length);
+    for (const { normLogical } of normalizedFiles) {
+      const story = extractStoryFolder(normLogical);
+      if (!story) continue;
+      if (folderMap.has(story.path)) continue;
+      folderMap.set(story.path, {
+        // Group by original location, but keep actions inside Trash.
+        path: trash ? pathInTrash(story.path) : story.path,
+        name: story.name,
+        subtext: story.subtext,
+        size: 0,
+        fileCount: 0,
+        directSubfolders: new Set(),
+        totalFiles: 0,
+        allSubfolders: new Set(),
+        mtime: new Date(0),
+        bestCover: null,
+        bestCoverScore: null,
+        formats: new Set(),
+      });
+    }
+
+    // Pass 2: recursively roll up descendant files into every matching ancestor story folder
+    let uniqueMatchedFiles = 0;
+    for (const { file, normLogical } of normalizedFiles) {
+      const fileMtime = file.mtime instanceof Date ? file.mtime : new Date(file.mtime || 0);
+      const fileSize = file.size || 0;
+      const eligibleCover = isEligibleCoverEntry(file);
+      let matched = false;
+
+      forEachAncestorPrefix(normLogical, (prefix) => {
+        const row = folderMap.get(prefix);
+        if (!row) return;
+        matched = true;
+        row.size += fileSize;
+        row.totalFiles += 1;
+        if (fileMtime > row.mtime) {
+          row.mtime = fileMtime;
+        }
+
+        const rel = normLogical.slice(prefix.length);
+        const firstSlash = rel.indexOf('/');
+        if (firstSlash === -1) {
+          row.fileCount += 1;
+        } else {
+          row.directSubfolders.add(rel.slice(0, firstSlash));
+          let pos = firstSlash;
+          while (pos !== -1) {
+            const subRel = rel.slice(0, pos);
+            if (subRel) row.allSubfolders.add(subRel);
+            pos = rel.indexOf('/', pos + 1);
+          }
+        }
+
         const fmt = extractVolumeFormat(rel);
         if (fmt) row.formats.add(fmt);
-        if (isEligibleCoverEntry(file)) {
+        if (eligibleCover) {
           const score = scoreCoverCandidate(rel, row.name);
           if (score && (!row.bestCoverScore || compareCoverScores(score, row.bestCoverScore) < 0)) {
             row.bestCoverScore = score;
             row.bestCover = file;
           }
         }
-      }
+      });
+
+      if (matched) uniqueMatchedFiles += 1;
     }
 
     const folders = [...folderMap.values()];
-    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const collator = sortField === 'name'
+      ? new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+      : null;
     folders.sort((a, b) => {
       let cmp = 0;
       if (sortField === 'size') {
@@ -386,16 +435,16 @@ function getDayBoundsUtc(dateStr, timeZone) {
     });
 
     return {
-      counts: { ...counts, folderCount: folders.length, fileCount: 0, totalFiles: folders.reduce((sum, f) => sum + f.totalFiles, 0) },
+      counts: { ...counts, folderCount: folders.length, fileCount: 0, totalFiles: uniqueMatchedFiles },
       folders: folders.map((f) => ({
         path: f.path,
         name: f.name,
         subtext: f.subtext,
         size: f.size,
         fileCount: f.fileCount,
-        folderCount: f.folderCount,
+        folderCount: f.directSubfolders.size,
         totalFiles: f.totalFiles,
-        totalFolders: f.totalFolders,
+        totalFolders: f.allSubfolders.size,
         mtime: f.mtime.toISOString(),
         coverMessageId: f.bestCover?.messageId ?? null,
         coverLocalPath: f.bestCover?.localPath ?? null,

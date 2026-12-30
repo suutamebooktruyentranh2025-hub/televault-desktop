@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatDate, formatSize } from '../utils/format';
-import { formatFolderSummary } from '../utils/folderSummary';
+import { formatFolderSummary, formatFolderItemCount, formatFolderTooltip } from '../utils/folderSummary';
 import { useI18n } from '../context/I18nContext';
 import { ContextMenu } from './ContextMenu';
 import { DriveSelectionBar } from './DriveSelectionBar';
@@ -81,44 +81,6 @@ function SortHeader({ active, direction, onClick, label, children }) {
       </div>
     </div>
   );
-}
-
-function formatFolderItemCount(folder, t) {
-  if (!folder) return null;
-  const folderCount = folder.folderCount ?? 0;
-  const fileCount = folder.fileCount ?? 0;
-  const totalFiles = folder.totalFiles ?? fileCount;
-
-  if (folderCount === 0 && fileCount === 0 && totalFiles === 0) {
-    return t('folderItemCountEmpty');
-  }
-
-  const parts = [];
-  if (folderCount > 0) {
-    parts.push(t('folderCountLabel', { n: folderCount }));
-  }
-  if (fileCount > 0) {
-    parts.push(t('fileCountLabel', { n: fileCount }));
-  } else if (totalFiles > 0) {
-    parts.push(`(${t('fileCountLabel', { n: totalFiles })})`);
-  }
-
-  return parts.join(', ');
-}
-
-function formatFolderTooltip(folder, t) {
-  if (!folder) return '';
-  const folderCount = folder.folderCount ?? 0;
-  const totalFolders = folder.totalFolders ?? folderCount;
-  const fileCount = folder.fileCount ?? 0;
-  const totalFiles = folder.totalFiles ?? fileCount;
-
-  return `${folder.name}\n${t('folderItemCountDetail', {
-    folderCount,
-    totalFolders,
-    fileCount,
-    totalFiles,
-  })}`;
 }
 
 export function SharedBrowserScreen({

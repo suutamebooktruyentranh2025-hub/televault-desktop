@@ -5,7 +5,7 @@ import { useFolderHistory } from '../hooks/useFolderHistory';
 import { TooltipButton } from './TooltipButton';
 import { ViewModeToggle } from './ViewModeToggle';
 import { formatDate, formatSize } from '../utils/format';
-import { formatFolderSummary } from '../utils/folderSummary';
+import { formatFolderSummary, formatFolderItemCount, formatFolderTooltip } from '../utils/folderSummary';
 import { sanitizeFolderPath } from '../utils/pathUtils';
 import { useI18n } from '../context/I18nContext';
 import { DEFAULT_TRASH_FOLDER, isTrashPath } from '../constants/vaultConstants';
@@ -69,44 +69,6 @@ function openMenu(setMenu, e, items, anchor = null) {
     anchor,
     items,
   });
-}
-
-function formatFolderItemCount(folder, t) {
-  if (!folder) return null;
-  const folderCount = folder.folderCount ?? 0;
-  const fileCount = folder.fileCount ?? 0;
-  const totalFiles = folder.totalFiles ?? fileCount;
-
-  if (folderCount === 0 && fileCount === 0 && totalFiles === 0) {
-    return t('folderItemCountEmpty');
-  }
-
-  const parts = [];
-  if (folderCount > 0) {
-    parts.push(t('folderCountLabel', { n: folderCount }));
-  }
-  if (fileCount > 0) {
-    parts.push(t('fileCountLabel', { n: fileCount }));
-  } else if (totalFiles > 0) {
-    parts.push(`(${t('fileCountLabel', { n: totalFiles })})`);
-  }
-
-  return parts.join(', ');
-}
-
-function formatFolderTooltip(folder, t) {
-  if (!folder) return '';
-  const folderCount = folder.folderCount ?? 0;
-  const totalFolders = folder.totalFolders ?? folderCount;
-  const fileCount = folder.fileCount ?? 0;
-  const totalFiles = folder.totalFiles ?? fileCount;
-
-  return `${folder.name}\n${t('folderItemCountDetail', {
-    folderCount,
-    totalFolders,
-    fileCount,
-    totalFiles,
-  })}`;
 }
 
 const EMPTY_SET = new Set();

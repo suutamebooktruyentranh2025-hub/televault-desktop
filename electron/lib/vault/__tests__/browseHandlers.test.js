@@ -184,3 +184,137 @@ test('shared listing pages and flat results stay scoped to the selected Vault', 
   assert.equal(files.files.length, 5);
   assert.ok(files.files.every((file) => file.path.startsWith('/Vault22-') && file.localPath === null));
 });
+
+test('vault:getFlatStories recursively aggregates descendant files, subfolder counts, mtime, cover, and formats without double-counting', async () => {
+  const handlers = new Map();
+  const entries = [
+    createVaultEntry({
+      messageId: 1,
+      path: '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/cover.jpg',
+      size: 97_500,
+      mtime: new Date('2026-01-01T10:00:00Z'),
+    }),
+    createVaultEntry({
+      messageId: 2,
+      path: '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/CBZ - Upscale/Vol 01.cbz',
+      size: 150_000_000,
+      mtime: new Date('2026-02-01T10:00:00Z'),
+    }),
+    createVaultEntry({
+      messageId: 3,
+      path: '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/CustomArc/Deep/Vol 02.cbz',
+      size: 200_000_000,
+      mtime: new Date('2026-03-01T10:00:00Z'),
+    }),
+    createVaultEntry({
+      messageId: 4,
+      path: '/GDrive/Danh sách 2024/Small Story/01.cbz',
+      size: 5_000_000,
+      mtime: new Date('2026-01-15T10:00:00Z'),
+    }),
+    // Duplicate path with older messageId should be deduped
+    createVaultEntry({
+      messageId: 0,
+      path: '/GDrive/Danh sách 2024/Small Story/01.cbz',
+      size: 999_000_000,
+      mtime: new Date('2025-01-01T10:00:00Z'),
+    }),
+  ];
+
+  const db = {
+    getAll: () => entries,
+    folderTagsIndex: () => ({}),
+    getBrowseVersion: () => 'v1',
+  };
+  registerBrowseHandlers(
+    { handle: (ch, fn) => handlers.set(ch, fn) },
+    { isReady: () => true, getDb: () => db },
+  );
+
+  const asc = await handlers.get('vault:getFlatStories')(null, { sortField: 'size', sortDirection: 'asc' });
+  const desc = await handlers.get('vault:getFlatStories')(null, { sortField: 'size', sortDirection: 'desc' });
+  const storyPath = '/GDrive/Danh sách 2024/Seeds of Anxiety (English Upscale)/';
+  const story = desc.folders.find((f) => f.path === storyPath);
+
+  assert.ok(story, 'story folder must exist');
+  assert.equal(story.size, 350_097_500);
+  assert.equal(story.fileCount, 1);
+  assert.equal(story.folderCount, 2);
+  assert.equal(story.totalFiles, 3);
+  assert.equal(story.totalFolders, 3);
+  assert.equal(story.coverMessageId, 1);
+  assert.equal(story.mtime, '2026-03-01T10:00:00.000Z');
+  assert.deepEqual(story.formats, ['cbz']);
+
+  // Sorting by size uses recursive total
+  assert.equal(desc.folders[0].path, storyPath);
+  assert.equal(asc.folders[0].path, '/GDrive/Danh sách 2024/Small Story/');
+
+  // counts.totalFiles counts unique matched files (3 in Seeds + 1 in Small = 4) without double-counting
+  assert.equal(desc.counts.totalFiles, 4);
+});
+
+test('vault:getFlatStories recursively aggregates nested trashed story folders keeping /Rác/ paths', async () => {
+  const handlers = new Map();
+  const entries = [
+    createVaultEntry({
+      messageId: 10,
+      path: '/Rác/GDrive/Deleted Story/cover.jpg',
+      size: 50_000,
+      mtime: new Date('2026-01-01T00:00:00Z'),
+    }),
+    createVaultEntry({
+      messageId: 11,
+      path: '/Rác/GDrive/Deleted Story/CustomSub/Deep/Vol 01.cbz',
+      size: 100_000_000,
+      mtime: new Date('2026-04-01T00:00:00Z'),
+    }),
+  ];
+  const db = {
+    getAll: () => entries,
+    folderTagsIndex: () => ({}),
+    getBrowseVersion: () => 'trash-v1',
+  };
+  registerBrowseHandlers(
+    { handle: (ch, fn) => handlers.set(ch, fn) },
+    { isReady: () => true, getDb: () => db },
+  );
+
+  const res = await handlers.get('vault:getFlatStories')(null, { trash: true, sortField: 'size', sortDirection: 'desc' });
+  const story = res.folders.find((f) => f.path === '/Rác/GDrive/Deleted Story/');
+  assert.ok(story, 'trashed story folder must retain /Rác/ prefix');
+  assert.equal(story.size, 100_050_000);
+  assert.equal(story.fileCount, 1);
+  assert.equal(story.folderCount, 1);
+  assert.equal(story.totalFiles, 2);
+  assert.equal(story.totalFolders, 2);
+  assert.equal(res.counts.totalFiles, 2);
+});
+
+test('vault:getFlatStories does not let a duplicate entry missing messageId overwrite a valid entry', async () => {
+  const handlers = new Map();
+  const entries = [
+    createVaultEntry({
+      messageId: 42,
+      path: '/GDrive/KeepMe/01.cbz',
+      size: 123_456,
+      mtime: new Date('2026-04-01T00:00:00Z'),
+    }),
+    {
+      path: '/GDrive/KeepMe/01.cbz',
+      size: 999,
+      mtime: new Date('2020-01-01T00:00:00Z'),
+    },
+  ];
+  const db = {
+    getAll: () => entries,
+    folderTagsIndex: () => ({}),
+    getBrowseVersion: () => 'dedupe-v1',
+  };
+  registerBrowseHandlers(
+    { handle: (ch, fn) => handlers.set(ch, fn) },
+    { isReady: () => true, getDb: () => db },
+  );
+  const res = await handlers.get('vault:getFlatStories')(null, { sortField: 'size', sortDirection: 'desc' });
+  assert.equal(res.folders[0].size, 123_456);
+});
