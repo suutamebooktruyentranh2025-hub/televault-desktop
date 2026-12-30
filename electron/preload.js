@@ -76,8 +76,10 @@ contextBridge.exposeInMainWorld('televault', {
       ipcRenderer.invoke('vault:resolveDuplicateGroup', { keepMessageId, trashMessageIds }),
     pickUploadFiles: () => ipcRenderer.invoke('vault:pickUploadFiles'),
     pickUploadFolder: () => ipcRenderer.invoke('vault:pickUploadFolder'),
-    uploadPaths: (localPaths, destFolder) =>
-      ipcRenderer.invoke('vault:uploadPaths', { localPaths, destFolder }),
+    inspectUploadPaths: (localPaths) =>
+      ipcRenderer.invoke('vault:inspectUploadPaths', { localPaths }),
+    uploadPaths: (localPaths, destFolder, options) =>
+      ipcRenderer.invoke('vault:uploadPaths', { localPaths, destFolder, options }),
     download: (messageId) => ipcRenderer.invoke('vault:download', { messageId }),
     downloadFolder: (folderPath) => ipcRenderer.invoke('vault:downloadFolder', { folderPath }),
     onDownloadFolderProgress: (callback) => {
@@ -154,8 +156,8 @@ contextBridge.exposeInMainWorld('televault', {
     search: (chatId, query, cursor) => ipcRenderer.invoke('sharedVault:search', { chatId, query, cursor }),
     downloadFolder: (chatId, folderPath) => ipcRenderer.invoke('sharedVault:downloadFolder', { chatId, folderPath }),
     download: (chatId, messageId) => ipcRenderer.invoke('sharedVault:download', { chatId, messageId }),
-    uploadPaths: (chatId, localPaths, destFolder) =>
-      ipcRenderer.invoke('sharedVault:uploadPaths', { chatId, localPaths, destFolder }),
+    uploadPaths: (chatId, localPaths, destFolder, options) =>
+      ipcRenderer.invoke('sharedVault:uploadPaths', { chatId, localPaths, destFolder, options }),
     createFolder: (chatId, parentFolder, name) =>
       ipcRenderer.invoke('sharedVault:createFolder', { chatId, parentFolder, name }),
     getStats: (chatId) => ipcRenderer.invoke('sharedVault:getStats', { chatId }),
@@ -164,6 +166,16 @@ contextBridge.exposeInMainWorld('televault', {
       ipcRenderer.on('sharedVault:changed', listener);
       return () => ipcRenderer.removeListener('sharedVault:changed', listener);
     },
+  },
+  tvenc: {
+    getStatus: () => ipcRenderer.invoke('tvenc:getStatus'),
+    savePassphrase: (passphrase, chatId = null) =>
+      ipcRenderer.invoke('tvenc:savePassphrase', { passphrase, chatId }),
+    setAutoLockPolicy: (policy) =>
+      ipcRenderer.invoke('tvenc:setAutoLockPolicy', { policy }),
+    lockSession: () => ipcRenderer.invoke('tvenc:lockSession'),
+    lockDevice: () => ipcRenderer.invoke('tvenc:lockDevice'),
+    unlockFile: (payload) => ipcRenderer.invoke('tvenc:unlockFile', payload),
   },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),

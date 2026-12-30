@@ -42,6 +42,8 @@ async function runMultiPartUpload(ctx) {
     editCaption,
     tdId,
     onChange,
+    enc = null,
+    forceDisableContentTypeDetection = false,
   } = ctx;
 
   const plans = planSplits(size);
@@ -83,6 +85,7 @@ async function runMultiPartUpload(ctx) {
       mtime: new Date(),
       tags: [],
       parts: provisionalParts,
+      enc,
     };
 
     // Phase A — upload manifest (part 0)
@@ -94,7 +97,7 @@ async function runMultiPartUpload(ctx) {
         input_message_content: inputMessageDocument({
           filePath: partPaths[0],
           captionText: encodeCaption(entry),
-          disableContentTypeDetection: shouldDisableContentTypeDetection(localPath),
+          disableContentTypeDetection: forceDisableContentTypeDetection || shouldDisableContentTypeDetection(localPath),
         }),
       }, signal);
       const tempId = tdId(sent.id ?? sent.message?.id);
@@ -132,7 +135,7 @@ async function runMultiPartUpload(ctx) {
         input_message_content: inputMessageDocument({
           filePath: partPaths[i],
           captionText: encodePartCaption(manifestId, i),
-          disableContentTypeDetection: shouldDisableContentTypeDetection(localPath),
+          disableContentTypeDetection: forceDisableContentTypeDetection || shouldDisableContentTypeDetection(localPath),
         }),
       }, signal);
       const tempId = tdId(sent.id ?? sent.message?.id);
@@ -175,6 +178,7 @@ async function runMultiPartUpload(ctx) {
       mtime: new Date(),
       tags: [],
       parts: finalParts,
+      enc,
     };
     await editCaption(manifestId, encodeCaption(finalEntry));
     db.upsert(finalEntry);

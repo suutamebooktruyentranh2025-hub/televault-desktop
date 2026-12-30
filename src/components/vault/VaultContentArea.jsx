@@ -214,7 +214,8 @@ export function VaultContentArea({
       const result = await window.televault?.sharedVault?.download(sharedVaults.activeVaultId, file.messageId);
       if (result?.cancelled) return;
       if (!result?.ok) {
-        showToast(result?.error || t('errorGeneric'), { variant: 'error' });
+        const msg = result?.error === 'tvenc_locked' ? t('tvencErrorWrongPassphrase') : (result?.error || t('errorGeneric'));
+        showToast(msg, { variant: 'error' });
         return;
       }
       showToast(t('downloadDone', { path: result.path }));

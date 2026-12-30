@@ -376,13 +376,18 @@ export function SharedBrowserScreen({
                   </td>
                   <td className="px-3 py-2.5 min-w-0">
                     <div className="flex items-center gap-3 min-w-0">
-                      {fileTypeIcon(file.name, 'h-6 w-6 shrink-0')}
+                      {fileTypeIcon(file.displayName || file.name, 'h-6 w-6 shrink-0')}
                       <span
                         className={`truncate ${selected ? 'font-medium text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
-                        title={file.name}
+                        title={file.displayName || file.name}
                       >
-                        {file.name}
+                        {file.displayName || file.name}
                       </span>
+                      {file.isEncrypted && (
+                        <span className="inline-flex shrink-0 items-center rounded-md border border-[var(--primary-soft-border)] bg-[var(--primary-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--gd-primary)]">
+                          {t('tvencBadge')}
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td className="hidden w-52 px-3 py-2.5 text-[var(--gd-text-secondary)] md:table-cell whitespace-nowrap">

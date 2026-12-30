@@ -1,7 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const { dialog, BrowserWindow } = require('electron');
-const { isDir } = require('@televault/core');
+const { isDir, isEncryptedEntry } = require('@televault/core');
+const { maybeDecryptEncryptedFile } = require('../ipc/cryptoHandlers');
 
 function uniqueDestPath(dir, name) {
   let dest = path.join(dir, name);
@@ -81,7 +82,7 @@ async function ensureLocalPath(vault, entry) {
 /**
  * @param {{ db: import('../db/indexDb').ReturnType<import('../db/indexDb').openIndexDb>, vault: import('../vault/vaultService').VaultService, folderPrefix: string, onProgress?: (current: number, total: number, name: string) => void }} opts
  */
-async function exportVaultFolder({ db, settingsDb = db, vault, folderPrefix, onProgress }) {
+async function exportVaultFolder({ db, settingsDb = db, vault, folderPrefix, tvencKeyService = null, onProgress }) {
   const files = filesInVaultFolder(db.getAll(), folderPrefix);
   if (files.length === 0) {
     throw new Error('Thư mục không có file để lưu');
@@ -121,8 +122,26 @@ async function exportVaultFolder({ db, settingsDb = db, vault, folderPrefix, onP
             ? saveDir
             : path.join(saveDir, path.dirname(relativePath));
         fs.mkdirSync(destDir, { recursive: true });
-        const dest = uniqueDestPath(destDir, path.basename(relativePath));
-        fs.copyFileSync(localPath, dest);
+        let sourcePath = localPath;
+        let outName = path.basename(relativePath);
+        let tempDecrypted = false;
+        if (isEncryptedEntry(entry)) {
+          const decResult = await maybeDecryptEncryptedFile({
+            entry,
+            cachedLocalPath: localPath,
+            tvencKeyService,
+            allowRawWhenLocked: true,
+          });
+          if (!decResult.ok) throw new Error(decResult.error || 'tvenc_locked');
+          sourcePath = decResult.localPath;
+          outName = decResult.displayName || outName;
+          tempDecrypted = Boolean(decResult.decryptedTemp);
+        }
+        const dest = uniqueDestPath(destDir, outName);
+        fs.copyFileSync(sourcePath, dest);
+        if (tempDecrypted) {
+          try { fs.unlinkSync(sourcePath); } catch { /* ignore */ }
+        }
         if (queued?.task) {
           queued.task.metadata = { ...(queued.task.metadata || {}), localPath: dest };
           vault.queue?.onChange?.();

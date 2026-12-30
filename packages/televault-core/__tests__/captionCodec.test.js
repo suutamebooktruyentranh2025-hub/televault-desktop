@@ -4,7 +4,11 @@ const {
   createVaultEntry,
   dirMarker,
   entryName,
+  entryDisplayName,
   entryParent,
+  isEncryptedEntry,
+  normalizeEncryptionMeta,
+  copyEntry,
   encodeCaption,
   decodeCaption,
 } = require('../src');
@@ -66,5 +70,49 @@ describe('captionCodec', () => {
     assert.ok(e);
     assert.equal(e.size, 0);
     assert.equal(e.sha256, '');
+  });
+
+  it('encode/decode TVENC1 metadata roundtrip for v1 and v2 captions', () => {
+    const v1 = createVaultEntry({
+      messageId: 201,
+      path: '/Private/movie.mp4.tvenc',
+      size: 1024,
+      sha256: 'deadbeef',
+      mtime: new Date(Date.UTC(2026, 11, 30, 5, 0)),
+      enc: { v: 1, origExt: 'mp4' },
+    });
+    const backV1 = decodeCaption(201, encodeCaption(v1));
+    assert.ok(backV1);
+    assert.deepEqual(backV1.enc, { v: 1, origExt: 'mp4' });
+    assert.equal(isEncryptedEntry(backV1), true);
+    assert.equal(entryDisplayName(backV1), 'movie.mp4');
+
+    const v2 = createVaultEntry({
+      messageId: 202,
+      path: '/Private/big.tvenc',
+      size: 5000,
+      sha256: 'cafebabe',
+      mtime: new Date(Date.UTC(2026, 11, 30, 5, 0)),
+      parts: [{ messageId: 202, offset: 0, size: 5000 }],
+      enc: { v: 1, origExt: 'mkv' },
+    });
+    const backV2 = decodeCaption(202, encodeCaption(v2));
+    assert.ok(backV2);
+    assert.deepEqual(backV2.enc, { v: 1, origExt: 'mkv' });
+    assert.equal(entryDisplayName(backV2), 'big.mkv');
+
+    const copied = copyEntry(backV2, { path: '/Moved/big.tvenc' });
+    assert.deepEqual(copied.enc, { v: 1, origExt: 'mkv' });
+  });
+
+  it('normalizes invalid enc gracefully', () => {
+    assert.equal(normalizeEncryptionMeta(null), null);
+    assert.equal(normalizeEncryptionMeta({ v: 0, origExt: 'mp4' }), null);
+    assert.equal(normalizeEncryptionMeta({ v: 1, origExt: 123 }), null);
+    assert.deepEqual(normalizeEncryptionMeta({ origExt: 'pdf' }), { v: 1, origExt: 'pdf' });
+    assert.equal(isEncryptedEntry({ path: '/plain.mp4', enc: null }), false);
+    assert.equal(isEncryptedEntry({ path: '/secret.tvenc', enc: null }), true);
+    assert.equal(entryDisplayName({ path: '/a/clip.mp4.tvenc', enc: { v: 1, origExt: 'mp4' } }), 'clip.mp4');
+    assert.equal(entryDisplayName({ path: '/a/random123.tvenc', enc: { v: 1, origExt: '.mov' } }), 'random123.mov');
   });
 });

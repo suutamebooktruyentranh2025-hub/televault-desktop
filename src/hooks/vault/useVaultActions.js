@@ -22,6 +22,8 @@ export function useVaultActions({
   const [moveDialog, setMoveDialog] = useState(null);
   const [tagEditor, setTagEditor] = useState(null);
   const [showHelpDialog, setShowHelpDialog] = useState(false);
+  const [uploadOptionsDialog, setUploadOptionsDialog] = useState(null);
+  const [passphraseDialog, setPassphraseDialog] = useState(null);
   const [folderProgress, setFolderProgress] = useState(null);
   const [moveProgress, setMoveProgress] = useState(null);
   const [moveCancelling, setMoveCancelling] = useState(false);
@@ -105,15 +107,70 @@ export function useVaultActions({
     }
   }
 
+  function openUploadOptionsDialog(summary, destFolder) {
+    return new Promise((resolve) => {
+      setUploadOptionsDialog({
+        summary,
+        destFolder,
+        resolve: (value) => {
+          setUploadOptionsDialog(null);
+          resolve(value);
+        },
+      });
+    });
+  }
+
+  function openPassphraseDialog(opts) {
+    return new Promise((resolve) => {
+      setPassphraseDialog({
+        ...opts,
+        resolve: (value) => {
+          setPassphraseDialog(null);
+          resolve(value);
+        },
+      });
+    });
+  }
+
+  async function requestUploadOptions(paths, destFolder = '/', targetChatId = null) {
+    if (!paths?.length) return null;
+    const inspect = await vaultApi?.inspectUploadPaths?.(paths);
+    if (!inspect?.ok || inspect.totalFiles === 0) return null;
+
+    const options = await openUploadOptionsDialog(inspect, destFolder);
+    if (!options) return null;
+
+    if (options.encrypt) {
+      const status = await window.televault?.tvenc?.getStatus?.();
+      if (!status?.unlocked) {
+        const saved = await openPassphraseDialog({
+          mode: 'setup',
+          chatId: targetChatId ?? vault?.expectedChatId ?? null,
+          initialPolicy: status?.policy || 'never',
+        });
+        if (!saved) return null;
+      }
+    }
+    return options;
+  }
+
   async function uploadPaths(paths) {
     if (!paths?.length) return;
+    const options = await requestUploadOptions(paths, vault.currentFolder, vault?.expectedChatId ?? null);
+    if (!options) return;
     appLog('info', t('uploadQueued', { n: paths.length }));
-    const result = await vaultApi?.uploadPaths(paths, vault.currentFolder);
+    const result = await vaultApi?.uploadPaths(paths, vault.currentFolder, options);
     if (result?.ok && result.skipped > 0) {
       showToast(t('uploadSkippedDuplicates', { n: result.skipped }));
     }
-    if (result && !result.ok && result.error === 'free_trial_expired') {
-      showToast(t('freeTrialExpiredTitle'), { variant: 'error' });
+    if (result && !result.ok) {
+      if (result.error === 'free_trial_expired') {
+        showToast(t('freeTrialExpiredTitle'), { variant: 'error' });
+      } else if (result.error === 'tvenc_passphrase_required') {
+        showToast(t('tvencPassphraseRequiredToast'), { variant: 'error' });
+      } else {
+        showToast(result.error || t('errorGeneric'), { variant: 'error' });
+      }
     }
   }
 
@@ -192,9 +249,18 @@ export function useVaultActions({
     });
   }
 
-  async function handleDownload(file) {
+  async function handleDownload(file, { retried = false } = {}) {
     const result = await vaultApi?.download(file.messageId);
     if (result?.cancelled) return;
+    if (result?.error === 'tvenc_locked' && !retried) {
+      const unlocked = await openPassphraseDialog({
+        mode: 'unlock',
+        messageId: file.messageId,
+        chatId: null,
+      });
+      if (unlocked) return handleDownload(file, { retried: true });
+      return;
+    }
     if (!result?.ok) {
       showToast(result?.error || t('errorGeneric'), { variant: 'error' });
       return;
@@ -364,8 +430,41 @@ export function useVaultActions({
     return deleteForeverItems([...selectedIds], [...selectedFolders], { selected: true });
   }
 
-  async function handleOpenFile(file) {
-    if (shouldOpenFilePreview(file.name)) setPreviewFile(file);
+  async function handleOpenFile(file, { retried = false } = {}) {
+    const displayName = file?.displayName || file?.name || '';
+    if (shouldOpenFilePreview(displayName)) {
+      if (file?.isEncrypted) {
+        const res = await vaultApi?.openFile?.(file.messageId);
+        if (res?.error === 'tvenc_locked' && !retried) {
+          const unlocked = await openPassphraseDialog({
+            mode: 'unlock',
+            messageId: file.messageId,
+            chatId: null,
+          });
+          if (unlocked) return handleOpenFile(file, { retried: true });
+          return;
+        }
+        if (!res?.ok) {
+          showToast(res?.error || t('errorGeneric'), { variant: 'error' });
+        }
+        return;
+      }
+      setPreviewFile(file);
+    } else if (file?.isEncrypted) {
+      const res = await vaultApi?.openFile?.(file.messageId);
+      if (res?.error === 'tvenc_locked' && !retried) {
+        const unlocked = await openPassphraseDialog({
+          mode: 'unlock',
+          messageId: file.messageId,
+          chatId: null,
+        });
+        if (unlocked) return handleOpenFile(file, { retried: true });
+        return;
+      }
+      if (!res?.ok) {
+        showToast(res?.error || t('errorGeneric'), { variant: 'error' });
+      }
+    }
   }
 
   async function handleRenameFile(file) {
@@ -430,9 +529,18 @@ export function useVaultActions({
     return moved;
   }
 
-  async function handleSaveAs(file) {
+  async function handleSaveAs(file, { retried = false } = {}) {
     const result = await vaultApi?.saveAs(file.messageId);
     if (result?.cancelled) return;
+    if (result?.error === 'tvenc_locked' && !retried) {
+      const unlocked = await openPassphraseDialog({
+        mode: 'unlock',
+        messageId: file.messageId,
+        chatId: null,
+      });
+      if (unlocked) return handleSaveAs(file, { retried: true });
+      return;
+    }
     if (!result?.ok) {
       showToast(result?.error || t('errorGeneric'), { variant: 'error' });
       return;
@@ -496,6 +604,9 @@ export function useVaultActions({
     setTagEditor,
     showHelpDialog,
     setShowHelpDialog,
+    uploadOptionsDialog,
+    passphraseDialog,
+    requestUploadOptions,
     folderProgress,
     moveProgress,
     moveCancelling,

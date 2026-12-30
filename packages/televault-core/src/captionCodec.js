@@ -1,4 +1,4 @@
-const { createVaultEntry, dirMarker } = require('./vaultEntry');
+const { createVaultEntry, dirMarker, normalizeEncryptionMeta } = require('./vaultEntry');
 
 const CAPTION_VERSION = 1;
 const CAPTION_VERSION_V2 = 2;
@@ -32,24 +32,29 @@ function encodeCaption(entry) {
   }
 
   const parts = normalizeParts(entry.parts);
+  const enc = normalizeEncryptionMeta(entry.enc);
   if (parts) {
-    return JSON.stringify({
+    const payload = {
       v: CAPTION_VERSION_V2,
       path: entry.path,
       size: entry.size,
       sha256: entry.sha256,
       mtime: entry.mtime.toISOString(),
       parts,
-    });
+    };
+    if (enc) payload.enc = { v: enc.v, origExt: enc.origExt };
+    return JSON.stringify(payload);
   }
 
-  return JSON.stringify({
+  const payload = {
     v: CAPTION_VERSION,
     path: entry.path,
     size: entry.size,
     sha256: entry.sha256,
     mtime: entry.mtime.toISOString(),
-  });
+  };
+  if (enc) payload.enc = { v: enc.v, origExt: enc.origExt };
+  return JSON.stringify(payload);
 }
 
 /**
@@ -108,8 +113,9 @@ function decodeFileCaptionV1(messageId, m) {
 
   const size = typeof m.size === 'number' ? m.size : 0;
   const sha256 = typeof m.sha256 === 'string' ? m.sha256 : '';
+  const enc = normalizeEncryptionMeta(m.enc);
 
-  return createVaultEntry({ messageId, path, size, sha256, mtime, tags: [] });
+  return createVaultEntry({ messageId, path, size, sha256, mtime, tags: [], enc });
 }
 
 function decodeFileCaptionV2(messageId, m) {
@@ -122,6 +128,7 @@ function decodeFileCaptionV2(messageId, m) {
   const size = typeof m.size === 'number' ? m.size : 0;
   const sha256 = typeof m.sha256 === 'string' ? m.sha256 : '';
   const parts = normalizeParts(m.parts);
+  const enc = normalizeEncryptionMeta(m.enc);
 
   return createVaultEntry({
     messageId,
@@ -131,6 +138,7 @@ function decodeFileCaptionV2(messageId, m) {
     mtime,
     tags: [],
     parts,
+    enc,
   });
 }
 

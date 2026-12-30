@@ -1349,14 +1349,21 @@ const FileTableRow = memo(function FileTableRow({
       </td>
       <td className="px-3 py-2.5 min-w-0">
         <div className="flex items-center gap-3 min-w-0">
-          {fileTypeIcon(file.name, 'h-6 w-6 shrink-0')}
+          {fileTypeIcon(file.displayName || file.name, 'h-6 w-6 shrink-0')}
           <div className="min-w-0 flex-1">
-            <span
-              className={`truncate block ${selected ? 'font-medium text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
-              title={file.name}
-            >
-              {file.name}
-            </span>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span
+                className={`truncate block ${selected ? 'font-medium text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
+                title={file.displayName || file.name}
+              >
+                {file.displayName || file.name}
+              </span>
+              {file.isEncrypted && (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-[var(--primary-soft-border)] bg-[var(--primary-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--gd-primary)]">
+                  {t('tvencBadge')}
+                </span>
+              )}
+            </div>
             {isTrash && file.originalPath ? (
               <div
                 className="truncate text-[11px] font-normal text-[var(--gd-text-secondary)]"
@@ -1705,14 +1712,21 @@ const FileGridCard = memo(function FileGridCard({
       }}
     >
       <div className="gd-grid-file-header">
-        {fileTypeIcon(file.name, 'h-5 w-5 shrink-0')}
+        {fileTypeIcon(file.displayName || file.name, 'h-5 w-5 shrink-0')}
         <div className="min-w-0 flex-1">
-          <span
-            onMouseEnter={(e) => applyConditionalTruncationTitle(e, file.name)}
-            className={`truncate block text-sm ${selected ? 'font-medium text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
-          >
-            {file.name}
-          </span>
+          <div className="flex min-w-0 items-center gap-1">
+            <span
+              onMouseEnter={(e) => applyConditionalTruncationTitle(e, file.displayName || file.name)}
+              className={`truncate block text-sm ${selected ? 'font-medium text-[var(--gd-primary)]' : 'text-[var(--gd-text)]'}`}
+            >
+              {file.displayName || file.name}
+            </span>
+            {file.isEncrypted && (
+              <span className="inline-flex shrink-0 items-center rounded border border-[var(--primary-soft-border)] bg-[var(--primary-soft)] px-1 py-0 text-[9px] font-semibold text-[var(--gd-primary)]">
+                {t('tvencBadge')}
+              </span>
+            )}
+          </div>
           {isTrash && file.originalPath ? (
             <div
               className="truncate text-[10px] font-normal text-[var(--gd-text-secondary)]"
@@ -1741,7 +1755,7 @@ const FileGridCard = memo(function FileGridCard({
         </div>
       ) : (
         <div className="gd-grid-file-preview gd-grid-file-preview--placeholder">
-          {fileTypeIcon(file.name, 'h-12 w-12 opacity-80')}
+          {fileTypeIcon(file.displayName || file.name, 'h-12 w-12 opacity-80')}
         </div>
       )}
     </div>

@@ -10,6 +10,8 @@ import { recordRecentMoveFolder } from '../utils/moveTargets';
 import { UploadActivityPanel } from './UploadActivityPanel';
 import { PreviewScreen } from '../screens/PreviewScreen';
 import { HelpDialog } from './HelpDialog';
+import { UploadOptionsDialog } from './UploadOptionsDialog';
+import { VaultPassphraseDialog } from './VaultPassphraseDialog';
 import { useVault } from '../hooks/useVault';
 import { useSharedVaults } from '../hooks/useSharedVaults';
 import { useTransfers } from '../hooks/useTransfers';
@@ -102,17 +104,26 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
 
   const handleSharedUploadPaths = useCallback(async (paths) => {
     if (!paths?.length || !sharedVaults.activeVaultId) return;
+    const options = await actionsRef.current?.requestUploadOptions?.(
+      paths,
+      sharedVaults.currentFolder,
+      sharedVaults.activeVaultId,
+    );
+    if (!options) return;
     appLog('info', t('uploadQueued', { n: paths.length }));
     const result = await window.televault?.sharedVault?.uploadPaths?.(
       sharedVaults.activeVaultId,
       paths,
       sharedVaults.currentFolder,
+      options,
     );
     if (result?.ok && result.skipped > 0) {
       showToast(t('uploadSkippedDuplicates', { n: result.skipped }));
     } else if (result && !result.ok) {
       if (result.error === 'free_trial_expired') {
         showToast(t('freeTrialExpiredTitle'), { variant: 'error' });
+      } else if (result.error === 'tvenc_passphrase_required') {
+        showToast(t('tvencPassphraseRequiredToast'), { variant: 'error' });
       } else {
         showToast(t('sharedVaultUploadError', { error: result.error || t('unknownError') }), { variant: 'error' });
       }
@@ -153,6 +164,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
   useEffect(() => {
     navigation.syncSearchTagFilter?.(tagFilter.activeTags, tagFilter.filteredFolders);
   }, [navigation.syncSearchTagFilter, tagFilter.activeTags, tagFilter.filteredFolders]);
+  const actionsRef = useRef(null);
   const actions = useVaultActions({
     t,
     confirm,
@@ -164,6 +176,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
     selectedFolders: selection.selectedFolders,
     clearSelection: selection.clearSelection,
   });
+  actionsRef.current = actions;
 
   const [dragOver, setDragOver] = useState(false);
   const revealFileRef = useRef(null);
@@ -998,6 +1011,26 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
           onClose={() => {
             actions.setShowHelpDialog(false);
           }}
+        />
+      )}
+
+      {actions.uploadOptionsDialog && (
+        <UploadOptionsDialog
+          summary={actions.uploadOptionsDialog.summary}
+          destFolder={actions.uploadOptionsDialog.destFolder}
+          onConfirm={(opts) => actions.uploadOptionsDialog.resolve(opts)}
+          onCancel={() => actions.uploadOptionsDialog.resolve(null)}
+        />
+      )}
+
+      {actions.passphraseDialog && (
+        <VaultPassphraseDialog
+          mode={actions.passphraseDialog.mode}
+          chatId={actions.passphraseDialog.chatId}
+          messageId={actions.passphraseDialog.messageId}
+          initialPolicy={actions.passphraseDialog.initialPolicy}
+          onSuccess={(res) => actions.passphraseDialog.resolve(res)}
+          onCancel={() => actions.passphraseDialog.resolve(null)}
         />
       )}
 

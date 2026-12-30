@@ -1,4 +1,6 @@
-const { ipcMain, shell, BrowserWindow } = require('electron');
+const { ipcMain, shell, BrowserWindow, safeStorage, app } = require('electron');
+const { TvencKeyService } = require('../crypto/tvencKeyService');
+const { registerCryptoHandlers, clearDecryptedTempDir } = require('./cryptoHandlers');
 const { AccountManager } = require('../auth/AccountManager');
 const { AccountRotationManager } = require('../auth/accountRotationManager');
 const tgApiStore = require('../auth/telegramApiCredentialsStore');
@@ -38,6 +40,26 @@ function registerSessionHandlers(ctx) {
   const coverCacheService = new CoverCacheService({
     coversDir: path.join(ctx.userDataPath, 'covers'),
   });
+  const tvencKeyService = new TvencKeyService({
+    safeStorage,
+    onLock: () => clearDecryptedTempDir(),
+    getStorage: () => {
+      const db = telegram?.db;
+      if (!db?.getSetting || !db?.setSetting) return null;
+      return {
+        get: (key) => db.getSetting(key, null),
+        set: (key, value) => db.setSetting(key, value),
+        delete: (key) => {
+          if (typeof db.deleteSetting === 'function') db.deleteSetting(key);
+          else db.setSetting(key, '');
+        },
+      };
+    },
+  });
+  const onAppBlur = () => tvencKeyService.onAppBlurred();
+  const onAppFocus = () => tvencKeyService.onAppFocused();
+  app?.on?.('browser-window-blur', onAppBlur);
+  app?.on?.('browser-window-focus', onAppFocus);
   const accountRotationManager = new AccountRotationManager(ctx.userDataPath);
   const initialBoostConfig = accountRotationManager.getConfig();
   const uploadHealthMonitor = new UploadHealthMonitor({
@@ -420,6 +442,7 @@ function registerSessionHandlers(ctx) {
     isReady: () => phase === 'ready' && Boolean(telegram.db),
     guardUpload,
     onCancelJournal: () => telegram.clearFloodWait(),
+    getTvencKeyService: () => tvencKeyService,
   });
 
   registerSharedVaultHandlers(ipcMain, {
@@ -432,6 +455,15 @@ function registerSessionHandlers(ctx) {
     getQueue: () => telegram.queue,
     guardUpload,
     isReady: () => telegram.syncComplete ?? false,
+    getTvencKeyService: () => tvencKeyService,
+  });
+
+  registerCryptoHandlers(ipcMain, {
+    getTvencKeyService: () => tvencKeyService,
+    getDb: () => telegram.getActiveVaultDb(),
+    getVault: () => telegram.getActiveVault(),
+    getActiveVaultChatId: () => telegram.getActiveVaultChatId(),
+    getSharedVaults: () => telegram.sharedVaults,
   });
 
   const { broadcastSyncChanged } = registerSyncHandlers(ipcMain, {
@@ -605,6 +637,7 @@ function registerSessionHandlers(ctx) {
   async function signOutCurrent(fromSettings) {
     const currentId = accountManager.getActiveAccountId();
     authError = null;
+    tvencKeyService.resetForAccountSwitch();
     try {
       await runLifecycle(() => stopBackgroundServices());
       if (fromSettings || telegramSnapshot().authState === 'ready') {
@@ -679,11 +712,13 @@ function registerSessionHandlers(ctx) {
   registerAuthInput('submitPassword', 'waitPassword', ({ password }) => telegram.submitPassword(password));
 
   ipcMain.handle('session:switchAccount', async (_evt, accountId) => {
+    tvencKeyService.resetForAccountSwitch();
     await performSwitchAccount(accountId);
     return buildState();
   });
 
   ipcMain.handle('session:addAccount', async () => runAccountTransition(async () => {
+    tvencKeyService.resetForAccountSwitch();
     await runLifecycle(() => stopBackgroundServices());
     await telegram.shutdown();
     accountManager.beginAccountAddition();
@@ -832,6 +867,9 @@ function registerSessionHandlers(ctx) {
   });
 
   async function shutdown() {
+    app?.removeListener?.('browser-window-blur', onAppBlur);
+    app?.removeListener?.('browser-window-focus', onAppFocus);
+    clearDecryptedTempDir();
     await runLifecycle(() => stopBackgroundServices());
     await botUploadPool.dispose().catch(() => {});
     await telegram.shutdown();

@@ -15,6 +15,7 @@ const {
   compareCoverScores,
   extractVolumeFormat,
   sortVolumeFormats,
+  normalizeEncryptionMeta,
 } = require('@televault/core');
 
 // Drive permits duplicate names. UNION terminates even on cyclic cached metadata.
@@ -192,6 +193,13 @@ function createSchema(db) {
     db.exec('ALTER TABLE files ADD COLUMN parts TEXT');
   }
 
+  // Migration: TVENC1 encryption metadata
+  try {
+    db.prepare('SELECT enc FROM files LIMIT 0').get();
+  } catch {
+    db.exec('ALTER TABLE files ADD COLUMN enc TEXT');
+  }
+
   // Migration: pre-computed normalized search_text column for fast SQLite search
   try {
     db.prepare('SELECT search_text FROM files LIMIT 0').get();
@@ -210,6 +218,15 @@ function createSchema(db) {
       }
     });
     backfillSearchText(missingSearchText);
+  }
+}
+
+function parseEncColumn(raw) {
+  if (!raw) return null;
+  try {
+    return normalizeEncryptionMeta(JSON.parse(raw));
+  } catch {
+    return null;
   }
 }
 
@@ -234,6 +251,7 @@ function rowToEntry(db, r) {
     localPath: r.local_path,
     lastUsed: r.last_used || null,
     parts,
+    enc: parseEncColumn(r.enc),
   };
 }
 
@@ -431,13 +449,15 @@ function openIndexDb(dbPath) {
 
         const partsJson =
           Array.isArray(entry.parts) && entry.parts.length > 0 ? JSON.stringify(entry.parts) : null;
+        const normalizedEnc = normalizeEncryptionMeta(entry.enc);
+        const encJson = normalizedEnc ? JSON.stringify(normalizedEnc) : null;
         db.prepare(
-          `INSERT INTO files(message_id, path, size, sha256, mtime, local_path, parts, search_text)
-           VALUES (@messageId, @path, @size, @sha256, @mtime, @localPath, @parts, @searchText)
+          `INSERT INTO files(message_id, path, size, sha256, mtime, local_path, parts, enc, search_text)
+           VALUES (@messageId, @path, @size, @sha256, @mtime, @localPath, @parts, @enc, @searchText)
            ON CONFLICT(message_id) DO UPDATE SET
              path=excluded.path, size=excluded.size, sha256=excluded.sha256,
              mtime=excluded.mtime, local_path=excluded.local_path, parts=excluded.parts,
-             search_text=excluded.search_text`,
+             enc=excluded.enc, search_text=excluded.search_text`,
         ).run({
           messageId: entry.messageId,
           path: entry.path,
@@ -446,6 +466,7 @@ function openIndexDb(dbPath) {
           mtime: entry.mtime.toISOString(),
           localPath: entry.localPath ?? null,
           parts: partsJson,
+          enc: encJson,
           searchText: normalizeSearchKey(entry.path),
         });
 
@@ -593,6 +614,7 @@ function openIndexDb(dbPath) {
           localPath: r.local_path,
           lastUsed: r.last_used || null,
           parts,
+          enc: parseEncColumn(r.enc),
         };
       });
     },
@@ -778,8 +800,8 @@ function openIndexDb(dbPath) {
         if (!row) return;
         db.prepare('DELETE FROM files WHERE message_id = ?').run(oldId);
         db.prepare(
-          `INSERT OR REPLACE INTO files(message_id, path, size, sha256, mtime, local_path, last_used, td_file_id, parts, search_text)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO files(message_id, path, size, sha256, mtime, local_path, last_used, td_file_id, parts, enc, search_text)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           newId,
           row.path,
@@ -790,6 +812,7 @@ function openIndexDb(dbPath) {
           row.last_used,
           row.td_file_id,
           row.parts ?? null,
+          row.enc ?? null,
           row.search_text ?? normalizeSearchKey(row.path),
         );
         const tagRows = db.prepare('SELECT tag FROM file_tags WHERE message_id = ?').all(oldId);

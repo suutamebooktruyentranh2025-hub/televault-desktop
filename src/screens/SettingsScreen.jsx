@@ -13,6 +13,7 @@ import { AdminContactLinks } from '../components/AdminContactLinks';
 import { UpdateChecker } from '../components/updater/UpdateChecker';
 import { ThemeCardPicker } from '../components/ThemeCardPicker';
 import { UploadBoostSettings } from '../components/UploadBoostSettings';
+import { VaultPassphraseDialog } from '../components/VaultPassphraseDialog';
 import { formatTelegramUsername } from '../utils/accountDisplay';
 import { buildConcurrentTransferOptions } from '../utils/transferConcurrency';
 import { formatBackupExportProgress } from '../utils/backupProgress';
@@ -89,6 +90,20 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
   const [syncVaultFolder, setSyncVaultFolder] = useState('/Sync/');
   const [showInitialSyncDialog, setShowInitialSyncDialog] = useState(false);
   const [initialSyncStats, setInitialSyncStats] = useState({ localCount: 0, remoteCount: 0 });
+  const [tvencStatus, setTvencStatus] = useState({ unlocked: false, hasSavedPassphrase: false, policy: 'after_5m', safeStorageAvailable: true });
+  const [tvencDialogMode, setTvencDialogMode] = useState(null);
+
+  const applyTvencStatus = (status, fallbackPolicy = 'after_5m') => {
+    if (!status) return;
+    setTvencStatus((prev) => ({
+      unlocked: Boolean(status.unlocked),
+      hasSavedPassphrase: Boolean(status.hasSavedPassphrase),
+      policy: status.policy || prev.policy || fallbackPolicy,
+      safeStorageAvailable: status.safeStorageAvailable !== undefined
+        ? status.safeStorageAvailable !== false
+        : prev.safeStorageAvailable,
+    }));
+  };
   const accountUsername = formatTelegramUsername(account?.username);
   const handleConditionalTitle = (text) => (e) => {
     const el = e.currentTarget;
@@ -119,6 +134,10 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
         ? boostRes.bots.filter((b) => b.enabled !== false).length
         : 0;
       setEnabledBotCount(activeBots);
+    }
+    const encRes = await window.televault?.tvenc?.getStatus?.();
+    if (encRes?.ok) {
+      applyTvencStatus(encRes);
     }
   }, []);
 
@@ -489,6 +508,174 @@ export function SettingsScreen({ account, onOpenUpdateModal, activeTab, onSelect
             </div>
           </div>
           <UploadBoostSettings />
+
+          <div className="rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] shadow-xs">
+            <div className="flex items-center justify-between gap-3 rounded-t-xl bg-[var(--gd-surface-elevated)] px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2">
+                {tvencStatus.unlocked ? (
+                  <svg className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+                  </svg>
+                ) : (
+                  <svg className="h-4 w-4 shrink-0 text-[var(--gd-text-secondary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                  </svg>
+                )}
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--gd-text)]">
+                  {t('tvencSettingsTitle')}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (tvencStatus.unlocked) {
+                    const res = await window.televault?.tvenc?.lockSession?.();
+                    if (res?.ok && res.status) {
+                      applyTvencStatus(res.status, tvencStatus.policy);
+                      showToast(t('tvencSettingsLockedToast'));
+                    }
+                  } else {
+                    setTvencDialogMode('unlockSession');
+                  }
+                }}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  tvencStatus.unlocked
+                    ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300'
+                    : 'border-[var(--gd-border)] bg-[var(--gd-surface)] text-[var(--gd-text-secondary)] hover:border-[var(--primary-soft-border)] hover:bg-[var(--primary-soft)] hover:text-[var(--gd-primary)]'
+                }`}
+              >
+                {tvencStatus.unlocked ? (
+                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+                  </svg>
+                ) : (
+                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                  </svg>
+                )}
+                <span>{tvencStatus.unlocked ? t('tvencSettingsBadgeUnlocked') : t('tvencSettingsBadgeLocked')}</span>
+              </button>
+            </div>
+            <div>
+              <div className={`mx-4 mt-3 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+                tvencStatus.unlocked
+                  ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                  : 'border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)]'
+              }`}>
+                {tvencStatus.unlocked ? (
+                  <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+                  </svg>
+                ) : (
+                  <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                  </svg>
+                )}
+                <span>
+                  {tvencStatus.unlocked ? t('tvencSettingsStatusDescUnlocked') : t('tvencSettingsStatusDescLocked')}
+                </span>
+              </div>
+              <SettingsField title={t('tvencAutoLockLabel')} hint={tvencStatus.policy === 'never' ? (tvencStatus.safeStorageAvailable ? t('tvencAutoLockHintKeychain') : t('tvencSafeStorageUnavailableWarning')) : t('tvencAutoLockHintRam')}>
+                <SettingsSelect
+                  value={tvencStatus.policy}
+                  onChange={async (v) => {
+                    const res = await window.televault?.tvenc?.setAutoLockPolicy?.(v);
+                    if (res?.ok && res.status) {
+                      applyTvencStatus(res.status, v);
+                    }
+                  }}
+                  options={[
+                    { value: 'immediate', label: t('tvencAutoLockImmediate') },
+                    { value: 'after_1m', label: t('tvencAutoLock1m') },
+                    { value: 'after_5m', label: t('tvencAutoLock5m') },
+                    { value: 'after_15m', label: t('tvencAutoLock15m') },
+                    { value: 'after_30m', label: t('tvencAutoLock30m') },
+                    { value: 'never', label: t('tvencAutoLockNever') },
+                  ]}
+                />
+              </SettingsField>
+              <SettingsField title={t('tvencPassphraseLabel')} hint={t('tvencSettingsHint')}>
+                <div className="flex flex-wrap items-center gap-2">
+                  {tvencStatus.unlocked ? (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await window.televault?.tvenc?.lockSession?.();
+                        if (res?.ok && res.status) {
+                          applyTvencStatus(res.status, tvencStatus.policy);
+                          showToast(t('tvencSettingsLockedToast'));
+                        }
+                      }}
+                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-bg)] px-3.5 text-xs font-medium text-[var(--gd-text)] transition-colors hover:bg-[var(--gd-surface-hover)]"
+                    >
+                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                      </svg>
+                      <span>{t('tvencSettingsLockNowBtn')}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setTvencDialogMode('unlockSession')}
+                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[var(--primary-soft-border)] bg-[var(--primary-soft)] px-3.5 text-xs font-semibold text-[var(--gd-primary)] transition-colors hover:bg-[var(--gd-primary)]/15"
+                    >
+                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+                      </svg>
+                      <span>{t('tvencSettingsUnlockBtn')}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTvencDialogMode(tvencStatus.unlocked || tvencStatus.hasSavedPassphrase ? 'update' : 'setup')}
+                    className="inline-flex h-9 items-center justify-center rounded-xl border border-[var(--gd-border)] bg-[var(--gd-bg)] px-3.5 text-xs font-medium text-[var(--gd-text)] transition-colors hover:bg-[var(--gd-surface-hover)]"
+                  >
+                    {tvencStatus.unlocked || tvencStatus.hasSavedPassphrase
+                      ? t('tvencSettingsUpdateBtn')
+                      : t('tvencSettingsConfigureBtn')}
+                  </button>
+                  {tvencStatus.hasSavedPassphrase && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await confirm(t('tvencSettingsForgetConfirm'), {
+                          title: t('tvencSettingsForgetBtn'),
+                          confirmLabel: t('tvencSettingsForgetBtn'),
+                          variant: 'danger',
+                          onConfirm: async () => {
+                            const res = await window.televault?.tvenc?.lockDevice?.();
+                            if (res?.ok && res.status) {
+                              applyTvencStatus(res.status, tvencStatus.policy);
+                              showToast(t('tvencSettingsForgotToast'));
+                            }
+                          },
+                        });
+                      }}
+                      className="inline-flex h-9 items-center justify-center rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 text-xs font-semibold text-red-600 transition-colors hover:bg-red-500/20 dark:text-red-400"
+                    >
+                      {t('tvencSettingsForgetBtn')}
+                    </button>
+                  )}
+                </div>
+              </SettingsField>
+            </div>
+          </div>
+
+          {tvencDialogMode && (
+            <VaultPassphraseDialog
+              mode={tvencDialogMode}
+              initialPolicy={tvencStatus.policy}
+              onSuccess={(res) => {
+                const wasUnlockSession = tvencDialogMode === 'unlockSession';
+                setTvencDialogMode(null);
+                if (res?.status) {
+                  applyTvencStatus(res.status, tvencStatus.policy);
+                }
+                showToast(wasUnlockSession ? t('tvencSettingsUnlockedToast') : t('tvencSettingsSavedToast'));
+              }}
+              onCancel={() => setTvencDialogMode(null)}
+            />
+          )}
           </div>
         )}
 

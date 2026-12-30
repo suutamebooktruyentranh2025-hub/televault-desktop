@@ -1,7 +1,10 @@
 const fs = require('fs');
 const path = require('path');
 const { app, dialog, shell, BrowserWindow } = require('electron');
+const { generateRandomVaultPath, entryDisplayName, entryName, isEncryptedEntry } = require('@televault/core');
 const { resolveSaveAsDirectory, copyToSaveDirectory, exportVaultFolder } = require('../../vault/fileExport');
+const { zeroize } = require('../../crypto/tvencFormat');
+const { inspectUploadPaths, maybeDecryptEncryptedFile } = require('../cryptoHandlers');
 const { walkFilesEntries } = require('./vaultShared');
 
 function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
@@ -25,39 +28,72 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
     return { ok: true, paths: [result.filePaths[0]] };
   });
 
-  ipcMain.handle('vault:uploadPaths', async (_evt, { localPaths, destFolder }) => {
+  ipcMain.handle('vault:inspectUploadPaths', (_evt, { localPaths } = {}) => {
+    try {
+      return inspectUploadPaths(localPaths, walkFilesEntries);
+    } catch (e) {
+      return { ok: false, error: String(e?.message || e) };
+    }
+  });
+
+  ipcMain.handle('vault:uploadPaths', async (_evt, { localPaths, destFolder, options = {} }) => {
+    let masterSecret = null;
     try {
       const vault = requireVault();
       const folder = destFolder || '/';
+      const encrypt = Boolean(options?.encrypt);
+      const randomizeNames = Boolean(options?.randomizeNames);
+      const usedPaths = randomizeNames ? new Set() : null;
+
+      if (encrypt) {
+        const keyService = ctx.getTvencKeyService?.();
+        masterSecret = keyService ? await keyService.tryResolveMasterSecretForChat(vault.chatId) : null;
+        if (!masterSecret) {
+          return { ok: false, error: 'tvenc_passphrase_required' };
+        }
+      }
+
       const queued = [];
       let skipped = 0;
+
+      const queueOne = async (fullPath, rawDest) => {
+        const dest = randomizeNames
+          ? generateRandomVaultPath(rawDest, { usedPaths })
+          : rawDest;
+        if (!(await guardUpload(dest))) {
+          return { halted: true, error: 'free_trial_expired' };
+        }
+        const shouldEncrypt = encrypt && !dest.toLowerCase().endsWith('.tvenc');
+        const result = shouldEncrypt
+          ? await vault.enqueueEncryptedUpload(fullPath, dest, { masterSecret })
+          : await vault.enqueueUpload(fullPath, dest);
+        if (result?.skipped) skipped += 1;
+        else queued.push(dest);
+        return { halted: false };
+      };
+
       for (const localPath of localPaths || []) {
         if (!fs.existsSync(localPath)) continue;
         const stat = fs.statSync(localPath);
         if (stat.isDirectory()) {
           const base = path.basename(localPath);
           for (const { rel, full } of walkFilesEntries(localPath)) {
-            const dest = `${folder}${base}/${rel}`.replace(/\/+/g, '/');
-            if (!(await guardUpload(dest))) {
-              return { ok: false, error: 'free_trial_expired', count: queued.length, skipped };
-            }
-            const result = await vault.enqueueUpload(full, dest);
-            if (result.skipped) skipped += 1;
-            else queued.push(dest);
+            const relPosix = rel.replace(/\\/g, '/');
+            const rawDest = `${folder}${base}/${relPosix}`.replace(/\/+/g, '/');
+            const r = await queueOne(full, rawDest);
+            if (r.halted) return { ok: false, error: r.error, count: queued.length, skipped };
           }
         } else {
-          const dest = `${folder}${path.basename(localPath)}`.replace(/\/+/g, '/');
-          if (!(await guardUpload(dest))) {
-            return { ok: false, error: 'free_trial_expired', count: queued.length, skipped };
-          }
-          const result = await vault.enqueueUpload(localPath, dest);
-          if (result.skipped) skipped += 1;
-          else queued.push(dest);
+          const rawDest = `${folder}${path.basename(localPath)}`.replace(/\/+/g, '/');
+          const r = await queueOne(localPath, rawDest);
+          if (r.halted) return { ok: false, error: r.error, count: queued.length, skipped };
         }
       }
       return { ok: true, count: queued.length, skipped };
     } catch (e) {
       return { ok: false, error: String(e.message || e) };
+    } finally {
+      if (masterSecret) zeroize(masterSecret);
     }
   });
 
@@ -74,8 +110,18 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
 
       const { task, done } = vault.enqueueDownload(entry);
       const localPath = await done;
-      const fileName = entry.path.split('/').pop() || 'download';
-      const destPath = copyToSaveDirectory(localPath, saveDir, fileName);
+      const decResult = await maybeDecryptEncryptedFile({
+        entry,
+        cachedLocalPath: localPath,
+        tvencKeyService: ctx.getTvencKeyService?.(),
+        allowRawWhenLocked: true,
+      });
+      if (!decResult.ok) return decResult;
+      const fileName = decResult.displayName || entryDisplayName(entry) || 'download';
+      const destPath = copyToSaveDirectory(decResult.localPath, saveDir, fileName);
+      if (decResult.decryptedTemp) {
+        try { fs.unlinkSync(decResult.localPath); } catch { /* ignore */ }
+      }
       if (task) {
         task.metadata = { ...(task.metadata || {}), localPath: destPath };
         vault.queue?.onChange?.();
@@ -99,6 +145,7 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
         settingsDb: getAccountDb(),
         vault,
         folderPrefix: folderPath,
+        tvencKeyService: ctx.getTvencKeyService?.(),
         onProgress: (current, total, name) => {
           evt.sender.send('vault:downloadFolderProgress', { current, total, name, folderPath });
         },
@@ -121,14 +168,28 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
       const win = BrowserWindow.getFocusedWindow();
       const accountDb = getAccountDb();
       const defaultDir = accountDb.getSaveAsDirectory() || undefined;
-      const fileName = entry.path.split('/').pop() || 'download';
+      const tvencKeyService = ctx.getTvencKeyService?.();
+      const isUnlocked = Boolean(tvencKeyService?.isUnlocked?.());
+      const fileName = (isEncryptedEntry(entry) && !isUnlocked)
+        ? entryName(entry)
+        : (entryDisplayName(entry) || entryName(entry) || 'download');
       const result = await dialog.showSaveDialog(win, {
         defaultPath: defaultDir ? path.join(defaultDir, fileName) : fileName,
       });
       if (result.canceled || !result.filePath) return { ok: false, cancelled: true };
       const { done } = vault.enqueueDownload(entry);
       const localPath = await done;
-      fs.copyFileSync(localPath, result.filePath);
+      const decResult = await maybeDecryptEncryptedFile({
+        entry,
+        cachedLocalPath: localPath,
+        tvencKeyService,
+        targetDestPath: result.filePath,
+        allowRawWhenLocked: true,
+      });
+      if (!decResult.ok) return decResult;
+      if ((decResult.rawEncrypted || !decResult.decryptedTemp) && decResult.localPath !== result.filePath) {
+        fs.copyFileSync(decResult.localPath, result.filePath);
+      }
       accountDb.setSaveAsDirectory(path.dirname(result.filePath));
       return { ok: true, path: result.filePath };
     } catch (e) {
@@ -148,9 +209,16 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
         const { done } = vault.enqueueDownload(entry);
         localPath = await done;
       }
+      const decResult = await maybeDecryptEncryptedFile({
+        entry,
+        cachedLocalPath: localPath,
+        tvencKeyService: ctx.getTvencKeyService?.(),
+        allowRawWhenLocked: true,
+      });
+      if (!decResult.ok) return decResult;
       db.touchLastUsed(messageId);
-      await shell.openPath(localPath);
-      return { ok: true, localPath };
+      await shell.openPath(decResult.localPath);
+      return { ok: true, localPath: decResult.localPath };
     } catch (e) {
       return { ok: false, error: String(e.message || e) };
     }
@@ -179,7 +247,14 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
         const { done } = vault.enqueueDownload(entry);
         localPath = await done;
       }
-      return { ok: true, localPath };
+      const decResult = await maybeDecryptEncryptedFile({
+        entry,
+        cachedLocalPath: localPath,
+        tvencKeyService: ctx.getTvencKeyService?.(),
+        allowRawWhenLocked: true,
+      });
+      if (!decResult.ok) return decResult;
+      return { ok: true, localPath: decResult.localPath };
     } catch (e) {
       return { ok: false, error: String(e.message || e) };
     }

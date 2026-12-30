@@ -1,6 +1,9 @@
 const { parseFloodWaitSeconds } = require('../telegram/floodRetry');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
+const { encryptFile, DEFAULT_CHUNK_SIZE: TVENC_DEFAULT_CHUNK_SIZE, zeroize } = require('../crypto/tvencFormat');
 const {
   encodeCaption,
   encodePartCaption,
@@ -34,6 +37,72 @@ const { evictCacheIfNeeded } = require('./cacheEvictor');
 function validateUploadPath(destPath) {
   if (/\uFFFD|[\uD800-\uDFFF]/u.test(destPath)) {
     throw new Error('Tên tệp hoặc thư mục bị lỗi Unicode. Hãy sửa tên trước khi tải lên.');
+  }
+}
+
+function normalizeTvencDestPath(destVirtualPath) {
+  const normalized = String(destVirtualPath || '').replace(/\\/g, '/');
+  const withoutSuffix = normalized.toLowerCase().endsWith('.tvenc')
+    ? normalized.slice(0, normalized.length - '.tvenc'.length)
+    : normalized;
+  const origName = withoutSuffix.slice(withoutSuffix.lastIndexOf('/') + 1);
+  const dot = origName.lastIndexOf('.');
+  const origExt = dot > 0 && dot < origName.length - 1
+    ? origName.slice(dot + 1).toLowerCase()
+    : '';
+  return {
+    vaultPath: `${withoutSuffix}.tvenc`,
+    origExt,
+    origName,
+  };
+}
+
+function mimeTypeForExtension(ext) {
+  switch (String(ext || '').toLowerCase()) {
+    case 'mp4':
+    case 'm4v':
+      return 'video/mp4';
+    case 'mkv':
+      return 'video/x-matroska';
+    case 'mov':
+      return 'video/quicktime';
+    case 'webm':
+      return 'video/webm';
+    case 'avi':
+      return 'video/x-msvideo';
+    case 'mp3':
+      return 'audio/mpeg';
+    case 'm4a':
+      return 'audio/mp4';
+    case 'flac':
+      return 'audio/flac';
+    case 'ogg':
+      return 'audio/ogg';
+    case 'jpg':
+    case 'jpeg':
+      return 'image/jpeg';
+    case 'png':
+      return 'image/png';
+    case 'webp':
+      return 'image/webp';
+    case 'gif':
+      return 'image/gif';
+    case 'pdf':
+      return 'application/pdf';
+    case 'epub':
+      return 'application/epub+zip';
+    case 'cbz':
+      return 'application/vnd.comicbook+zip';
+    case 'zip':
+      return 'application/zip';
+    case 'txt':
+      return 'text/plain';
+    case 'md':
+      return 'text/markdown';
+    case 'json':
+      return 'application/json';
+    default:
+      return 'application/octet-stream';
   }
 }
 
@@ -1006,6 +1075,291 @@ class VaultService {
     return { skipped: false, task, done };
   }
 
+  /**
+   * Encrypts `localPath` into a self-describing `TVENC1` staging file and uploads it.
+   * @param {string} localPath
+   * @param {string} destPath
+   * @param {{ masterSecret: Buffer|Uint8Array, chunkPlaintextSize?: number, stagingDir?: string, metadata?: Record<string, unknown> }} options
+   */
+  async enqueueEncryptedUpload(localPath, destPath, options = {}) {
+    if (!fs.existsSync(localPath)) {
+      throw new Error(`File không tồn tại — thử chọn lại: ${localPath}`);
+    }
+    const { masterSecret, chunkPlaintextSize = TVENC_DEFAULT_CHUNK_SIZE, stagingDir, metadata: callerMeta = {} } = options;
+    if (!masterSecret || masterSecret.length !== 32) {
+      throw new Error('TVENC1 masterSecret must be 32 bytes');
+    }
+
+    const normalized = normalizeTvencDestPath(destPath);
+    validateUploadPath(normalized.vaultPath);
+
+    const activeTask = this.queue?.tasks?.find(
+      (t) =>
+        t.kind === 'upload' &&
+        t.destPath === normalized.vaultPath &&
+        (t.metadata?.targetChatId == null || this.chatId == null || Number(t.metadata.targetChatId) === Number(this.chatId)) &&
+        (t.status === 'queued' || t.status === 'running' || t.status === 'paused'),
+    );
+    if (activeTask) {
+      return {
+        skipped: true,
+        reason: 'already_queued',
+        task: activeTask,
+        done: activeTask._donePromise || Promise.resolve(),
+      };
+    }
+
+    const sourceSize = fs.statSync(localPath).size;
+    const masterCopy = Buffer.from(masterSecret);
+    const taskId = this.isSharedVault
+      ? `upenc:shared:${this.chatId}:ephemeral:${++this._ephemeralTaskSeq}`
+      : `upenc:ephemeral:${++this._ephemeralTaskSeq}`;
+
+    const task = new TransferTask({
+      id: taskId,
+      kind: 'upload',
+      label: normalized.origName,
+      localPath,
+      destPath: normalized.vaultPath,
+      totalBytes: sourceSize,
+      persistId: null,
+      metadata: {
+        vaultPath: normalized.vaultPath,
+        encrypted: true,
+        origExt: normalized.origExt,
+        preferBotPool: Boolean(this.botUploadPool?.isEnabled?.()),
+        ...callerMeta,
+        targetChatId: callerMeta.targetChatId ?? this.chatId,
+        isSharedVault: callerMeta.isSharedVault ?? this.isSharedVault,
+      },
+      run: async (report, signal) =>
+        this._runEncryptedUpload({
+          localPath,
+          normalized,
+          masterCopy,
+          chunkPlaintextSize,
+          stagingDir,
+          report,
+          signal,
+          task,
+        }),
+    });
+    const done = this.queue.add(task);
+    done.finally(() => zeroize(masterCopy)).catch(() => {});
+    task._donePromise = done;
+    return { skipped: false, task, done };
+  }
+
+  async _runEncryptedUpload({
+    localPath,
+    normalized,
+    masterCopy,
+    chunkPlaintextSize,
+    stagingDir,
+    report,
+    signal,
+    task,
+  }) {
+    if (!fs.existsSync(localPath)) {
+      throw new Error(`File không tồn tại — thử chọn lại: ${localPath}`);
+    }
+    const baseStagingDir = stagingDir || path.join(os.tmpdir(), 'televault-tvenc-staging');
+    fs.mkdirSync(baseStagingDir, { recursive: true });
+    const token = crypto.randomBytes(8).toString('hex');
+    const stagingPath = path.join(baseStagingDir, `payload_${token}.tvenc`);
+    const encMeta = { v: 1, origExt: normalized.origExt };
+    const destVaultPath = normalized.vaultPath;
+    const attemptMasterCopy = Buffer.from(masterCopy);
+
+    try {
+      if (signal?.aborted) throw new Error('Người dùng đã hủy quá trình tải lên');
+      if (task) task.phase = 'encrypting';
+      await encryptFile({
+        sourcePath: localPath,
+        destPath: stagingPath,
+        originChatId: this.chatId,
+        masterSecret: attemptMasterCopy,
+        meta: {
+          originalName: normalized.origName,
+          mimeType: mimeTypeForExtension(normalized.origExt),
+        },
+        chunkPlaintextSize,
+        signal,
+        onProgress: (processed, total) => {
+          if (total > 0) {
+            report(Math.min(1, processed / total) * 0.25);
+          }
+        },
+      });
+      zeroize(attemptMasterCopy);
+
+      if (signal?.aborted) throw new Error('Người dùng đã hủy quá trình tải lên');
+      if (task) task.phase = 'hashing';
+      const sha = await this._sha256OfAsync(stagingPath, (f) => report(0.25 + f * 0.05), signal);
+      const stat = fs.statSync(stagingPath);
+      const uploadReport = (f) => report(0.30 + Math.min(1, Math.max(0, f)) * 0.70);
+
+      if (task) task.phase = 'uploading';
+      if (needsSplit(stat.size)) {
+        if (this.botUploadPool?.isEnabled?.()) {
+          const lease = await this.botUploadPool.acquireBot(this.chatId);
+          if (lease) {
+            const botUploadStartMs = Date.now();
+            try {
+              if (task) {
+                task.metadata = {
+                  ...(task.metadata || {}),
+                  uploaderLabel: lease.uploaderLabel || null,
+                  uploaderType: 'bot',
+                };
+                this.queue.onChange?.();
+              }
+              await runMultiPartUpload({
+                client: lease.client,
+                chatId: this.chatId,
+                channel: this.channel,
+                db: this.db,
+                localPath: stagingPath,
+                destPath: destVaultPath,
+                sha256: sha,
+                size: stat.size,
+                enc: encMeta,
+                forceDisableContentTypeDetection: true,
+                report: uploadReport,
+                signal,
+                task,
+                awaitUploadComplete: (tempId, progressFn, uploadFileId, abortSignal) =>
+                  this._awaitUploadComplete(tempId, progressFn, uploadFileId, abortSignal, undefined, lease.client),
+                editCaption: async (messageId, caption) => {
+                  try {
+                    await lease.client.invoke({
+                      _: 'editMessageCaption',
+                      chat_id: this.chatId,
+                      message_id: messageId,
+                      caption: { _: 'formattedText', text: caption, entities: [] },
+                    });
+                  } catch {
+                    await this._editCaption(messageId, caption);
+                  }
+                },
+                tdId: (v) => this._tdId(v),
+                onChange: () => this.onChange(),
+              });
+              const elapsedSec = Math.max(0.05, (Date.now() - botUploadStartMs) / 1000);
+              lease.reportSuccess(stat.size, stat.size / elapsedSec);
+              return;
+            } catch (botErr) {
+              if (signal?.aborted) throw botErr;
+              const floodSec = parseFloodWaitSeconds(botErr);
+              if (floodSec != null) lease.reportFlood(floodSec);
+              else if (isBotAccessError(botErr)) lease.reportInaccessible(this.chatId, botErr?.message);
+              console.warn('[VaultService] Bot encrypted multipart upload failed, falling back:', botErr?.message || botErr);
+            } finally {
+              lease.release();
+            }
+          }
+        }
+        await runMultiPartUpload({
+          client: this.client,
+          chatId: this.chatId,
+          channel: this.channel,
+          db: this.db,
+          localPath: stagingPath,
+          destPath: destVaultPath,
+          sha256: sha,
+          size: stat.size,
+          enc: encMeta,
+          forceDisableContentTypeDetection: true,
+          report: uploadReport,
+          signal,
+          task,
+          awaitUploadComplete: (tempId, progressFn, uploadFileId, abortSignal) =>
+            this._awaitUploadComplete(tempId, progressFn, uploadFileId, abortSignal),
+          editCaption: (messageId, caption) => this._editCaption(messageId, caption),
+          tdId: (v) => this._tdId(v),
+          onChange: () => this.onChange(),
+        });
+        return;
+      }
+
+      const entry = {
+        messageId: 0,
+        path: destVaultPath,
+        size: stat.size,
+        sha256: sha,
+        mtime: new Date(),
+        tags: [],
+        enc: encMeta,
+      };
+
+      if (this.botUploadPool?.isEnabled?.()) {
+        const triedBots = new Set();
+        for (let botAttempt = 0; botAttempt < 5; botAttempt += 1) {
+          if (signal?.aborted) break;
+          const lease = await this.botUploadPool.acquireBot(this.chatId, { excludeBotIds: triedBots });
+          if (!lease) break;
+          triedBots.add(lease.botId);
+          const botUploadStartMs = Date.now();
+          try {
+            if (task) {
+              task.metadata = {
+                ...(task.metadata || {}),
+                uploaderLabel: lease.uploaderLabel || null,
+                uploaderType: 'bot',
+              };
+              this.queue.onChange?.();
+            }
+            await this._sendSingleUploadOnClient(lease.client, {
+              entry,
+              localPath: stagingPath,
+              destPath: destVaultPath,
+              report: uploadReport,
+              signal,
+              task,
+              forceDisableContentTypeDetection: true,
+            });
+            const elapsedSec = Math.max(0.05, (Date.now() - botUploadStartMs) / 1000);
+            lease.reportSuccess(stat.size, stat.size / elapsedSec);
+            return;
+          } catch (botErr) {
+            if (signal?.aborted) throw botErr;
+            const floodSec = parseFloodWaitSeconds(botErr);
+            if (floodSec != null) lease.reportFlood(floodSec);
+            else if (isBotAccessError(botErr)) lease.reportInaccessible(this.chatId, botErr?.message);
+            console.warn('[VaultService] Bot encrypted upload failed, trying fallback:', botErr?.message || botErr);
+          } finally {
+            lease.release();
+          }
+        }
+      }
+
+      if (task) {
+        task.metadata = {
+          ...(task.metadata || {}),
+          uploaderLabel: this.getMainAccountLabel?.() || null,
+          uploaderType: 'account',
+        };
+        this.queue.onChange?.();
+      }
+      await this._sendSingleUploadOnClient(this.client, {
+        entry,
+        localPath: stagingPath,
+        destPath: destVaultPath,
+        report: uploadReport,
+        signal,
+        task,
+        forceDisableContentTypeDetection: true,
+      });
+    } finally {
+      zeroize(attemptMasterCopy);
+      try {
+        if (fs.existsSync(stagingPath)) fs.unlinkSync(stagingPath);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
   async _runUpload(localPath, destPath, report, signal, task) {
     validateUploadPath(destPath);
     if (!fs.existsSync(localPath)) {
@@ -1168,7 +1522,7 @@ class VaultService {
     await this._sendSingleUploadOnClient(this.client, { entry, localPath, destPath, report, signal, task });
   }
 
-  async _sendSingleUploadOnClient(targetClient, { entry, localPath, destPath, report, signal, task }) {
+  async _sendSingleUploadOnClient(targetClient, { entry, localPath, destPath, report, signal, task, forceDisableContentTypeDetection = false }) {
     this.channel.markUploadPath(destPath);
     let messageId = null;
     let tempId = null;
@@ -1179,7 +1533,7 @@ class VaultService {
         input_message_content: inputMessageDocument({
           filePath: localPath,
           captionText: encodeCaption(entry),
-          disableContentTypeDetection: shouldDisableContentTypeDetection(localPath),
+          disableContentTypeDetection: forceDisableContentTypeDetection || shouldDisableContentTypeDetection(localPath),
         }),
       }, signal);
       tempId = this._tdId(sent.id ?? sent.message?.id);

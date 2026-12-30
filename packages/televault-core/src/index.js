@@ -11,4 +11,5 @@ module.exports = {
   ...require('./duplicateScanner'),
   ...require('./duplicateListView'),
   ...require('./coverPicker'),
+  ...require('./randomFilename'),
 };
