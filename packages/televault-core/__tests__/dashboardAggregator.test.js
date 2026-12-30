@@ -1,6 +1,13 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createVaultEntry, dirMarker, buildDashboardStats, extractStoryFolder } = require('../src');
+const {
+  createVaultEntry,
+  dirMarker,
+  buildDashboardStats,
+  extractStoryFolder,
+  hasExplicitFormatTag,
+  collapseFormatVariantStoryFolders,
+} = require('../src');
 
 function f(id, path, size, mtime) {
   return createVaultEntry({
@@ -194,5 +201,64 @@ describe('buildDashboardStats', () => {
     const stats = buildDashboardStats(entries, { rangeDays: 7, today: new Date('2026-07-04T12:00:00Z') });
     assert.equal(stats.totalBytes, 1024);
     assert.equal(stats.topFolders[0].bytes, 1024);
+  });
+
+  it('hasExplicitFormatTag distinguishes concrete format tags from plain edition words', () => {
+    assert.equal(hasExplicitFormatTag('Arika Của Tôi (CBZ)'), true);
+    assert.equal(hasExplicitFormatTag('Koi wa Ameagari no You ni (Upscale MOBI)'), true);
+    assert.equal(hasExplicitFormatTag('[CBZ] One Piece'), true);
+    assert.equal(hasExplicitFormatTag('Seeds of Anxiety (English Upscale)'), false);
+    assert.equal(hasExplicitFormatTag('Hanzawa (Scan)'), false);
+  });
+
+  it('extractStoryFolder rolls up shortened/bilingual format subfolders into main story', () => {
+    const cases = [
+      [
+        '/GDrive/Danh sách 2024/Arika Của Tôi - Watashi No Arika/Arika Của Tôi (CBZ)/T01.cbz',
+        '/GDrive/Danh sách 2024/Arika Của Tôi - Watashi No Arika/',
+      ],
+      [
+        '/GDrive/Danh sách 2024/After the Rain - Koi wa Ameagari no You ni (English Upscale)/Koi wa Ameagari no You ni (Upscale MOBI)/T01.mobi',
+        '/GDrive/Danh sách 2024/After the Rain - Koi wa Ameagari no You ni (English Upscale)/',
+      ],
+      [
+        '/GDrive/Danh sách 2024/Nisekoi/Nisekoi - Tình Yêu Ngang Trái (CBZ)/T01.cbz',
+        '/GDrive/Danh sách 2024/Nisekoi/',
+      ],
+      [
+        '/GDrive/Danh sách 2024/Hoàng Tử Tennis Phần 1/Hoàng Tử Tennis (MOBI)/T01.mobi',
+        '/GDrive/Danh sách 2024/Hoàng Tử Tennis Phần 1/',
+      ],
+      [
+        '/GDrive/Danh sách 2024/Mankichi Đại Tướng Nhóc Con/Đại Tướng Nhóc Con (CBZ)/T01.cbz',
+        '/GDrive/Danh sách 2024/Mankichi Đại Tướng Nhóc Con/',
+      ],
+    ];
+    for (const [input, expected] of cases) {
+      assert.equal(extractStoryFolder(input)?.path, expected, input);
+    }
+  });
+
+  it('collapseFormatVariantStoryFolders collapses paired alias variants and single format child under parent story without collapsing category folders', () => {
+    const input = new Set([
+      '/GDrive/2024/Arya-san bàn bên (Upscale)/Alya Sometimes Hides (Upscale CBZ)/',
+      '/GDrive/2024/Arya-san bàn bên (Upscale)/Alya Sometimes Hides (Upscale MOBI)/',
+      '/GDrive/2024/Cô Dâu Thảo Nguyên/',
+      '/GDrive/2024/Cô Dâu Thảo Nguyên/Cô Dâu Thảo Nguyen (CBZ)/',
+      '/GDrive/Danh sách truyện 2024/Story A (CBZ)/',
+      '/GDrive/Danh sách truyện 2024/Story B (MOBI)/',
+      '/GDrive/SoloCat/Only One (CBZ)/',
+    ]);
+    const collapsed = collapseFormatVariantStoryFolders(input);
+    assert.deepEqual(
+      [...collapsed].sort(),
+      [
+        '/GDrive/2024/Arya-san bàn bên (Upscale)/',
+        '/GDrive/2024/Cô Dâu Thảo Nguyên/',
+        '/GDrive/Danh sách truyện 2024/Story A (CBZ)/',
+        '/GDrive/Danh sách truyện 2024/Story B (MOBI)/',
+        '/GDrive/SoloCat/Only One (CBZ)/',
+      ].sort(),
+    );
   });
 });

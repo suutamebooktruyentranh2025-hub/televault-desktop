@@ -55,6 +55,102 @@ function forEachAncestorPrefix(normFilePath, callback) {
   }
 }
 
+const CONCRETE_FORMAT_TOKENS = new Set([
+  'cbz', 'cbr', 'cb7', 'mobi', 'epub', 'pdf', 'azw', 'azw3', 'kfx',
+  'raw', 'raws', 'zip', 'rar', 'tar', '7z',
+  'kindle', 'kobo', 'kcc',
+]);
+
+function hasExplicitFormatTag(folderName) {
+  if (!folderName || typeof folderName !== 'string') return false;
+  const normalized = folderName.normalize('NFC');
+  const groups = normalized.matchAll(/[([]([^)\]]+)[)\]]/g);
+  for (const match of groups) {
+    const plain = normalizePlain(match[1]);
+    const tokens = plain.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (
+      tokens.length > 0 &&
+      tokens.every((tok) => FORMAT_EDITION_TOKENS.has(tok)) &&
+      tokens.some((tok) => CONCRETE_FORMAT_TOKENS.has(tok))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parentAndNameFromDirPath(dirPath) {
+  const parts = String(dirPath || '').normalize('NFC').split('/').filter(Boolean);
+  if (parts.length === 0) return { parentPath: null, name: '', subtext: '' };
+  const name = parts[parts.length - 1];
+  const parentParts = parts.slice(0, -1);
+  const parentPath = parentParts.length === 0 ? '/' : `/${parentParts.join('/')}/`;
+  return { parentPath, name, subtext: parentParts.join(' / ') };
+}
+
+/**
+ * Collapses format-variant child story folders (e.g. `Abc (CBZ)` / `Abc (MOBI)`
+ * or bilingual alias pairs `Alya (Upscale CBZ)` + `Alya (Upscale MOBI)` under
+ * `Arya-san.../`) into their parent story folder without collapsing category folders.
+ * @param {Iterable<string>} storyPaths
+ * @returns {Set<string>}
+ */
+function collapseFormatVariantStoryFolders(storyPaths) {
+  const result = new Set();
+  for (const raw of storyPaths || []) {
+    if (!raw || typeof raw !== 'string') continue;
+    const norm = raw.normalize('NFC');
+    if (norm === '/') continue;
+    result.add(norm.endsWith('/') ? norm : `${norm}/`);
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    /** @type {Map<string, Array<{ path: string, name: string, hasTag: boolean, base: string }>>} */
+    const byParent = new Map();
+    for (const dirPath of result) {
+      const { parentPath, name } = parentAndNameFromDirPath(dirPath);
+      if (!parentPath || parentPath === '/') continue;
+      let list = byParent.get(parentPath);
+      if (!list) {
+        list = [];
+        byParent.set(parentPath, list);
+      }
+      list.push({
+        path: dirPath,
+        name,
+        hasTag: hasExplicitFormatTag(name),
+        base: normalizeComparable(name),
+      });
+    }
+
+    for (const [parentPath, children] of byParent.entries()) {
+      // Condition A: >= 2 format-tagged siblings sharing the exact same normalized title.
+      const isSiblingVariantGroup =
+        children.length >= 2 &&
+        children.every((c) => c.hasTag && c.base.length >= 2) &&
+        new Set(children.map((c) => c.base)).size === 1;
+
+      // Condition B: a single format-tagged child under an already-discovered parent story.
+      const isSingleChildOfStory =
+        children.length === 1 &&
+        result.has(parentPath) &&
+        children[0].hasTag;
+
+      if (isSiblingVariantGroup || isSingleChildOfStory) {
+        for (const child of children) {
+          result.delete(child.path);
+        }
+        result.add(parentPath);
+        changed = true;
+      }
+    }
+  }
+
+  return result;
+}
+
 const WRAPPER_SUFFIX_RE = /(?:^|\s)(?:cbz|cbr|cb7|mobi|epub|pdf|azw3?|kfx|raws?|zip|rar|tar|7z|kindle|kobo|kcc|upscale|scans?|hd|hq|full|complete|colou?r(?:ed)?|mau|vol|volume|tap|quyen|cuon|chap|chapter|chuong|hoi|phan|part|season|ss|book|extra|bonus|omake|ban|dep|dich|goc|tron)\b/i;
 
 function isSubfolderOrFormat(folderName, potentialStoryName = '') {
@@ -96,6 +192,14 @@ function isSubfolderOrFormat(folderName, potentialStoryName = '') {
       if (childNorm.startsWith(`${parentNorm} `)) {
         const suffix = childNorm.slice(parentNorm.length).trim();
         if (/^\d+(?:\s*[-–~]\s*\d+)?$/.test(suffix) || WRAPPER_SUFFIX_RE.test(suffix)) {
+          return true;
+        }
+      }
+      if (hasExplicitFormatTag(name) && childNorm.length >= 2) {
+        // Word-bounded containment handles shortened/bilingual format subfolders like:
+        // "Arika Của Tôi - Watashi No Arika" -> "Arika Của Tôi (CBZ)"
+        // "Nisekoi" -> "Nisekoi - Tình Yêu Ngang Trái (CBZ)"
+        if (` ${parentNorm} `.includes(` ${childNorm} `) || ` ${childNorm} `.startsWith(` ${parentNorm} `)) {
           return true;
         }
       }
@@ -199,19 +303,31 @@ function buildDashboardStats(all, options = {}) {
   const totalFiles = files.length;
   const totalBytes = files.reduce((sum, e) => sum + (e.size || 0), 0);
 
-  /** @type {Map<string, { path: string, name: string, subtext: string, bytes: number, fileCount: number, vaultId?: string }>} */
-  const folderMap = new Map();
-  // Pass 1: discover story folders
+  /** @type {Map<string, Set<string>>} */
+  const discoveredByVault = new Map();
+  // Pass 1: discover story folders per vault
   for (const file of files) {
     const folder = extractStoryFolder(file.path);
     if (!folder) continue;
     const vaultId = file.vaultId || 'personal';
-    const mapKey = `${vaultId}:${folder.path}`;
-    if (!folderMap.has(mapKey)) {
-      folderMap.set(mapKey, {
-        path: folder.path,
-        name: folder.name,
-        subtext: folder.subtext,
+    let set = discoveredByVault.get(vaultId);
+    if (!set) {
+      set = new Set();
+      discoveredByVault.set(vaultId, set);
+    }
+    set.add(folder.path);
+  }
+
+  /** @type {Map<string, { path: string, name: string, subtext: string, bytes: number, fileCount: number, vaultId?: string }>} */
+  const folderMap = new Map();
+  for (const [vaultId, rawSet] of discoveredByVault.entries()) {
+    const canonicalPaths = collapseFormatVariantStoryFolders(rawSet);
+    for (const storyPath of canonicalPaths) {
+      const { name, subtext } = parentAndNameFromDirPath(storyPath);
+      folderMap.set(`${vaultId}:${storyPath}`, {
+        path: storyPath,
+        name,
+        subtext,
         bytes: 0,
         fileCount: 0,
         vaultId,
@@ -294,4 +410,11 @@ function buildDashboardStats(all, options = {}) {
   return { totalFiles, totalBytes, topFolders, topFiles, uploadsPerDay };
 }
 
-module.exports = { buildDashboardStats, visibleFiles, extractStoryFolder, forEachAncestorPrefix };
+module.exports = {
+  buildDashboardStats,
+  visibleFiles,
+  extractStoryFolder,
+  forEachAncestorPrefix,
+  hasExplicitFormatTag,
+  collapseFormatVariantStoryFolders,
+};

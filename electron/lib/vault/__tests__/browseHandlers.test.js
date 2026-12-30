@@ -318,3 +318,46 @@ test('vault:getFlatStories does not let a duplicate entry missing messageId over
   const res = await handlers.get('vault:getFlatStories')(null, { sortField: 'size', sortDirection: 'desc' });
   assert.equal(res.folders[0].size, 123_456);
 });
+
+test('vault:getFlatStories collapses MOBI/CBZ and bilingual alias format subfolders into the main story folder', async () => {
+  const handlers = new Map();
+  const entries = [
+    createVaultEntry({ messageId: 1, path: '/GDrive/Cat/Abc/Abc (CBZ)/T01.cbz', size: 1000, mtime: new Date('2026-04-01T00:00:00Z') }),
+    createVaultEntry({ messageId: 2, path: '/GDrive/Cat/Abc/Abc (MOBI)/T01.mobi', size: 2000, mtime: new Date('2026-04-02T00:00:00Z') }),
+    createVaultEntry({ messageId: 3, path: '/GDrive/Cat/Arya-san bàn bên (Upscale)/Alya Sometimes Hides (Upscale CBZ)/T01.cbz', size: 3000, mtime: new Date('2026-04-03T00:00:00Z') }),
+    createVaultEntry({ messageId: 4, path: '/GDrive/Cat/Arya-san bàn bên (Upscale)/Alya Sometimes Hides (Upscale MOBI)/T01.mobi', size: 4000, mtime: new Date('2026-04-04T00:00:00Z') }),
+    createVaultEntry({ messageId: 5, path: '/GDrive/Cat/Arika Của Tôi - Watashi No Arika/Arika Của Tôi (CBZ)/T01.cbz', size: 5000, mtime: new Date('2026-04-05T00:00:00Z') }),
+    createVaultEntry({ messageId: 6, path: '/GDrive/Danh sách truyện 2024/Story A (CBZ)/T01.cbz', size: 600, mtime: new Date('2026-04-01T00:00:00Z') }),
+    createVaultEntry({ messageId: 7, path: '/GDrive/Danh sách truyện 2024/Story B (MOBI)/T01.mobi', size: 700, mtime: new Date('2026-04-01T00:00:00Z') }),
+  ];
+  const db = {
+    getAll: () => entries,
+    folderTagsIndex: () => ({}),
+    getBrowseVersion: () => 'collapse-v1',
+  };
+  registerBrowseHandlers(
+    { handle: (ch, fn) => handlers.set(ch, fn) },
+    { isReady: () => true, getDb: () => db },
+  );
+  const res = await handlers.get('vault:getFlatStories')(null, { sortField: 'name', sortDirection: 'asc' });
+  const paths = res.folders.map((f) => f.path).sort();
+  assert.deepEqual(
+    paths,
+    [
+      '/GDrive/Cat/Abc/',
+      '/GDrive/Cat/Arika Của Tôi - Watashi No Arika/',
+      '/GDrive/Cat/Arya-san bàn bên (Upscale)/',
+      '/GDrive/Danh sách truyện 2024/Story A (CBZ)/',
+      '/GDrive/Danh sách truyện 2024/Story B (MOBI)/',
+    ].sort(),
+  );
+  const abc = res.folders.find((f) => f.path === '/GDrive/Cat/Abc/');
+  assert.equal(abc.size, 3000);
+  assert.equal(abc.totalFiles, 2);
+  assert.deepEqual(abc.formats, ['cbz', 'mobi']);
+
+  const arya = res.folders.find((f) => f.path === '/GDrive/Cat/Arya-san bàn bên (Upscale)/');
+  assert.equal(arya.size, 7000);
+  assert.equal(arya.totalFiles, 2);
+  assert.deepEqual(arya.formats, ['cbz', 'mobi']);
+});

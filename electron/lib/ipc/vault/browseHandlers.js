@@ -15,6 +15,7 @@ const {
   visibleFiles,
   extractStoryFolder,
   forEachAncestorPrefix,
+  collapseFormatVariantStoryFolders,
   entryName,
   isEligibleCoverEntry,
   scoreCoverCandidate,
@@ -351,15 +352,23 @@ function getDayBoundsUtc(dateStr, timeZone) {
       return { file, normLogical };
     });
 
+    const discoveredPaths = new Set();
     for (const { normLogical } of normalizedFiles) {
       const story = extractStoryFolder(normLogical);
       if (!story) continue;
-      if (folderMap.has(story.path)) continue;
-      folderMap.set(story.path, {
+      discoveredPaths.add(story.path);
+    }
+
+    const canonicalPaths = collapseFormatVariantStoryFolders(discoveredPaths);
+    for (const storyPath of canonicalPaths) {
+      const parts = storyPath.split('/').filter(Boolean);
+      const name = parts[parts.length - 1] || '';
+      const subtext = parts.slice(0, -1).join(' / ');
+      folderMap.set(storyPath, {
         // Group by original location, but keep actions inside Trash.
-        path: trash ? pathInTrash(story.path) : story.path,
-        name: story.name,
-        subtext: story.subtext,
+        path: trash ? pathInTrash(storyPath) : storyPath,
+        name,
+        subtext,
         size: 0,
         fileCount: 0,
         directSubfolders: new Set(),
