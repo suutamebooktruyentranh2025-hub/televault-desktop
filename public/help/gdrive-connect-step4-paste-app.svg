@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 460" width="840" height="460" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif">
+  <defs>
+    <filter id="shadow4" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#0f172a" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+
+  <rect x="0" y="0" width="840" height="460" rx="16" fill="#e2e8f0"/>
+
+  <!-- Centered App Dialog Mock -->
+  <rect x="140" y="24" width="560" height="412" rx="18" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" filter="url(#shadow4)"/>
+
+  <!-- Dialog Header -->
+  <rect x="164" y="44" width="38" height="38" rx="11" fill="#ede9fe"/>
+  <text x="183" y="68" font-size="17" font-weight="700" fill="#6d28d9" text-anchor="middle">G</text>
+  <text x="214" y="68" font-size="16" font-weight="700" fill="#0f172a">Kết nối Google Drive</text>
+  <text x="668" y="66" font-size="16" fill="#64748b">✕</text>
+
+  <!-- Quick Links Strip -->
+  <rect x="164" y="96" width="118" height="28" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="223" y="114" font-size="11" font-weight="600" fill="#334155" text-anchor="middle">↗ Bật Drive API</text>
+  <rect x="290" y="96" width="128" height="28" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="354" y="114" font-size="11" font-weight="600" fill="#334155" text-anchor="middle">↗ OAuth Consent</text>
+  <rect x="426" y="96" width="128" height="28" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="490" y="114" font-size="11" font-weight="600" fill="#334155" text-anchor="middle">↗ Mở Credentials</text>
+
+  <!-- Callout 1: Client ID Input -->
+  <text x="164" y="150" font-size="12" font-weight="700" fill="#334155">Client ID</text>
+  <rect x="164" y="158" width="512" height="42" rx="11" fill="#f8fafc" stroke="#7c3aed" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="180" y="184" font-size="12.5" font-family="monospace" fill="#0f172a">1234567890-abcdefg.apps.googleusercontent.com</text>
+  <circle cx="676" cy="158" r="12" fill="#7c3aed"/>
+  <text x="676" y="162" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+
+  <!-- Callout 2: Client Secret Input -->
+  <text x="164" y="224" font-size="12" font-weight="700" fill="#334155">Client Secret</text>
+  <rect x="164" y="232" width="512" height="42" rx="11" fill="#f8fafc" stroke="#7c3aed" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="180" y="258" font-size="12.5" font-family="monospace" fill="#0f172a">GOCSPX-••••••••••••••••••••••</text>
+  <circle cx="676" cy="232" r="12" fill="#7c3aed"/>
+  <text x="676" y="236" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+
+  <!-- Security Info -->
+  <rect x="164" y="290" width="512" height="42" rx="10" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1"/>
+  <text x="180" y="315" font-size="11.5" font-weight="600" fill="#166534">🔒 Mã hoá cục bộ trên máy bằng SafeStorage — chỉ xin quyền đọc (drive.readonly).</text>
+
+  <!-- Footer Action Buttons -->
+  <rect x="444" y="352" width="84" height="42" rx="11" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="486" y="378" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">Huỷ</text>
+
+  <!-- Callout 3: Submit button -->
+  <rect x="536" y="346" width="146" height="54" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="2.2" stroke-dasharray="4 2"/>
+  <rect x="542" y="352" width="134" height="42" rx="11" fill="#6d28d9"/>
+  <text x="609" y="378" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle">Lưu &amp; kết nối</text>
+  <circle cx="682" cy="346" r="12" fill="#7c3aed"/>
+  <text x="682" y="350" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+
+  <!-- Caption inside bottom margin -->
+  <text x="164" y="420" font-size="11.5" font-weight="600" fill="#475569">Bước 4 / 5 · Sau khi bấm "Lưu &amp; kết nối", trình duyệt mặc định sẽ tự mở trang đăng nhập Google.</text>
+</svg>

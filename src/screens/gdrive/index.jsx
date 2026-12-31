@@ -315,8 +315,8 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--gd-bg)]">
       {!gdriveConnected ? (
-        <div className="flex-1 overflow-auto p-6 flex flex-col items-center">
-          <div className="w-full max-w-xl my-auto gd-settings-card bg-[var(--gd-surface)] border border-[var(--gd-border)] rounded-2xl shadow-sm p-6">
+        <div className="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col items-center">
+          <div className="w-full max-w-xl shrink-0 my-auto gd-settings-card bg-[var(--gd-surface)] border border-[var(--gd-border)] rounded-2xl shadow-sm p-6">
             <GDriveAuthForm
               t={t}
               initialClientId={gdriveClientId}

@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 460" width="840" height="460" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif">
+  <defs>
+    <filter id="shadow2" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+
+  <rect x="0" y="0" width="840" height="460" rx="16" fill="#f1f5f9"/>
+  <rect x="16" y="14" width="808" height="432" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" filter="url(#shadow2)"/>
+
+  <!-- Browser Chrome -->
+  <path d="M16 26 Q16 14 28 14 L812 14 Q824 14 824 26 L824 46 L16 46 Z" fill="#f8fafc"/>
+  <line x1="16" y1="46" x2="824" y2="46" stroke="#e2e8f0" stroke-width="1"/>
+  <circle cx="36" cy="30" r="5" fill="#ef4444" opacity="0.8"/>
+  <circle cx="52" cy="30" r="5" fill="#f59e0b" opacity="0.8"/>
+  <circle cx="68" cy="30" r="5" fill="#22c55e" opacity="0.8"/>
+  <rect x="92" y="21" width="520" height="19" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="106" y="34" font-size="11" fill="#475569">console.cloud.google.com/auth/audience (Google Auth Platform)</text>
+
+  <!-- Sidebar: Google Auth Platform -->
+  <rect x="16" y="46" width="186" height="400" fill="#f8fafc"/>
+  <line x1="202" y1="46" x2="202" y2="446" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="30" y="76" font-size="12" font-weight="700" fill="#1e293b">Google Auth Platform</text>
+  <text x="34" y="106" font-size="12" fill="#475569">Overview</text>
+  <text x="34" y="132" font-size="12" fill="#475569">Branding (App name)</text>
+
+  <!-- Callout 1: Audience -->
+  <rect x="24" y="146" width="170" height="32" rx="7" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.8" stroke-dasharray="4 2"/>
+  <text x="36" y="167" font-size="12.5" font-weight="700" fill="#1a73e8">Audience</text>
+  <circle cx="192" cy="146" r="11" fill="#7c3aed"/>
+  <text x="192" y="150" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+
+  <text x="34" y="200" font-size="12" fill="#475569">Clients</text>
+  <text x="34" y="226" font-size="12" fill="#475569">Data Access (Scopes)</text>
+
+  <!-- Main Panel: Audience -->
+  <text x="224" y="78" font-size="17" font-weight="700" fill="#0f172a">Audience &amp; OAuth Consent Screen</text>
+
+  <!-- Publishing Status + User Type Card -->
+  <rect x="224" y="94" width="576" height="66" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="240" y="118" font-size="11.5" font-weight="600" fill="#64748b">Publishing status:</text>
+  <rect x="344" y="104" width="66" height="22" rx="11" fill="#fef3c7" stroke="#f59e0b" stroke-width="1"/>
+  <text x="377" y="119" font-size="11" font-weight="700" fill="#92400e" text-anchor="middle">Testing</text>
+
+  <text x="434" y="118" font-size="11.5" font-weight="600" fill="#64748b">User type:</text>
+  <rect x="498" y="104" width="76" height="22" rx="11" fill="#dbeafe" stroke="#3b82f6" stroke-width="1"/>
+  <text x="536" y="119" font-size="11" font-weight="700" fill="#1e40af" text-anchor="middle">External</text>
+  <text x="240" y="146" font-size="11" fill="#475569">Khi tạo lần đầu: bấm Get Started → điền App name, User support email → chọn External.</text>
+
+  <!-- Test Users Critical Section -->
+  <rect x="224" y="176" width="576" height="190" rx="12" fill="#ffffff" stroke="#e11d48" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="242" y="204" font-size="15" font-weight="700" fill="#0f172a">Test users (Người dùng thử nghiệm)</text>
+  <rect x="524" y="186" width="260" height="24" rx="12" fill="#ffe4e6"/>
+  <text x="654" y="202" font-size="11" font-weight="700" fill="#be123c" text-anchor="middle">BẮT BUỘC — Thiếu sẽ bị lỗi 403!</text>
+
+  <!-- Callout 2: + ADD USERS -->
+  <rect x="242" y="220" width="128" height="32" rx="6" fill="#1a73e8"/>
+  <text x="306" y="241" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">+ ADD USERS</text>
+  <circle cx="372" cy="220" r="12" fill="#7c3aed"/>
+  <text x="372" y="224" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+
+  <!-- Email Input and Save -->
+  <rect x="242" y="266" width="386" height="36" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+  <text x="256" y="289" font-size="12.5" font-weight="600" fill="#0f172a">ten-gmail-cua-ban@gmail.com</text>
+  <rect x="642" y="266" width="110" height="36" rx="8" fill="#1a73e8"/>
+  <text x="697" y="289" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle">Save</text>
+  <circle cx="754" cy="266" r="12" fill="#7c3aed"/>
+  <text x="754" y="270" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+
+  <text x="242" y="324" font-size="11.5" fill="#475569">Nhập đúng địa chỉ Gmail bạn sẽ dùng để đăng nhập ở Bước 5 rồi bấm Save.</text>
+  <text x="242" y="344" font-size="11.5" font-weight="600" fill="#166534">✓ Ví dụ đã lưu: ten-gmail-cua-ban@gmail.com</text>
+
+  <!-- Footer Banner -->
+  <rect x="224" y="382" width="576" height="46" rx="10" fill="#fff1f2" stroke="#fecdd3" stroke-width="1"/>
+  <text x="240" y="402" font-size="12" font-weight="700" fill="#9f1239">Bước 2 / 5 · Không cần gửi Publish / Verify app với Google</text>
+  <text x="240" y="418" font-size="11" fill="#881337">Chỉ cần để chế độ Testing và thêm Gmail của bạn vào Test users là dùng cá nhân không giới hạn.</text>
+</svg>

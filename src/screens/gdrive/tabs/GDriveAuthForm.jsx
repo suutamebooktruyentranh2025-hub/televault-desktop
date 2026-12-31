@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { SettingsField } from '../components/GDriveSharedSettings';
 import { SettingsSelect } from '../../../components/SettingsSelect';
+import { GDriveConnectGuideModal } from '../components/GDriveConnectGuideModal';
 import {
   resolveGDriveSyncTargetSelector,
   resolveReusableGDriveSessions,
@@ -49,6 +50,7 @@ export function GDriveAuthForm({
   });
 
   const [copied, setCopied] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [activeReuseSourceId, setActiveReuseSourceId] = useState(null);
   const formBusy = connecting || switchingSyncTarget || reusingSession;
 
@@ -285,73 +287,37 @@ export function GDriveAuthForm({
         </div>
       )}
 
-      <details className="m-4 p-4 bg-gray-50 dark:bg-zinc-800 rounded-lg border border-gray-100 dark:border-zinc-700/50 text-xs">
-        <summary className="cursor-pointer font-semibold text-[var(--gd-text)] select-none hover:underline">
-          {t('gdriveSetupInstructionTitle')}
-        </summary>
-        <div className="mt-3 space-y-2 text-[var(--gd-text-secondary)]">
-          <div>
-            <strong>1. </strong>
-            <button
-              type="button"
-              className="text-[#0066cc] hover:underline font-medium inline-block text-left cursor-pointer"
-              onClick={() => openExternal('https://console.cloud.google.com')}
-            >
-              {t('gdriveSetupInstructionStep1')}
-            </button>
+      <div className="mx-4 mt-4 mb-2">
+        <button
+          type="button"
+          onClick={() => setGuideOpen(true)}
+          className="w-full rounded-xl border border-[var(--gd-primary-soft-border)] bg-[var(--gd-primary-soft)] hover:bg-[var(--gd-primary)]/20 px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <svg className="h-5 w-5 text-[var(--gd-primary)] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+            </svg>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[var(--gd-primary)] truncate">
+                {t('gdriveConnectOpenGuide')}
+              </div>
+              <div className="text-[11px] text-[var(--gd-text-secondary)] truncate">
+                {t('gdriveConnectOpenGuideHint')}
+              </div>
+            </div>
           </div>
-          <div>
-            <strong>2. </strong>
-            <button
-              type="button"
-              className="text-[#0066cc] hover:underline font-medium inline-block text-left cursor-pointer"
-              onClick={() => openExternal('https://console.cloud.google.com/projectcreate')}
-            >
-              {t('gdriveSetupInstructionStep2')}
-            </button>
-          </div>
-          <div>
-            <strong>3. </strong>
-            <button
-              type="button"
-              className="text-[#0066cc] hover:underline font-medium inline-block text-left cursor-pointer"
-              onClick={() => openExternal('https://console.cloud.google.com/apis/library')}
-            >
-              {t('gdriveSetupInstructionStep3')}
-            </button>
-          </div>
-          <div>
-            <strong>4. </strong>
-            <button
-              type="button"
-              className="text-[#0066cc] hover:underline font-medium inline-block text-left cursor-pointer"
-              onClick={() => openExternal('https://console.cloud.google.com/apis/credentials/consent')}
-            >
-              {t('gdriveSetupInstructionStep4')}
-            </button>
-          </div>
-          <div>
-            <strong>5. </strong>
-            <button
-              type="button"
-              className="text-[#0066cc] hover:underline font-medium inline-block text-left cursor-pointer"
-              onClick={() => openExternal('https://console.cloud.google.com/apis/credentials')}
-            >
-              {t('gdriveSetupInstructionStep5')}
-            </button>
-          </div>
-          <div>
-            <strong>6. </strong>
-            <span>{t('gdriveSetupInstructionStep6')}</span>
-          </div>
-          <div className="mt-4 p-2.5 bg-yellow-50 dark:bg-yellow-950/20 text-yellow-800 dark:text-yellow-200 rounded border border-yellow-200 dark:border-yellow-900/30 text-[11px] leading-relaxed">
-            <strong>⚠️ {t('gdriveSetupWarningTitle')}</strong> {t('gdriveSetupWarningBody')}
-          </div>
-          <div className="mt-2 p-2.5 bg-blue-50 dark:bg-blue-950/10 text-blue-800 dark:text-blue-200 rounded border border-blue-200 dark:border-blue-900/20 text-[11px] leading-relaxed">
-            <strong>ℹ️ {t('gdriveSetupLimitInfoTitle')}</strong> {t('gdriveSetupLimitInfoBody')}
-          </div>
-        </div>
-      </details>
+          <svg className="h-4 w-4 text-[var(--gd-primary)] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+          </svg>
+        </button>
+      </div>
+
+      <GDriveConnectGuideModal
+        t={t}
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        openExternal={openExternal}
+      />
 
       <SettingsField title={t('gdriveClientId')}>
         <input
