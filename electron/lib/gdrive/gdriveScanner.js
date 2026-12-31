@@ -109,7 +109,7 @@ const scannerMethods = {
     if (typeof this._isVaultAlignedWithActiveDb === 'function' && !this._isVaultAlignedWithActiveDb()) {
       return { ok: false, reason: 'misaligned' };
     }
-    const vaultEntries = this._vaultEntries();
+    const vaultEntries = this._vaultEntries({ driveLookup: true });
     if (!Array.isArray(vaultEntries)) {
       return { ok: false, reason: 'unavailable' };
     }
@@ -147,9 +147,8 @@ const scannerMethods = {
     return { ok: true, vaultEntries, vaultPaths, manifests, orphans };
   },
 
-  _requeueOrphanManifests({ allowMassRequeue = false } = {}) {
+  _requeueOrphanManifests({ allowMassRequeue = false, sanity = this._checkVaultIndexSanity({ allowMassRequeue }) } = {}) {
     if (typeof this.db?.gdriveManifestAll !== 'function') return 0;
-    const sanity = this._checkVaultIndexSanity({ allowMassRequeue });
     if (!sanity.ok) {
       if (sanity.reason === 'misaligned') {
         console.warn('[GDriveSyncService] Skipping orphan manifest check: vault is misaligned with active sync DB');
@@ -317,7 +316,50 @@ const scannerMethods = {
     this.scanPhase = 'preparing';
     this.scanInfo = { currentFolder: '/', filesFound: 0 };
     this.lastError = null;
-    if (typeof this.onChange === 'function') this.onChange();
+    this.onChange?.(true);
+
+    // Full snapshots include the entire history and queue. Only send counters
+    // between the start and terminal snapshots, including on phase transitions.
+    let lastPhase;
+    let lastSent = 0;
+    let pendingSample;
+    let progressTimer;
+    const reportScan = () => {
+      if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
+      const now = Date.now();
+      if (this.scanInfo?.recentItems?.length) pendingSample = this.scanInfo.recentItems;
+      clearTimeout(progressTimer);
+      const delay = 200 - (now - lastSent);
+      if (lastPhase === this.scanPhase && delay > 0) {
+        // Deliver the last operation even when it is followed by a long network wait.
+        if (this.scanInfo?.operation) progressTimer = setTimeout(reportScan, delay);
+        return;
+      }
+      lastSent = now;
+      lastPhase = this.scanPhase;
+      if (!this.onProgress) return this.onChange?.();
+      // Carry the latest page across a phase boundary if it arrived within the throttle window.
+      const scanInfo = pendingSample ? { ...this.scanInfo, recentItems: pendingSample } : this.scanInfo;
+      pendingSample = undefined;
+      this.onProgress({ scanPhase: this.scanPhase, scanInfo });
+    };
+
+    const runChanges = async process => {
+      const filesFound = this.scanInfo?.filesFound || 0;
+      const task = process((checked, total, phase = 'reconciling', detail) => {
+        if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
+        this.scanPhase = phase;
+        this.scanInfo = { filesFound, checked, total, ...detail };
+        reportScan();
+      });
+      this._changeTask = task;
+      try {
+        const unverified = await task;
+        if (unverified && !controller.signal.aborted) throw new Error('drive_trash_unverified');
+      } finally {
+        if (this._changeTask === task) this._changeTask = null;
+      }
+    };
 
     // Validate token freshness and proactively verify connection to Google Drive API
     try {
@@ -348,39 +390,23 @@ const scannerMethods = {
 
     try {
       await this._awaitTelegramFloodClear(controller.signal);
-    } catch {
-      return;
-    }
-    if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
+      if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
 
-    // Stop all active queue workers and downloads immediately so scanning has exclusive access
-    if (typeof this._stopActiveWorkersAndClaims === 'function') {
-      this._stopActiveWorkersAndClaims();
-    }
+      this._stopActiveWorkersAndClaims?.();
+      const preScanSanity = this._checkVaultIndexSanity();
+      if (!preScanSanity.ok) {
+        throw new Error(
+          preScanSanity.reason === 'misaligned' || preScanSanity.reason === 'unavailable'
+            ? 'Index Vault đích chưa sẵn sàng hoặc không khớp. Vui lòng thử lại hoặc quét lại TeleVault.'
+            : 'Phát hiện chênh lệch lớn giữa index TeleVault và lịch sử đồng bộ. Hãy bấm "Quét lại Televault" trước khi quét Google Drive để tránh tải trùng.'
+        );
+      }
 
-    const preScanSanity = this._checkVaultIndexSanity();
-    if (!preScanSanity.ok) {
-      this._activeAbortController = null;
-      this._syncInProgress = false;
-      this.scanPhase = null;
-      this.scanInfo = null;
-      this.status = 'error';
-      const errMsg =
-        preScanSanity.reason === 'misaligned' || preScanSanity.reason === 'unavailable'
-          ? 'Index Vault đích chưa sẵn sàng hoặc không khớp. Vui lòng thử lại hoặc quét lại TeleVault.'
-          : 'Phát hiện chênh lệch lớn giữa index TeleVault và lịch sử đồng bộ. Hãy bấm "Quét lại Televault" trước khi quét Google Drive để tránh tải trùng.';
-      this.lastError = errMsg;
-      if (typeof this.onChange === 'function') this.onChange();
-      throw new Error(errMsg);
-    }
+      if (this._requeueOrphanManifests({ sanity: preScanSanity }) > 0) {
+        this.pendingCount = this.db.gdriveSyncQueueCount();
+        reportScan();
+      }
 
-    const requeued = this._requeueOrphanManifests();
-    if (requeued > 0) {
-      this.pendingCount = this.db.gdriveSyncQueueCount();
-      if (typeof this.onChange === 'function') this.onChange();
-    }
-
-    try {
       const subs = this.db.gdriveSubscriptionsAll().filter(s => s.enabled);
 
       this.scanPhase = 'scanning';
@@ -389,7 +415,7 @@ const scannerMethods = {
       this.syncedCount = 0;
       this.currentSyncFile = null;
       this.currentSyncProgress = 0;
-      if (typeof this.onChange === 'function') this.onChange();
+      reportScan();
 
       const canUseCache = typeof this.db?.gdriveCacheNodesCount === 'function'
         && typeof this.db?.gdriveCacheNodesQuerySubtree === 'function';
@@ -406,41 +432,62 @@ const scannerMethods = {
           typeof this.api?.listAllFilesFlat === 'function' || typeof this.api?.listFolder === 'function'
         );
         const onIndexProgress = (p) => {
-          if (!this._isLifecycleCurrent(captured_generation)) return;
-          this.scanPhase = p.phase;
+          if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
+          this.scanPhase = p.phase === 'ready' ? 'reconciling' : p.phase;
           this.scanInfo = {
             currentFolder: p.currentFolder || '/',
             filesFound: p.loadedCount,
             totalCount: p.totalCount,
             recentItems: p.recentItems || [],
           };
-          if (typeof this.onChange === 'function') this.onChange();
+          reportScan();
         };
 
         if (useScoped) {
           this.scanPhase = 'indexing';
           this.scanInfo = { currentFolder: '/', filesFound: 0 };
-          if (typeof this.onChange === 'function') this.onChange();
+          reportScan();
           await fetchScopedIndex(this.api, this.db, subs, onIndexProgress, { signal: controller.signal });
           if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
         } else if (typeof this.api?.listAllFilesFlat === 'function') {
           this.scanPhase = 'indexing';
           this.scanInfo = { currentFolder: '/', filesFound: 0 };
-          if (typeof this.onChange === 'function') this.onChange();
+          reportScan();
           await fetchFullIndex(this.api, this.db, onIndexProgress, { signal: controller.signal });
           if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
         }
       }
 
       if (canUseCache) {
-        await applyCachedChanges(this, subs, controller.signal);
+        this.scanPhase = 'reconciling';
+        const filesFound = this.db.gdriveCacheNodesCount();
+        this.scanInfo = { currentFolder: '/', filesFound };
+        reportScan();
+        await runChanges(onProgress => applyCachedChanges(this, subs, controller.signal, onProgress));
         if (!this._isLifecycleCurrent(captured_generation) || controller.signal.aborted) return;
       }
-      const scanVaultEntries = this._vaultEntries();
+      this.scanPhase = 'vault-index';
+      this.scanInfo = { filesFound: this.scanInfo?.filesFound };
+      reportScan();
+      await new Promise(resolve => setImmediate(resolve));
+      if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
+      const scanVaultEntries = this._vaultEntries({ driveLookup: true });
       if (!Array.isArray(scanVaultEntries)) {
         throw new Error('Index Vault đích không khả dụng.');
       }
-      const vaultLookup = buildVaultLookupIndex(scanVaultEntries);
+      const vaultLookup = buildVaultLookupIndex([]);
+      for (const [index, entry] of scanVaultEntries.entries()) {
+        if (index && index % 500 === 0) {
+          this.scanInfo = { filesFound: this.scanInfo.filesFound, checked: index, total: scanVaultEntries.length };
+          reportScan();
+          await new Promise(resolve => setImmediate(resolve));
+          if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
+        }
+        vaultLookup.addEntry(entry);
+      }
+      this.scanPhase = 'comparing';
+      this.scanInfo = { filesFound: this.scanInfo.filesFound };
+      reportScan();
       const seenDriveFileIds = new Set();
       const scannedSubs = [];
 
@@ -455,13 +502,20 @@ const scannerMethods = {
               nonTrashedOnly: true,
             });
 
+            const reportComparison = (checked) => {
+              this.scanInfo = { filesFound: this.scanInfo?.filesFound, currentFolder: subDrivePath, checked, total: cachedFiles.length };
+              reportScan();
+            };
+            reportComparison(0);
             let loopIndex = 0;
             for (const f of cachedFiles) {
-              if (!this._isLifecycleCurrent(captured_generation)) return;
-              loopIndex += 1;
-              if (loopIndex % 100 === 0) {
+              if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
+              if (loopIndex && loopIndex % 100 === 0) {
+                reportComparison(loopIndex);
                 await new Promise((resolve) => setImmediate(resolve));
+                if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
               }
+              loopIndex += 1;
               if (f.mimeType && f.mimeType.startsWith('application/vnd.google-apps.')) continue;
               if (!this._shouldSyncFile(f.name, f.drivePath)) continue;
               seenDriveFileIds.add(f.id);
@@ -520,11 +574,12 @@ const scannerMethods = {
               this.totalCount += 1;
               if (loopIndex % 50 === 0) {
                 this.pendingCount = this.db.gdriveSyncQueueCount();
-                if (typeof this.onChange === 'function') this.onChange();
+                reportScan();
               }
             }
+            reportComparison(loopIndex);
             this.pendingCount = this.db.gdriveSyncQueueCount();
-            if (typeof this.onChange === 'function') this.onChange();
+            reportScan();
             scannedSubs.push(sub);
           } else {
             const f = this.db.gdriveCacheNodesGet(sub.driveId);
@@ -575,7 +630,7 @@ const scannerMethods = {
                 });
                 this.totalCount += 1;
                 this.pendingCount = this.db.gdriveSyncQueueCount();
-                if (typeof this.onChange === 'function') this.onChange();
+                reportScan();
               }
             }
           }
@@ -587,12 +642,12 @@ const scannerMethods = {
           this._folderIdCache.set(sub.driveId, new Set([sub.driveId]));
           await this.api.listFolderRecursive(sub.driveId, '', visited_ids, {
             onProgress: (info) => {
-              if (!this._isLifecycleCurrent(captured_generation)) return;
+              if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
               this.scanInfo = { currentFolder: `${sub.drivePath}/${info.currentFolder}`, filesFound: info.filesFound };
-              if (typeof this.onChange === 'function') this.onChange();
+              reportScan();
             },
             onFile: (f) => {
-              if (!this._isLifecycleCurrent(captured_generation)) return;
+              if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
               if (!this._shouldSyncFile(f.name, f.drivePath)) return;
               seenDriveFileIds.add(f.id);
               const manifest = this.db.gdriveManifestGet(f.id);
@@ -642,18 +697,24 @@ const scannerMethods = {
               });
               this.totalCount += 1;
               this.pendingCount = this.db.gdriveSyncQueueCount();
-              if (typeof this.onChange === 'function') this.onChange();
+              reportScan();
             },
           });
-          if (!this._isLifecycleCurrent(captured_generation)) return;
+          if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
           this._folderIdCache.set(sub.driveId, new Set([sub.driveId, ...visited_ids]));
           scannedSubs.push(sub);
         } else {
           try {
             const file = await this.api.getFile(sub.driveId);
-            if (!this._isLifecycleCurrent(captured_generation)) return;
+            if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
             if (file?.trashed) {
-              await applyDriveChanges(this, [{ fileId: sub.driveId, file }], subs, controller.signal);
+              await runChanges(onProgress => applyDriveChanges(
+                this, [{ fileId: sub.driveId, file }], subs, controller.signal, { onProgress },
+              ));
+              if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
+              this.scanPhase = 'comparing';
+              this.scanInfo = { filesFound: this.scanInfo.filesFound };
+              reportScan();
             }
             if (!file || file.trashed || file.mimeType?.startsWith('application/vnd.google-apps.')) {
               scannedSubs.push(sub);
@@ -711,15 +772,18 @@ const scannerMethods = {
             });
             this.totalCount += 1;
             this.pendingCount = this.db.gdriveSyncQueueCount();
-            if (typeof this.onChange === 'function') this.onChange();
+            reportScan();
           } catch (e) {
-            if (!this._isLifecycleCurrent(captured_generation)) return;
-            if (isAuthError(e)) throw e;
+            if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
+            if (isAuthError(e) || this.scanPhase === 'applying') throw e;
             console.warn(`[GDriveSyncService] Failed to get file ${sub.driveId}:`, e.message);
           }
         }
       }
 
+      this.scanPhase = 'finalizing';
+      this.scanInfo = { filesFound: this.scanInfo?.filesFound };
+      reportScan();
       if (scannedSubs.length > 0 && typeof this.db?.gdriveSyncQueueGetAll === 'function') {
         const staleIds = findStaleQueuedDriveFileIds({
           queuedItems: this.db.gdriveSyncQueueGetAll(),
@@ -733,39 +797,35 @@ const scannerMethods = {
             for (const id of staleIds) this.db.gdriveSyncQueueRemove(id);
           }
           this.pendingCount = typeof this.db.gdriveSyncQueueCount === 'function' ? this.db.gdriveSyncQueueCount() : 0;
-          if (typeof this.onChange === 'function') this.onChange();
+          reportScan();
         }
       }
 
       if (typeof this.reconcileExistingVaultFiles === 'function') {
         try {
-          this.reconcileExistingVaultFiles();
+          this.reconcileExistingVaultFiles({ emitChange: false });
         } catch (recErr) {
           console.warn('[GDriveSyncService] Auto-reconciliation post-scan error:', recErr);
         }
       }
 
-      if (!this._isLifecycleCurrent(captured_generation)) return;
-      this.scanPhase = null;
-      this.scanInfo = null;
-      if (typeof this.onChange === 'function') this.onChange();
-
+      if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
       try {
         const token = typeof this.db?.gdriveStateGet === 'function' ? this.db.gdriveStateGet('changes_page_token') : null;
         if (!token && typeof this.api?.getChanges === 'function') {
           const { newStartPageToken } = await this.api.getChanges(null);
-          if (!this._isLifecycleCurrent(captured_generation)) return;
+          if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
           if (typeof this.db?.gdriveStateSet === 'function') {
             this.db.gdriveStateSet('changes_page_token', newStartPageToken);
           }
         }
       } catch (tokenErr) {
-        if (!this._isLifecycleCurrent(captured_generation)) return;
+        if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
         if (isAuthError(tokenErr)) throw tokenErr;
         console.warn('[GDriveSyncService] Failed to set changes token post-scan:', tokenErr.message);
       }
 
-      if (!this._isLifecycleCurrent(captured_generation)) return;
+      if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
       this.lastSyncAt = new Date().toISOString();
       const remainingInQueue = typeof this.db?.gdriveSyncQueueCount === 'function'
         ? this.db.gdriveSyncQueueCount()
@@ -775,6 +835,8 @@ const scannerMethods = {
         ? this.db.gdriveStateGet('auto_sync_after_scan', '1') !== '0'
         : true;
 
+      this.scanPhase = null;
+      this.scanInfo = null;
       if (remainingInQueue === 0) {
         this.status = 'idle';
       } else if (autoSyncAfterScan && !this.isPaused) {
@@ -784,14 +846,13 @@ const scannerMethods = {
         this.status = 'idle';
       }
     } catch (e) {
-      if (!this._isLifecycleCurrent(captured_generation)) return;
+      if (controller.signal.aborted || !this._isLifecycleCurrent(captured_generation)) return;
       if (e.name === 'AbortError' || e.message?.includes('aborted') || e.message?.includes('Indexing aborted')) {
         this.status = 'idle';
         this.lastError = null;
         this.scanPhase = null;
         this.scanInfo = null;
         this._syncInProgress = false;
-        if (typeof this.onChange === 'function') this.onChange();
         return;
       }
       const friendlyErr = isAuthError(e)
@@ -806,24 +867,33 @@ const scannerMethods = {
         this._stopActiveWorkersAndClaims();
       }
       console.error('[GDriveSyncService] scan error:', e);
-      if (typeof this.onChange === 'function') this.onChange();
       throw new Error(friendlyErr);
     } finally {
-      if (this._activeAbortController === controller) {
-        this._activeAbortController = null;
-      }
-      if ((this._lifecycleGeneration || 0) === captured_generation && !controller.signal.aborted) {
+      clearTimeout(progressTimer);
+      const stopping = this._activeAbortController === controller && this.scanPhase === 'stopping';
+      if (this._activeAbortController === controller) this._activeAbortController = null;
+      if ((this._lifecycleGeneration || 0) === captured_generation && (!controller.signal.aborted || stopping)) {
+        if (stopping) this.status = 'idle';
         this.currentSyncFile = null;
         this.currentSyncProgress = 0;
         this.scanPhase = null;
         this.scanInfo = null;
         this._syncInProgress = false;
-        if (typeof this.onChange === 'function') this.onChange();
+        this.onChange?.(true);
       }
     }
   },
 
   abortScan() {
+    if (this._changeTask && this._activeAbortController && ['applying', 'stopping'].includes(this.scanPhase)) {
+      this.scanPhase = 'stopping';
+      this._activeAbortController.abort();
+      this.onProgress?.({ scanPhase: this.scanPhase, scanInfo: this.scanInfo });
+      // Do not release the lease while a Telegram edit can still commit.
+      return this._changeTask.catch(error => {
+        if (error.name !== 'AbortError') throw error;
+      });
+    }
     if (this._scanPending) {
       this._scanPending();
       this._scanPending = null;
@@ -853,10 +923,11 @@ const scannerMethods = {
     const captured_generation = this._lifecycleGeneration || 0;
     const controller = new AbortController();
     this._pollAbortController = controller;
+    let queueStarted = false;
     this._syncInProgress = true;
     this.status = 'syncing';
     this.lastError = null;
-    if (typeof this.onChange === 'function') this.onChange();
+    this.onChange?.(true);
 
     try {
       let pageToken = this.db.gdriveStateGet('changes_page_token');
@@ -864,9 +935,6 @@ const scannerMethods = {
         const { newStartPageToken } = await this.api.getChanges(null);
         if (!this._isLifecycleCurrent(captured_generation)) return;
         this.db.gdriveStateSet('changes_page_token', newStartPageToken);
-        this._syncInProgress = false;
-        this.status = 'idle';
-        if (typeof this.onChange === 'function') this.onChange();
         return;
       }
 
@@ -1030,6 +1098,7 @@ const scannerMethods = {
       if (this.pendingCount === 0) {
         this.status = 'idle';
       } else if (isAutoSync && !this.isPaused) {
+        queueStarted = true;
         this.status = 'syncing';
         this._startQueueWorker();
       } else {
@@ -1044,7 +1113,10 @@ const scannerMethods = {
       if (this._pollAbortController === controller) this._pollAbortController = null;
       if ((this._lifecycleGeneration || 0) === captured_generation) {
         this._syncInProgress = false;
-        if (typeof this.onChange === 'function') this.onChange();
+        if (!queueStarted && !this._activeWorkersMap?.size && this.status === 'syncing') {
+          this.status = this.isPaused ? 'paused' : 'idle';
+        }
+        this.onChange?.(true);
       }
     }
   },

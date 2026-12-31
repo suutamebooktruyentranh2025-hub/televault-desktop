@@ -404,13 +404,14 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
               {headerMode === 'stop-scan' && (
                 <button
                   type="button"
+                  disabled={gdriveScanPhase === 'stopping'}
                   onClick={handleAbortScan}
                   className="h-9 px-3.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                   </svg>
-                  <span>{t('gdriveScanStop')}</span>
+                  <span>{t(gdriveScanPhase === 'stopping' ? 'gdriveScanStopping' : 'gdriveScanStop')}</span>
                 </button>
               )}
 
@@ -560,6 +561,7 @@ export function GDriveSyncScreen({ isActive = true } = {}) {
             <GDriveLiveScanFeed
               t={t}
               items={liveScannedItems}
+              scanInfo={gdriveScanInfo}
               filesFound={gdriveScanInfo?.filesFound || 0}
               scanPhase={gdriveScanPhase}
               onClose={() => setShowLiveScanFeed(false)}

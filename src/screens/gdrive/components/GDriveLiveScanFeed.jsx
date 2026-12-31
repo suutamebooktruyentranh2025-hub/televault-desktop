@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import {
   IconFolder,
@@ -8,7 +8,7 @@ import {
   IconVideo,
 } from '../../../components/DriveIcons';
 import {
-  filterLiveScanItems,
+  getLiveScanPage,
   getScanPhaseProgress,
 } from '../../../utils/gdriveWorkspaceState';
 
@@ -42,20 +42,10 @@ function getFileExtension(name = '') {
   return name.slice(idx + 1).toUpperCase().slice(0, 6);
 }
 
-function formatDate(isoStr, locale) {
+function formatDate(isoStr, formatter) {
   if (!isoStr) return '—';
-  try {
-    const d = new Date(isoStr);
-    return d.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return isoStr;
-  }
+  const date = new Date(isoStr);
+  return Number.isNaN(date.getTime()) ? '—' : formatter.format(date);
 }
 
 export function GDriveLiveScanFeed({
@@ -63,6 +53,7 @@ export function GDriveLiveScanFeed({
   items = [],
   filesFound = 0,
   scanPhase = null,
+  scanInfo,
   onClose,
 }) {
   const { t: contextT, locale } = useI18n();
@@ -70,12 +61,75 @@ export function GDriveLiveScanFeed({
   const [filterQuery, setFilterQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
 
-  const filteredItems = useMemo(
-    () => filterLiveScanItems(items, { query: filterQuery, typeFilter }),
-    [items, filterQuery, typeFilter],
+  const scrollRef = useRef(null);
+  // Incoming batches replace the array. Hold its reference while the user reads.
+  const [reading, setReading] = useState(null);
+  const sample = reading?.items ?? items;
+  const page = reading?.page ?? 1;
+  const result = useMemo(
+    () => getLiveScanPage(sample, { query: filterQuery, typeFilter, page }),
+    [sample, filterQuery, typeFilter, page],
   );
+  const formatter = useMemo(() => new Intl.DateTimeFormat(locale === 'vi' ? 'vi-VN' : 'en-US', {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }), [locale]);
 
-  const progressPct = getScanPhaseProgress(scanPhase);
+  function navigate(nextPage = null) {
+    scrollRef.current.scrollTop = 0;
+    setReading(nextPage === null ? null : { items: sample, page: nextPage });
+  }
+
+  function changeQuery(value) {
+    setFilterQuery(value);
+    navigate();
+  }
+
+  const rows = useMemo(() => result.rows.map((item, idx) => {
+    const ext = item.isFolder ? '' : getFileExtension(item.name);
+    return (
+      <tr
+        key={item.id || idx}
+        className="hover:bg-[var(--gd-surface-hover)]/70 transition-colors"
+      >
+        <td className="py-1.5 px-3 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            {getItemIcon(item.isFolder, item.name)}
+            <span
+              className={`truncate ${
+                item.isFolder
+                  ? 'font-medium text-[var(--gd-text)]'
+                  : 'text-[var(--gd-text)]'
+              }`}
+              onMouseEnter={(e) => {
+                const el = e.currentTarget;
+                el.title = el.scrollWidth > el.clientWidth ? (item.name || '') : '';
+              }}
+            >
+              {item.name}
+            </span>
+            {item.isFolder ? (
+              <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                {t('gdriveLiveFeedTypeFolder')}
+              </span>
+            ) : ext ? (
+              <span className="shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-500/10 text-[var(--gd-text-secondary)]">
+                {ext}
+              </span>
+            ) : null}
+          </div>
+        </td>
+        <td className="py-1.5 px-3 w-24 text-right font-mono text-[11px] text-[var(--gd-text-secondary)] whitespace-nowrap">
+          {item.isFolder ? '—' : formatSize(item.size)}
+        </td>
+        <td className="py-1.5 px-3 w-36 text-right text-[11px] text-[var(--gd-text-secondary)] tabular-nums whitespace-nowrap">
+          {formatDate(item.modifiedTime, formatter)}
+        </td>
+      </tr>
+    );
+  }), [result.rows, formatter, t]);
+
+  const navClass = 'h-6 px-2 rounded-md border border-[var(--gd-border)] bg-[var(--gd-surface)] hover:bg-[var(--gd-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer';
+  const progressPct = getScanPhaseProgress(scanPhase, scanInfo);
 
   const typeTabs = [
     { key: 'all', label: t('gdriveLiveFeedFilterAll') },
@@ -104,8 +158,8 @@ export function GDriveLiveScanFeed({
             {t('gdriveLiveFeedTitle')}
           </span>
           <span className="px-1.5 py-0.5 rounded-full bg-[var(--gd-surface)] border border-[var(--gd-border)]/70 text-[11px] font-semibold text-[var(--gd-text-secondary)] tabular-nums whitespace-nowrap">
-            {filteredItems.length.toLocaleString()}/{items.length.toLocaleString()}
-            {filesFound > items.length ? ` · ${filesFound.toLocaleString()}` : ''}
+            {result.count.toLocaleString()}/{sample.length.toLocaleString()}
+            {filesFound > sample.length ? ` · ${filesFound.toLocaleString()}` : ''}
           </span>
 
           {/* Soft Primary Type Filter Chips */}
@@ -116,7 +170,8 @@ export function GDriveLiveScanFeed({
                 <button
                   key={tab.key}
                   type="button"
-                  onClick={() => setTypeFilter(tab.key)}
+                  aria-pressed={active}
+                  onClick={() => { setTypeFilter(tab.key); navigate(); }}
                   className={`h-6 px-2 rounded-md border text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[var(--gd-primary-light)] text-[var(--gd-primary)] border-[var(--gd-primary)]/30 font-semibold'
@@ -146,13 +201,13 @@ export function GDriveLiveScanFeed({
               type="text"
               placeholder={t('gdriveLiveFeedFilterPlaceholder')}
               value={filterQuery}
-              onChange={(e) => setFilterQuery(e.target.value)}
+              onChange={(e) => changeQuery(e.target.value)}
               className="h-7 w-44 rounded-lg border border-[var(--gd-border)] bg-[var(--gd-surface)] pl-7 pr-6 text-xs text-[var(--gd-text)] placeholder:text-[var(--gd-text-secondary)]/60 focus:border-[var(--gd-primary)] focus:ring-[3px] focus:ring-[var(--gd-primary-light)] transition-colors"
             />
             {filterQuery && (
               <button
                 type="button"
-                onClick={() => setFilterQuery('')}
+                onClick={() => changeQuery('')}
                 aria-label={t('gdriveClearSearch')}
                 className="absolute right-1 h-5 w-5 rounded-md flex items-center justify-center text-[var(--gd-text-secondary)] hover:text-[var(--gd-text)] hover:bg-[var(--gd-surface-hover)] cursor-pointer transition-colors"
               >
@@ -178,11 +233,16 @@ export function GDriveLiveScanFeed({
         </div>
       </div>
 
-      {/* High-Signal 3-Column Stream Table */}
-      <div className="flex-1 overflow-y-auto min-h-0 text-xs">
-        {filteredItems.length === 0 ? (
+      <div
+        ref={scrollRef}
+        onScroll={(event) => {
+          if (!reading && event.currentTarget.scrollTop > 0) setReading({ items, page: 1 });
+        }}
+        className="flex-1 overflow-y-auto min-h-0 text-xs"
+      >
+        {result.count === 0 ? (
           <div className="py-6 px-4 text-center text-[var(--gd-text-secondary)] flex flex-col items-center justify-center gap-1.5">
-            {items.length === 0 ? (
+            {sample.length === 0 ? (
               <>
                 <svg className="animate-spin h-4 w-4 text-[var(--gd-primary)] opacity-80" viewBox="0 0 24 24" fill="none">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3.5" />
@@ -206,53 +266,33 @@ export function GDriveLiveScanFeed({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--gd-border)]/50">
-              {filteredItems.map((item, idx) => {
-                const ext = item.isFolder ? '' : getFileExtension(item.name);
-                return (
-                  <tr
-                    key={item.id || idx}
-                    className="hover:bg-[var(--gd-surface-hover)]/70 transition-colors"
-                  >
-                    <td className="py-1.5 px-3 min-w-0">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {getItemIcon(item.isFolder, item.name)}
-                        <span
-                          className={`truncate ${
-                            item.isFolder
-                              ? 'font-medium text-[var(--gd-text)]'
-                              : 'text-[var(--gd-text)]'
-                          }`}
-                          onMouseEnter={(e) => {
-                            const el = e.currentTarget;
-                            el.title = el.scrollWidth > el.clientWidth ? (item.name || '') : '';
-                          }}
-                        >
-                          {item.name}
-                        </span>
-                        {item.isFolder ? (
-                          <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                            {t('gdriveLiveFeedTypeFolder')}
-                          </span>
-                        ) : ext ? (
-                          <span className="shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-500/10 text-[var(--gd-text-secondary)]">
-                            {ext}
-                          </span>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="py-1.5 px-3 w-24 text-right font-mono text-[11px] text-[var(--gd-text-secondary)] whitespace-nowrap">
-                      {item.isFolder ? '—' : formatSize(item.size)}
-                    </td>
-                    <td className="py-1.5 px-3 w-36 text-right text-[11px] text-[var(--gd-text-secondary)] tabular-nums whitespace-nowrap">
-                      {formatDate(item.modifiedTime, locale)}
-                    </td>
-                  </tr>
-                );
-              })}
+              {rows}
             </tbody>
           </table>
         )}
       </div>
+      {result.count > 0 && (
+        <div className="flex flex-wrap shrink-0 items-center gap-2 border-t border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] px-3 py-1 text-[11px] text-[var(--gd-text-secondary)] tabular-nums">
+          <span>{t('gdrivePaginationRange', { start: result.start, end: result.end, total: result.count })}</span>
+          {reading && (
+            <button type="button" onClick={() => navigate()}
+              className="h-6 px-2 rounded-md bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold cursor-pointer">
+              {t('gdriveLiveFeedLatest')}
+            </button>
+          )}
+          {result.totalPages > 1 && (
+            <>
+              <span className="ml-auto">{t('gdrivePaginationPage', { page: result.page, totalPages: result.totalPages })}</span>
+              <button type="button" className={navClass} disabled={result.page === 1} onClick={() => navigate(result.page - 1)}>
+                {t('gdrivePaginationPrevious')}
+              </button>
+              <button type="button" className={navClass} disabled={result.page === result.totalPages} onClick={() => navigate(result.page + 1)}>
+                {t('gdrivePaginationNext')}
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

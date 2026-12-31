@@ -1,3 +1,4 @@
+const { withReadDeadline } = require('../readDeadline');
 const { parseFloodWaitSeconds } = require('../telegram/floodRetry');
 const fs = require('fs');
 const os = require('os');
@@ -240,11 +241,13 @@ class VaultService {
     if (elapsed < this.editPacingMs && this._lastEditTime > 0) {
       const waitMs = this.editPacingMs - elapsed;
       await new Promise((resolve) => {
-        const t = setTimeout(resolve, waitMs);
-        signal?.addEventListener('abort', () => {
-          clearTimeout(t);
+        const finish = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', finish);
           resolve();
-        }, { once: true });
+        };
+        const timer = setTimeout(finish, waitMs);
+        signal?.addEventListener('abort', finish, { once: true });
       });
     }
     this._lastEditTime = Date.now();
@@ -286,9 +289,13 @@ class VaultService {
 
     if (signal?.aborted) return false;
     const target = { chat_id: this.chatId, message_id: messageId };
+    const read = method => {
+      const invoke = () => this.client.invoke({ _: method, ...target });
+      return signal ? withReadDeadline(invoke, signal) : invoke();
+    };
     let message;
     try {
-      message = await this.client.invoke({ _: 'getMessage', ...target });
+      message = await read('getMessage');
     } catch (error) {
       if (isMessageNotFoundError(error)) {
         throw Object.assign(new Error('move_telegram_message_missing'), { code: 404 });
@@ -300,7 +307,7 @@ class VaultService {
       throw Object.assign(new Error('move_telegram_message_missing'), { code: 404 });
     }
     if (signal?.aborted) return false;
-    const properties = await this.client.invoke({ _: 'getMessageProperties', ...target });
+    const properties = await read('getMessageProperties');
     if (signal?.aborted) return false;
     if (properties?.can_be_edited === false) {
       throw Object.assign(new Error('move_telegram_not_editable'), { code: 403 });
@@ -319,20 +326,22 @@ class VaultService {
   }
 
   /** @param {import('@televault/core').VaultEntry} entry */
-  async _syncEntryMetadata(entry) {
+  async _syncEntryMetadata(entry, signal) {
     if (!entry || !entry.messageId || entry.messageId <= 0) return;
     const payload = encodeCaption(entry);
-    if (isDir(entry)) await this._editMessageText(entry.messageId, payload);
-    else await this._editCaption(entry.messageId, payload);
+    return isDir(entry)
+      ? this._editMessageText(entry.messageId, payload, signal)
+      : this._editCaption(entry.messageId, payload, signal);
   }
 
-  async verifyVersion(entry) {
+  async verifyVersion(entry, signal) {
     const message = await this.client.invoke({ _: 'getMessage', chat_id: this.chatId, message_id: entry.messageId });
     const remote = this.channel.entryFromMessage(message);
     if (!remote || encodeCaption(remote) !== encodeCaption(entry)) throw new Error('rename_source_changed');
     // The first message only describes the remaining parts. Verify their
     // attachment and ownership before displacing a live file or deleting IDs.
     for (const [index, part] of (entry.parts || []).entries()) {
+      signal?.throwIfAborted();
       const piece = index === 0 ? message : await this.client.invoke({
         _: 'getMessage', chat_id: this.chatId, message_id: part.messageId,
       });
@@ -355,10 +364,20 @@ class VaultService {
     }
     if (entry.path === newPath) return false;
     if (entries.some((other) => other.path === newPath)) throw new Error('rename_target_exists');
-    if (expected) await this.verifyVersion(entry);
+    if (expected?.signal) {
+      await withReadDeadline(signal => this.verifyVersion(entry, signal), expected.signal);
+      expected.signal.throwIfAborted();
+    } else if (expected) {
+      await this.verifyVersion(entry);
+    }
     if (this.db.getEntriesByPath?.(newPath).length) throw new Error('rename_target_exists');
     const updated = copyEntry(entry, { path: newPath });
-    await this._editWithRecovery(messageId, () => this._syncEntryMetadata(updated));
+    const signal = expected?.signal;
+    const edited = await this._editWithRecovery(messageId, () => this._syncEntryMetadata(updated, signal), signal);
+    if (edited === false) {
+      signal?.throwIfAborted();
+      return false;
+    }
     this.db.upsert(updated);
     this.onChange();
     return true;

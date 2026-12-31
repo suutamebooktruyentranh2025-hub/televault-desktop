@@ -2,6 +2,7 @@ import React from 'react';
 import {
   getGDriveActivityStripContainerClass,
   getScanPhaseProgress,
+  getDriveChangeWait,
   computeSyncProgressPercent,
 } from '../../../utils/gdriveWorkspaceState';
 import { summarizeQueueTelemetry } from '../../../utils/gdriveActivityView';
@@ -23,11 +24,48 @@ function getScanPhaseLabel(t, phase) {
       return t('gdriveScanPhaseSaving');
     case 'indexing':
       return t('gdriveScanPhaseIndexing');
+    case 'reconciling':
+      return t('gdriveScanPhaseReconciling');
+    case 'stopping':
+      return t('gdriveScanStopping');
+    case 'applying':
+      return t('gdriveScanPhaseApplying');
+    case 'vault-index':
+      return t('gdriveScanPhaseVaultIndex');
+    case 'comparing':
+      return t('gdriveScanPhaseComparing');
+    case 'finalizing':
+      return t('gdriveScanPhaseFinalizing');
     case 'scanning':
       return t('gdriveScanPhaseScanning');
     default:
       return t('gdriveScanPhasePreparing');
   }
+}
+
+const operationLabels = {
+  drive: 'gdriveVerifyTrash',
+  archive: 'gdriveArchiveTelegram',
+  move: 'gdriveMoveTelegram',
+};
+
+function DriveChangeActivity({ t, info, stopping }) {
+  const [now, setNow] = React.useState(Date.now);
+  React.useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const { seconds, slow, remaining } = getDriveChangeWait(info, now);
+  return (
+    <>
+      <span className="min-w-0 truncate font-semibold text-[var(--gd-text)]">
+        {t(stopping ? 'gdriveScanStopping' : operationLabels[info.operation])} · {info.fileName}
+      </span>
+      <span className={`shrink-0 tabular-nums font-semibold ${slow ? 'text-amber-600 dark:text-amber-400' : 'text-[var(--gd-primary)]'}`}>
+        {t(slow ? 'gdriveChangeSlow' : 'gdriveChangeWait', { seconds, checked: info.checked.toLocaleString(), total: info.total.toLocaleString(), remaining: remaining.toLocaleString() })}
+      </span>
+    </>
+  );
 }
 
 export function GDriveLiveActivityStrip({
@@ -57,7 +95,7 @@ export function GDriveLiveActivityStrip({
 
   if (isScanning) {
     const filesFound = (gdriveScanInfo?.filesFound || liveScannedCount || 0).toLocaleString();
-    const pct = getScanPhaseProgress(gdriveScanPhase);
+    const pct = getScanPhaseProgress(gdriveScanPhase, gdriveScanInfo);
     const currentFolder = gdriveScanInfo?.currentFolder;
 
     return (
@@ -67,17 +105,25 @@ export function GDriveLiveActivityStrip({
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
             <path className="opacity-80" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
           </svg>
-          <span className="font-semibold text-[var(--gd-text)] truncate">
-            {getScanPhaseLabel(t, gdriveScanPhase)}
-          </span>
-          {currentFolder && currentFolder !== '/' && (
-            <span className="text-[var(--gd-text-secondary)] font-mono truncate max-w-xs hidden md:inline">
-              {currentFolder}
-            </span>
+          {gdriveScanInfo?.operation && operationLabels[gdriveScanInfo.operation] ? (
+            <DriveChangeActivity t={t} info={gdriveScanInfo} stopping={gdriveScanPhase === 'stopping'} />
+          ) : (
+            <>
+              <span className="font-semibold text-[var(--gd-text)] truncate">
+                {telegramFloodWaitSec > 0 ? t('gdriveTelegramFloodBadge', { n: telegramFloodWaitSec }) : getScanPhaseLabel(t, gdriveScanPhase)}
+              </span>
+              {currentFolder && currentFolder !== '/' && (
+                <span className="text-[var(--gd-text-secondary)] font-mono truncate max-w-xs hidden md:inline">
+                  {currentFolder}
+                </span>
+              )}
+              <span className="px-2 py-0.5 rounded-full bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold tabular-nums shrink-0">
+                {gdriveScanInfo?.total > 0
+                  ? t('gdriveScanChecked', { current: gdriveScanInfo.checked.toLocaleString(), total: gdriveScanInfo.total.toLocaleString() })
+                  : t('gdriveScanFilesFoundCount', { count: filesFound })}
+              </span>
+            </>
           )}
-          <span className="px-2 py-0.5 rounded-full bg-[var(--gd-primary-light)] text-[var(--gd-primary)] font-semibold tabular-nums shrink-0">
-            {t('gdriveScanFilesFoundCount', { count: filesFound })}
-          </span>
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
@@ -104,6 +150,17 @@ export function GDriveLiveActivityStrip({
             </svg>
           </button>
         </div>
+      </div>
+    );
+  }
+
+  if (isSyncing && !activeCount && !gdriveCurrentSyncFile && !gdriveIsPaused && !telegramFloodWaitSec) {
+    return (
+      <div role="status" className={getGDriveActivityStripContainerClass(inlineHeader)}>
+        <span className="font-semibold text-[var(--gd-text)] truncate">
+          {t(gdriveSyncPhase === 'polling' ? 'gdriveCheckingChanges' : 'gdrivePreparingSync')}
+        </span>
+        <progress className="w-24 h-1.5 accent-[var(--gd-primary)]" />
       </div>
     );
   }

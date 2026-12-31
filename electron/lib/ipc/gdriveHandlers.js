@@ -131,6 +131,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
     if (!svc) return { ok: false, error: 'GDrive service not initialized' };
     await svc.waitForSyncTarget?.();
     if (svc !== ctx.getGDriveSyncService()) return { ok: false, error: 'Google Drive session changed' };
+    if (svc.scanPhase || svc._scanPending) return { ok: false, busy: true };
     const safeOpts = (opts && typeof opts === 'object') ? opts : {};
     svc.disconnect(safeOpts);
     broadcastGDriveChanged(true);
@@ -159,6 +160,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
   ipcMain.handle('gdrive:removeSubscription', async (_evt, { driveId }) => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false };
+    if (svc.scanPhase || svc._scanPending) return { ok: false, busy: true };
     svc.removeSubscription(driveId);
     broadcastGDriveChanged();
     return { ok: true };
@@ -167,6 +169,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
   ipcMain.handle('gdrive:toggleSubscription', async (_evt, { driveId, enabled }) => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false };
+    if (svc.scanPhase || svc._scanPending) return { ok: false, busy: true };
     svc.toggleSubscription(driveId, enabled);
     broadcastGDriveChanged();
     return { ok: true };
@@ -277,11 +280,11 @@ function registerGDriveHandlers(ipcMain, ctx) {
     return { ok: true, started: true };
   });
 
-  ipcMain.handle('gdrive:abortScan', () => {
+  ipcMain.handle('gdrive:abortScan', async () => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'Service not available' };
     if (typeof svc.abortScan === 'function') {
-      svc.abortScan();
+      await svc.abortScan();
     }
     broadcastGDriveChanged();
     return { ok: true };
@@ -694,6 +697,7 @@ function registerGDriveHandlers(ipcMain, ctx) {
   ipcMain.handle('gdrive:setSyncTarget', async (_evt, { chatId }) => {
     const svc = ctx.getGDriveSyncService();
     if (!svc) return { ok: false, error: 'Service not available' };
+    if (svc.scanPhase || svc._scanPending) return { ok: false, busy: true };
     try {
       const switchRes = await svc.setSyncTargetChatId(chatId == null || chatId === '' ? null : chatId);
       broadcastGDriveChanged(true);

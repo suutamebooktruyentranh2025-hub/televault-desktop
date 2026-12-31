@@ -11,15 +11,26 @@ import {
 function renderInlineText(text) {
   const segments = parseInlineBoldSegments(text);
   if (segments.length === 0) return null;
-  return segments.map((seg, i) =>
-    seg.bold ? (
-      <strong key={i} className="font-semibold text-[var(--gd-text)]">
-        {seg.text}
-      </strong>
-    ) : (
-      <span key={i}>{seg.text}</span>
-    )
-  );
+  return segments.map((seg, i) => {
+    if (seg.bold) {
+      return (
+        <strong key={i} className="font-semibold text-[var(--gd-text)]">
+          {seg.text}
+        </strong>
+      );
+    }
+    if (seg.code) {
+      return (
+        <code
+          key={i}
+          className="px-1.5 py-0.5 rounded bg-[var(--gd-surface-elevated)] border border-[var(--gd-border)] font-mono text-[11px] text-[var(--gd-text)]"
+        >
+          {seg.text}
+        </code>
+      );
+    }
+    return <span key={i}>{seg.text}</span>;
+  });
 }
 
 export function AppUpdateModal({ isOpen, onClose, updateInfo, onSkipVersion }) {

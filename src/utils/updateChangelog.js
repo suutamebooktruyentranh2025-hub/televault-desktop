@@ -31,16 +31,16 @@ export function parseChangelogEntry(item) {
 }
 
 /**
- * Split a string containing inline `**bold**` markers into typed text segments.
+ * Split a string containing inline `**bold**` and `` `code` `` markers into typed text segments.
  * @param {string} text
- * @returns {Array<{ text: string, bold: boolean }>}
+ * @returns {Array<{ text: string, bold: boolean, code?: boolean }>}
  */
 export function parseInlineBoldSegments(text) {
   const source = String(text ?? '');
   if (!source) return [];
 
   const segments = [];
-  const regex = /\*\*(.+?)\*\*/g;
+  const regex = /\*\*(.+?)\*\*|`([^`]+)`/g;
   let lastIndex = 0;
   let match;
 
@@ -48,7 +48,11 @@ export function parseInlineBoldSegments(text) {
     if (match.index > lastIndex) {
       segments.push({ text: source.slice(lastIndex, match.index), bold: false });
     }
-    segments.push({ text: match[1], bold: true });
+    if (match[1] !== undefined) {
+      segments.push({ text: match[1], bold: true });
+    } else if (match[2] !== undefined) {
+      segments.push({ text: match[2], bold: false, code: true });
+    }
     lastIndex = regex.lastIndex;
   }
 

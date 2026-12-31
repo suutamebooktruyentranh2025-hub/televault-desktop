@@ -51,6 +51,19 @@ test('parseInlineBoldSegments splits inline **bold** text without leaving raw as
   ]);
 });
 
+test('parseInlineBoldSegments parses inline `code` without leaving raw backticks', () => {
+  const segments = parseInlineBoldSegments('Tương thích `TVENC1` và giữ nguyên `.tvenc` khi **Đang khoá**.');
+  assert.deepEqual(segments, [
+    { text: 'Tương thích ', bold: false },
+    { text: 'TVENC1', bold: false, code: true },
+    { text: ' và giữ nguyên ', bold: false },
+    { text: '.tvenc', bold: false, code: true },
+    { text: ' khi ', bold: false },
+    { text: 'Đang khoá', bold: true },
+    { text: '.', bold: false },
+  ]);
+});
+
 test('computeChangelogCounts and filterChangelogItems work accurately across categories', () => {
   const items = [
     { type: 'new', text: 'A' },

@@ -211,6 +211,19 @@ function followRedirectGet(targetUrl, options = {}, redirectCount = 0) {
 }
 
 /**
+ * Đọc toàn bộ stream HTTP theo Buffer rồi mới decode UTF-8 để tránh vỡ ký tự đa byte (tiếng Việt).
+ * @param {AsyncIterable<Buffer|Uint8Array|string>} stream
+ * @returns {Promise<string>}
+ */
+async function readStreamUtf8(stream) {
+  const chunks = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
  * Kiểm tra phiên bản mới từ GitHub Releases.
  * @param {object} [opts]
  * @param {string} [opts.repo='suutamebooktruyentranh2025-hub/televault-desktop']
@@ -229,10 +242,7 @@ async function checkForUpdate(opts = {}) {
     timeout: 15000,
   });
 
-  let rawData = '';
-  for await (const chunk of res) {
-    rawData += chunk;
-  }
+  const rawData = await readStreamUtf8(res);
 
   const release = JSON.parse(rawData);
   const latestTag = release.tag_name || '';
@@ -406,6 +416,7 @@ module.exports = {
   cleanVersion,
   isNewerVersion,
   parseChangelog,
+  readStreamUtf8,
   resolveDownloadAsset,
   checkForUpdate,
   downloadUpdate,

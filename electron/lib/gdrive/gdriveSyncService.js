@@ -33,8 +33,8 @@ class GDriveSyncService {
    * @param {{
    *   db: import('../db/indexDb').ReturnType<import('../db/indexDb').openIndexDb>,
    *   vault: import('../vault/vaultService').VaultService,
-   *   onChange?: () => void,
-   *   onProgress?: (payload: { currentSyncFile: string|null, currentSyncProgress: number, speedBps: number }) => void,
+   *   onChange?: (immediate?: boolean) => void,
+   *   onProgress?: (payload: { scanPhase: string, scanInfo: object } | { currentSyncFile: string|null, currentSyncProgress: number, speedBps: number }) => void,
    *   resolveVault?: (chatId: string|null) => Promise<import('../vault/vaultService').VaultService>,
    *   getPersonalVault?: () => import('../vault/vaultService').VaultService,
    * }} opts
@@ -184,14 +184,14 @@ class GDriveSyncService {
    * back to `this.db.getAll()` (which is always empty) — return `null` to signal
    * that the vault index is unavailable/misaligned.
    */
-  _vaultEntries() {
+  _vaultEntries(options) {
     if (this._sharedDb) {
       if (!this._isVaultAlignedWithActiveDb()) return null;
-      return this.vault.db.getAll();
+      return this.vault.db.getAll(options);
     }
     const vault_db = this.vault?.db;
-    if (vault_db && typeof vault_db.getAll === 'function') return vault_db.getAll();
-    if (typeof this.db?.getAll === 'function') return this.db.getAll();
+    if (vault_db && typeof vault_db.getAll === 'function') return vault_db.getAll(options);
+    if (typeof this.db?.getAll === 'function') return this.db.getAll(options);
     return [];
   }
 
@@ -611,9 +611,10 @@ class GDriveSyncService {
   }
 
   getSnapshot() {
+    const polling = this._syncInProgress && this._pollAbortController && !this._pollAbortController.signal.aborted;
     return {
       isPaused: this.isPaused,
-      status: this.status,
+      status: this._syncInProgress && !this.isPaused ? 'syncing' : this.status,
       connected: this.auth?.isConnected?.() || false,
       email: this.auth?.email || '',
       lastSyncAt: this.lastSyncAt,
@@ -623,7 +624,7 @@ class GDriveSyncService {
       currentSyncFile: this.currentSyncFile || null,
       currentSyncProgress: this.currentSyncProgress,
       speedBps: this._currentSpeedBps || 0,
-      syncPhase: this._syncPhase || null,
+      syncPhase: polling ? 'polling' : this._syncPhase || null,
       downloadProgress: this._downloadFraction || 0,
       uploadProgress: this._uploadFraction || 0,
       activeTasks: Array.from(this._activeWorkersMap?.values?.() || []).map((t) => ({
@@ -766,12 +767,6 @@ class GDriveSyncService {
     if (!this._isVaultAlignedWithActiveDb()) {
       return { ok: false, error: 'Vault index misaligned', matchedCount: 0, totalChecked: 0 };
     }
-    const vaultEntries = this._vaultEntries();
-    if (!Array.isArray(vaultEntries) || vaultEntries.length === 0) {
-      return { ok: true, matchedCount: 0, totalChecked: 0 };
-    }
-
-    const vaultLookup = buildVaultLookupIndex(vaultEntries);
     const unlinkedNodes = typeof this.db?.gdriveCacheNodesUnlinkedFiles === 'function'
       ? this.db.gdriveCacheNodesUnlinkedFiles(100000)
       : [];
@@ -783,6 +778,12 @@ class GDriveSyncService {
       return { ok: true, matchedCount: 0, totalChecked: 0 };
     }
 
+    const vaultEntries = this._vaultEntries({ driveLookup: true });
+    if (!Array.isArray(vaultEntries) || vaultEntries.length === 0) {
+      return { ok: true, matchedCount: 0, totalChecked: 0 };
+    }
+
+    const vaultLookup = buildVaultLookupIndex(vaultEntries);
     const subs = typeof this.db?.gdriveSubscriptionsAll === 'function'
       ? this.db.gdriveSubscriptionsAll().filter((s) => s.enabled)
       : [];
@@ -943,6 +944,7 @@ class GDriveSyncService {
     try {
       const about = await this.api.getAbout();
       const latencyMs = Date.now() - start;
+      if (this.scanPhase) return { ok: true, latencyMs, email: about?.user?.emailAddress || this.auth.email || '' };
       const email = about?.user?.emailAddress || this.auth.email || '';
       const displayName = about?.user?.displayName || '';
       if (email && typeof this.db?.gdriveTokenSet === 'function') {
@@ -985,13 +987,10 @@ class GDriveSyncService {
       if (isAuthError(e)) {
         error = FRIENDLY_AUTH_ERROR_MSG;
       }
+      // Only the active scanner owns its lease and terminal state.
+      if (this.scanPhase) return { ok: false, error, rawError: rawMsg };
       this.status = 'error';
       this.lastError = error;
-      if (this.scanPhase) {
-        this.scanPhase = null;
-        this.scanInfo = null;
-        this._syncInProgress = false;
-      }
       if (typeof this._stopActiveWorkersAndClaims === 'function') {
         this._stopActiveWorkersAndClaims();
       }

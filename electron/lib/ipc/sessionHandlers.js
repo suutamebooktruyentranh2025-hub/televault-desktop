@@ -292,12 +292,14 @@ function registerSessionHandlers(ctx) {
         return mgr.ensureUploadVault(chatId, {
           queue: telegram.queue,
           onChange: () => {
+            // Scan completion publishes the full updated manifest once.
+            if (['applying', 'stopping'].includes(gdriveSyncService?.scanPhase)) return;
             if (typeof broadcastGDriveChanged === 'function') broadcastGDriveChanged();
           },
         });
       },
-      onChange: () => {
-        if (typeof broadcastGDriveChanged === 'function') broadcastGDriveChanged();
+      onChange: (immediate) => {
+        if (typeof broadcastGDriveChanged === 'function') broadcastGDriveChanged(immediate === true);
       },
       onProgress: (payload) => {
         if (typeof broadcastGDriveProgress === 'function') broadcastGDriveProgress(payload);

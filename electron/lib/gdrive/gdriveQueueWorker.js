@@ -18,7 +18,7 @@ const queueWorkerMethods = {
   },
 
   _startQueueWorker() {
-    if (this._queueWorkerRunning) return;
+    if (this._queueWorkerRunning || this.scanPhase) return;
     if (typeof this.db.gdriveSyncQueueReleaseAllRunning === 'function') {
       this.db.gdriveSyncQueueReleaseAllRunning();
     } else if (typeof this.db.gdriveSyncQueueResetStale === 'function') {

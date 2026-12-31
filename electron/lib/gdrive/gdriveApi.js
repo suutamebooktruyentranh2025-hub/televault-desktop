@@ -292,8 +292,8 @@ class GDriveApi {
    * Get file metadata by ID.
    * @param {string} fileId
    */
-  async getFile(fileId) {
-    return this._get(`${BASE}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent(FIELDS_FILE)}&supportsAllDrives=true`);
+  async getFile(fileId, { signal } = {}) {
+    return this._get(`${BASE}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent(FIELDS_FILE)}&supportsAllDrives=true`, 0, signal);
   }
 
   /**
@@ -469,11 +469,19 @@ class GDriveApi {
   /**
    * Authenticated GET request, returns parsed JSON.
    */
-  async _get(url, _retryCount = 0) {
+  async _get(url, _retryCount = 0, signal) {
+    signal?.throwIfAborted();
     if (this.rateLimiter) await this.rateLimiter.acquire();
 
+    signal?.throwIfAborted();
     const token = await this.auth.getValidToken();
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
+      const retry = delay => {
+        require('node:timers/promises').setTimeout(delay, undefined, { signal })
+          .then(() => this._get(url, _retryCount + 1, signal))
+          .then(resolve, reject);
+      };
       const parsed = new URL(url);
       const req = https.request({
         hostname: parsed.hostname,
@@ -481,8 +489,11 @@ class GDriveApi {
         method: 'GET',
         headers: { Authorization: `Bearer ${token}` },
         timeout: 15000,
+        signal,
         agent: sharedHttpsAgent,
       }, (res) => {
+        res.once('aborted', () => reject(new Error('Google Drive response interrupted')));
+        res.once('error', reject);
         const chunks = [];
         res.on('data', (c) => { chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)); });
         res.on('end', () => {
@@ -493,9 +504,7 @@ class GDriveApi {
             if (this.rateLimiter) this.rateLimiter.reportThrottle(retryAfterMs);
             if (_retryCount < 5) {
               const delay = retryAfterMs || 2000 * Math.pow(2, _retryCount);
-              setTimeout(() => {
-                this._get(url, _retryCount + 1).then(resolve, reject);
-              }, delay);
+              retry(delay);
               return;
             }
             reject(new Error(`Rate limited after ${_retryCount} retries`));
@@ -505,9 +514,7 @@ class GDriveApi {
           // Retry transient 5xx responses
           if (res.statusCode >= 500 && res.statusCode < 600 && _retryCount < 2) {
             const delay = 1000 * Math.pow(2, _retryCount);
-            setTimeout(() => {
-              this._get(url, _retryCount + 1).then(resolve, reject);
-            }, delay);
+            retry(delay);
             return;
           }
 
@@ -529,9 +536,7 @@ class GDriveApi {
               if (code === 403 && (reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded')) {
                 if (this.rateLimiter) this.rateLimiter.reportThrottle();
                 if (_retryCount < 5) {
-                  setTimeout(() => {
-                    this._get(url, _retryCount + 1).then(resolve, reject);
-                  }, 2000 * Math.pow(2, _retryCount));
+                  retry(2000 * Math.pow(2, _retryCount));
                   return;
                 }
               }
@@ -546,9 +551,7 @@ class GDriveApi {
         req.destroy();
         if (_retryCount < 2) {
           const delay = 1000 * Math.pow(2, _retryCount);
-          setTimeout(() => {
-            this._get(url, _retryCount + 1).then(resolve, reject);
-          }, delay);
+          retry(delay);
           return;
         }
         reject(new Error('Google Drive API Request Timeout'));

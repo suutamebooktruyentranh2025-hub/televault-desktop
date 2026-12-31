@@ -96,13 +96,25 @@ export function resolveLiveGDriveHeaderSlot(currentEl, doc, slotId = 'tv-gdrive-
  * Return a normalized progress percentage (0-100) for the active Google Drive scan phase.
  *
  * @param {string | null | undefined} phase
+ * @param {{ checked?: number, total?: number }} [info]
  * @returns {number}
  */
-export function getScanPhaseProgress(phase) {
-  if (phase === 'saving') return 95;
+export function getScanPhaseProgress(phase, info) {
+  const fraction = info?.total > 0 ? Math.min(1, (info.checked || 0) / info.total) : 0;
+  if (phase === 'finalizing') return 99;
+  if (phase === 'comparing') return 93;
+  if (phase === 'vault-index') return 91 + 2 * fraction;
+  if (phase === 'applying' || phase === 'stopping') return 89 + 2 * fraction;
+  if (phase === 'reconciling') return 85 + 4 * fraction;
+  if (phase === 'saving') return 83;
   if (phase === 'materializing') return 80;
   if (phase === 'fetching') return 55;
   return 30;
+}
+
+export function getDriveChangeWait(info, now) {
+  const seconds = Math.max(0, Math.floor((now - info.startedAt) / 1000));
+  return { seconds, slow: seconds >= 10, remaining: Math.max(0, info.total - info.checked) };
 }
 
 /**
@@ -124,6 +136,21 @@ export function filterLiveScanItems(items, { query = '', typeFilter = 'all' } = 
     if (q && !String(item?.name || '').toLowerCase().includes(q)) return false;
     return true;
   });
+}
+
+// The feed contains a rolling sample, not the full Drive inventory.
+export function getLiveScanPage(items, { query, typeFilter, page = 1 } = {}) {
+  const matches = filterLiveScanItems(items, { query, typeFilter });
+  const pageSize = 20;
+  const totalPages = Math.max(1, Math.ceil(matches.length / pageSize));
+  const current = Math.max(1, Math.min(page, totalPages));
+  const offset = (current - 1) * pageSize;
+  const rows = matches.slice(offset, offset + pageSize);
+  return {
+    rows, page: current, totalPages, count: matches.length,
+    start: rows.length ? offset + 1 : 0,
+    end: offset + rows.length,
+  };
 }
 
 /**

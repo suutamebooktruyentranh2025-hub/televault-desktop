@@ -9,8 +9,14 @@ import {
   resolvePreScanRepairAction,
   resolveGDriveTargetLabel,
 } from '../../utils/gdriveWorkspaceState';
-import { loadInitialGDriveState } from '../../utils/gdriveStatusLoader';
+import { loadInitialGDriveState, stopGDriveScan } from '../../utils/gdriveStatusLoader';
 import { useGDriveFolderExplorer } from './useGDriveFolderExplorer';
+
+function formatDriveError(t, error) {
+  if (error === 'drive_trash_unverified') return t('gdriveTrashUnverified');
+  if (error === 'Verification timed out') return t('gdriveVerificationTimeout');
+  return error;
+}
 
 export function useGDriveSyncState() {
   const { t } = useI18n();
@@ -30,7 +36,8 @@ export function useGDriveSyncState() {
   const [gdriveStatus, setGdriveStatus] = useState('disconnected');
   const [gdriveDisconnecting, setGdriveDisconnecting] = useState(false);
   const [gdriveIsPaused, setGdriveIsPaused] = useState(false);
-  const [gdriveLastError, setGdriveLastError] = useState(null);
+  const [rawDriveError, setGdriveLastError] = useState(null);
+  const gdriveLastError = formatDriveError(t, rawDriveError);
   const [gdrivePendingCount, setGdrivePendingCount] = useState(0);
   const [gdriveTotalCount, setGdriveTotalCount] = useState(0);
   const [gdriveSyncedCount, setGdriveSyncedCount] = useState(0);
@@ -157,12 +164,23 @@ export function useGDriveSyncState() {
   const lastSelectedRef = useRef(null);
   const lastSelectedErrorRef = useRef(null);
   const lastSelectedHistoryRef = useRef(null);
-  const prevScanPhaseRef = useRef(null);
+  // The Drive index is committed before the background validation starts.
+  const previewReady = gdriveScanPhase === 'reconciling' || gdriveScanPhase === 'applying';
+  const previewShown = useRef(false);
+  useEffect(() => {
+    if (previewReady && !previewShown.current) folderExplorer.refresh();
+    previewShown.current = previewReady;
+  }, [previewReady, folderExplorer.refresh]);
+
+  const stoppingRef = useRef(false);
   const scanActiveRef = useRef(false);
   const lastTargetsAuthKeyRef = useRef(null);
 
+  const statusRevision = useRef(0);
   const load = useCallback(async () => {
+    statusRevision.current++;
     await loadInitialGDriveState({
+      getRevision: () => statusRevision.current,
       getStatus: () => window.televault?.gdrive?.getStatus(),
       getSyncTargets: () => window.televault?.gdrive?.getSyncTargets?.(),
       onStatus: (gdStatus) => {
@@ -222,8 +240,23 @@ export function useGDriveSyncState() {
   }, [load]);
 
   useEffect(() => {
+    const applyScanProgress = (snapshot) => {
+      setGdriveScanPhase(snapshot.scanPhase || null);
+      setGdriveScanInfo(snapshot.scanInfo || null);
+      if (Array.isArray(snapshot.scanInfo?.recentItems) && snapshot.scanInfo.recentItems.length > 0) {
+        setLiveScannedItems((prev) => {
+          const incoming = snapshot.scanInfo.recentItems;
+          const seen = new Set(prev.map((x) => x.id));
+          const newEntries = incoming.filter((x) => !seen.has(x.id));
+          if (newEntries.length === 0) return prev;
+          return [...newEntries, ...prev].slice(0, 200);
+        });
+      }
+    };
+
     const unsub = window.televault?.gdrive?.onChanged((snapshot) => {
       if (snapshot) {
+        statusRevision.current++;
         setInitialLoading(false);
         setGdriveConnected(snapshot.connected);
         setGdriveEmail(snapshot.email || '');
@@ -243,17 +276,7 @@ export function useGDriveSyncState() {
         setGdriveUploadProgress(snapshot.uploadProgress || 0);
         setGdriveQueue(snapshot.syncQueue || []);
         setGdriveRecentSynced(snapshot.recentSynced || []);
-        setGdriveScanPhase(snapshot.scanPhase || null);
-        setGdriveScanInfo(snapshot.scanInfo || null);
-        if (Array.isArray(snapshot.scanInfo?.recentItems) && snapshot.scanInfo.recentItems.length > 0) {
-          setLiveScannedItems((prev) => {
-            const incoming = snapshot.scanInfo.recentItems;
-            const seen = new Set(prev.map((x) => x.id));
-            const newEntries = incoming.filter((x) => !seen.has(x.id));
-            if (newEntries.length === 0) return prev;
-            return [...newEntries, ...prev].slice(0, 200);
-          });
-        }
+        applyScanProgress(snapshot);
         setGdriveIgnoredExtensions(snapshot.ignoredExtensions || '');
         setGdriveAllowedExtensions(snapshot.allowedExtensions || '');
         setGdriveTempDir(snapshot.tempDownloadDir || '');
@@ -271,14 +294,13 @@ export function useGDriveSyncState() {
         if (currentPhase) {
           scanActiveRef.current = true;
         }
-        prevScanPhaseRef.current = currentPhase;
 
         // Detect background scan completion
-        if (scanActiveRef.current && !currentPhase) {
+        if (!stoppingRef.current && scanActiveRef.current && !currentPhase) {
           scanActiveRef.current = false;
           setScanBusy(false);
           if (snapshot.lastError) {
-            showToast(snapshot.lastError, { variant: 'error' });
+            showToast(formatDriveError(t, snapshot.lastError), { variant: 'error' });
           } else {
             showToast(t('gdriveToastScanDone'), { variant: 'success' });
           }
@@ -303,6 +325,11 @@ export function useGDriveSyncState() {
 
     const unsubProgress = window.televault?.gdrive?.onProgress?.((payload) => {
       if (!payload) return;
+      if (payload.scanPhase) {
+        scanActiveRef.current = true;
+        applyScanProgress(payload);
+        return;
+      }
       if (payload.currentSyncFile !== undefined) {
         setGdriveCurrentSyncFile(payload.currentSyncFile || null);
       }
@@ -381,6 +408,10 @@ export function useGDriveSyncState() {
         ? opts
         : undefined;
       const res = await window.televault?.gdrive?.disconnect(payload);
+      if (res?.busy) {
+        showToast(t('gdriveWaitForScan'), { variant: 'info' });
+        return res;
+      }
       if (res?.ok === false && res?.error) {
         showToast(t('gdriveToastDisconnectError', { error: res.error }), { variant: 'error' });
       } else if (!payload?.silent) {
@@ -400,11 +431,13 @@ export function useGDriveSyncState() {
   }, []);
 
   async function toggleSub(driveId, enabled) {
-    await window.televault?.gdrive?.toggleSubscription(driveId, enabled);
+    const res = await window.televault?.gdrive?.toggleSubscription(driveId, enabled);
+    if (res?.busy) showToast(t('gdriveWaitForScan'), { variant: 'info' });
   }
 
   async function removeSub(driveId) {
-    await window.televault?.gdrive?.removeSubscription(driveId);
+    const res = await window.televault?.gdrive?.removeSubscription(driveId);
+    if (res?.busy) showToast(t('gdriveWaitForScan'), { variant: 'info' });
   }
 
   async function handlePollIntervalChange(val) {
@@ -433,7 +466,7 @@ export function useGDriveSyncState() {
     try {
       const save_result = await window.televault?.gdrive?.setSyncTarget?.(chatId);
       if (!save_result?.ok) {
-        showToast(save_result?.error || t('gdriveSyncTargetSaveError'), { variant: 'error' });
+        showToast(save_result?.busy ? t('gdriveWaitForScan') : save_result?.error || t('gdriveSyncTargetSaveError'), { variant: 'error' });
         await load();
         return;
       }
@@ -614,13 +647,16 @@ export function useGDriveSyncState() {
 
   async function handleAbortScan() {
     try {
-      scanActiveRef.current = false;
-      setScanBusy(false);
-      await window.televault?.gdrive?.abortScan?.();
+      const stopped = await stopGDriveScan({
+        stopping: stoppingRef, active: scanActiveRef, setBusy: setScanBusy,
+        abort: () => window.televault?.gdrive?.abortScan?.(),
+      });
+      if (!stopped) return;
       showToast(t('gdriveToastScanStopped'), { variant: 'info' });
       await load();
-    } catch (err) {
-      console.warn('Failed to abort scan:', err);
+    } catch {
+      showToast(t('gdriveAbortError'), { variant: 'error' });
+      await load();
     }
   }
 

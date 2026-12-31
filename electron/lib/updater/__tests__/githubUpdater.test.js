@@ -209,4 +209,19 @@ test('extractReleaseNotes: extracts matching version block from RELEASE_NOTES.md
   assert.ok(!notes.includes('# Release Notes - TeleVault Desktop v0.3.3'));
 });
 
+test('readStreamUtf8: decodes multi-byte Vietnamese UTF-8 split across chunks without replacement chars', async () => {
+  const { readStreamUtf8 } = require('../githubUpdater');
+  const expected = 'Gộp thông minh chế độ Toàn bộ truyện';
+  const full = Buffer.from(expected, 'utf8');
+  const splitIdx = full.indexOf(Buffer.from('ộ', 'utf8')) + 1;
+  async function* chunked() {
+    yield full.subarray(0, splitIdx);
+    yield full.subarray(splitIdx, splitIdx + 1);
+    yield full.subarray(splitIdx + 1);
+  }
+  const decoded = await readStreamUtf8(chunked());
+  assert.equal(decoded, expected);
+  assert.equal(decoded.includes('\uFFFD'), false);
+});
+
 

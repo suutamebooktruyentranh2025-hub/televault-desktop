@@ -8,7 +8,9 @@ import {
   resolveGDriveHeaderSlot,
   resolveLiveGDriveHeaderSlot,
   getScanPhaseProgress,
+  getDriveChangeWait,
   filterLiveScanItems,
+  getLiveScanPage,
   resolvePreScanRepairAction,
   resolveGDriveSyncTargetSelector,
   resolveReusableGDriveSessions,
@@ -111,7 +113,8 @@ test('resolveLiveGDriveHeaderSlot rebinds when cached element is detached or rep
 });
 
 test('getScanPhaseProgress returns expected percentage per scan phase', () => {
-  assert.equal(getScanPhaseProgress('saving'), 95);
+  assert.ok(getScanPhaseProgress('reconciling') > getScanPhaseProgress('saving'));
+  assert.ok(getScanPhaseProgress('finalizing') > getScanPhaseProgress('reconciling'));
   assert.equal(getScanPhaseProgress('materializing'), 80);
   assert.equal(getScanPhaseProgress('fetching'), 55);
   assert.equal(getScanPhaseProgress('scanning'), 30);
@@ -323,4 +326,24 @@ test('formatGDriveTargetOptionLabel formats vault label and read-only badge with
     ),
     'Viewer (Read-only)',
   );
+});
+
+test('live scan pages filter the entire sample before slicing and clamp the last page', () => {
+  const items = Array.from({ length: 200 }, (_, id) => ({ id, name: 'Book ' + id, isFolder: id % 3 === 0 }));
+  const first = getLiveScanPage(items);
+  assert.deepEqual(first.rows, items.slice(0, 20));
+  assert.equal(first.totalPages, 10);
+  const last = getLiveScanPage(items, { typeFilter: 'folders', page: 99 });
+  assert.deepEqual([last.page, last.totalPages, last.start, last.end, last.count], [4, 4, 61, 67, 67]);
+  assert.deepEqual(last.rows.map(row => row.id), [180, 183, 186, 189, 192, 195, 198]);
+  assert.deepEqual(getLiveScanPage(items, { query: 'book 199' }).rows, [items[199]]);
+  const empty = getLiveScanPage(items, { query: 'missing', page: 5 });
+  assert.deepEqual([empty.page, empty.start, empty.end, empty.count], [1, 0, 0, 0]);
+});
+
+test('Drive changes expose elapsed time and outstanding count without reporting completion early', () => {
+  const info = { checked: 4, total: 12, startedAt: 1000 };
+  assert.deepEqual(getDriveChangeWait(info, 10999), { seconds: 9, slow: false, remaining: 8 });
+  assert.deepEqual(getDriveChangeWait(info, 11000), { seconds: 10, slow: true, remaining: 8 });
+  assert.equal(getScanPhaseProgress('stopping', info), getScanPhaseProgress('applying', info));
 });

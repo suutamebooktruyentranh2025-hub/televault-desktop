@@ -57,25 +57,26 @@ async function exclusive(vault, paths, fn) {
   }
 }
 
-async function move(vault, entry, path) {
-  const changed = await vault.renameFile(entry.messageId, path, { vaultPath: entry.path, sha256: entry.sha256 });
+async function move(vault, entry, path, signal) {
+  signal?.throwIfAborted();
+  const changed = await vault.renameFile(entry.messageId, path, { vaultPath: entry.path, sha256: entry.sha256, signal });
   if (!changed) throw new Error('archive_stale');
   return { ...entry, path };
 }
 
-async function relocate(vault, entry, path) {
+async function relocate(vault, entry, path, signal) {
   if (!valid(path)) throw new Error('archive_invalid_path');
   await exclusive(vault, [entry.path, path], async () => {
     const aliases = key => JSON.parse(vault.db.getSetting('versionPaths:' + key, '[]'));
     const history = new Set([...aliases(path), ...aliases(entry.path), entry.path]);
     history.delete(path);
-    await move(vault, entry, path);
+    await move(vault, entry, path, signal);
     vault.db.setSetting('versionPaths:' + path, JSON.stringify([...history]));
   });
 }
 
-function archiveEntry(vault, entry, source, reason) {
-  return exclusive(vault, entry.path, () => move(vault, entry, location(entry.path, source, reason)));
+function archiveEntry(vault, entry, source, reason, signal) {
+  return exclusive(vault, entry.path, () => move(vault, entry, location(entry.path, source, reason), signal));
 }
 
 function stage(path, source) {

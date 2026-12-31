@@ -274,6 +274,8 @@ function openIndexDb(dbPath) {
   db.pragma('cache_size = -64000');
   db.pragma('temp_store = MEMORY');
   createSchema(db);
+  const getManifest = db.prepare('SELECT * FROM gdrive_manifest WHERE drive_file_id = ?');
+  const getCacheNode = db.prepare('SELECT * FROM gdrive_cache_nodes WHERE id = ?');
   let lastIgnored;
   let lastAllowed;
   let shouldSync;
@@ -572,9 +574,10 @@ function openIndexDb(dbPath) {
         WHERE message_id > 0 AND path GLOB '${VERSION_PREFIX}*'`).all();
     },
 
-    getAll() {
+    getAll({ driveLookup = false } = {}) {
+      const columns = driveLookup ? 'f.message_id AS messageId, f.path, f.size, f.sha256' : 'f.*';
       const rows = db.prepare(`
-        SELECT f.* FROM files f
+        SELECT ${columns} FROM files f
         INNER JOIN (
           SELECT path, MAX(message_id) AS max_id
           FROM files
@@ -582,6 +585,7 @@ function openIndexDb(dbPath) {
           GROUP BY path
         ) latest ON f.path = latest.path AND f.message_id = latest.max_id
       `).all();
+      if (driveLookup) return rows;
       const allTagRows = db.prepare('SELECT message_id, tag FROM file_tags').all();
       /** @type {Map<number, string[]>} */
       const tagsByMessageId = new Map();
@@ -1186,7 +1190,7 @@ function openIndexDb(dbPath) {
     },
 
     gdriveManifestGet(driveFileId) {
-      const r = db.prepare('SELECT * FROM gdrive_manifest WHERE drive_file_id = ?').get(driveFileId);
+      const r = getManifest.get(driveFileId);
       if (!r) return null;
       return {
         driveFileId: r.drive_file_id, drivePath: r.drive_path, vaultPath: r.vault_path,
@@ -1451,7 +1455,7 @@ function openIndexDb(dbPath) {
     },
 
     gdriveCacheNodesGet(id) {
-      const r = db.prepare('SELECT * FROM gdrive_cache_nodes WHERE id = ?').get(id);
+      const r = getCacheNode.get(id);
       if (!r) return null;
       return {
         id: r.id,

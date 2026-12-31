@@ -122,9 +122,9 @@ function buildVaultLookupIndex(vaultEntries, isTrashFn = isInTrash) {
   const byExactPathList = new Map();
   const byNameAndSize = new Map();
 
-  for (const entry of vaultEntries || []) {
-    if (!entry?.path) continue;
-    if (typeof isTrashFn === 'function' && isTrashFn(entry.path)) continue;
+  function addEntry(entry) {
+    if (!entry?.path) return;
+    if (typeof isTrashFn === 'function' && isTrashFn(entry.path)) return;
 
     const normPath = nfcPath(entry.path);
     byExactPath.set(normPath, entry);
@@ -149,7 +149,9 @@ function buildVaultLookupIndex(vaultEntries, isTrashFn = isInTrash) {
     }
   }
 
+  for (const entry of vaultEntries || []) addEntry(entry);
   return {
+    addEntry,
     byExactPath,
     byExactPathList,
     byNameAndSize,
