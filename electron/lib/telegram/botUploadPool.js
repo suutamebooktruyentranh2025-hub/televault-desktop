@@ -100,20 +100,35 @@ class BotUploadPool {
    * @param {number|string} chatId
    */
   hasAvailableBot(chatId) {
-    if (!this.isEnabled() || this._disposed) return false;
+    return this.getAvailableBotCount(chatId) > 0;
+  }
+
+  /**
+   * Number of enabled bots that can potentially upload to `chatId`
+   * (either not booted yet, starting, or ready without cooldown/access error).
+   * @param {number|string} chatId
+   * @returns {number}
+   */
+  getAvailableBotCount(chatId) {
+    if (!this.isEnabled() || this._disposed) return 0;
     const numericId = Number(chatId);
     const hasChatId = chatId != null && chatId !== '' && Number.isFinite(numericId);
     const bots = this.store.getInternalBots().filter((b) => b.enabled !== false);
-    if (bots.length === 0) return false;
+    if (bots.length === 0) return 0;
     const now = this._now();
-    return bots.some((bot) => {
+    let count = 0;
+    for (const bot of bots) {
       const worker = this._workers.get(bot.id);
-      if (!worker) return true;
-      if (worker.status === 'error' || worker.status === 'stopped') return false;
-      if (worker.cooldownUntil > now) return false;
-      if (hasChatId && worker.inaccessibleChats.has(numericId)) return false;
-      return true;
-    });
+      if (!worker) {
+        count += 1;
+        continue;
+      }
+      if (worker.status === 'error' || worker.status === 'stopped') continue;
+      if (worker.cooldownUntil > now) continue;
+      if (hasChatId && worker.inaccessibleChats.has(numericId)) continue;
+      count += 1;
+    }
+    return count;
   }
 
   _pruneEvents(worker, now) {

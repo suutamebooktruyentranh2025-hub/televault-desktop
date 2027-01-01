@@ -759,4 +759,50 @@ describe('BotUploadPool', () => {
       await pool.dispose();
     }
   });
+
+  it('getAvailableBotCount excludes disabled, cooled-down, errored, and inaccessible bots', async () => {
+    let now = 1_000_000;
+    const store = new BotPoolStore(tmpDir);
+    store.setEnabled(true);
+    const botA = store.addBot({ token: '777777:GGGsecretToken777777777', name: 'A' });
+    const botB = store.addBot({ token: '888888:HHHsecretToken888888888', name: 'B' });
+    const botC = store.addBot({ token: '999999:IIIsecretToken999999999', name: 'C' });
+    store.toggleBot(botC.id, false);
+
+    const { factory } = makeFakeClientFactory({
+      [botA.id]: { username: 'avail_a' },
+      [botB.id]: { username: 'avail_b' },
+    });
+
+    const pool = new BotUploadPool({
+      store,
+      rootUserDataPath: tmpDir,
+      getApiCredentials: () => ({ apiId: 12345, apiHash: 'hash' }),
+      createClient: factory,
+      now: () => now,
+    });
+
+    // Before boot, both enabled bots count as available
+    assert.equal(pool.getAvailableBotCount(-1004310533766), 2);
+    await pool.syncClients();
+    assert.equal(pool.getAvailableBotCount(-1004310533766), 2);
+
+    const leaseA = await pool.acquireBot(-1004310533766);
+    leaseA.reportFlood(30);
+    leaseA.release();
+    assert.equal(pool.getAvailableBotCount(-1004310533766), 1);
+
+    const leaseB = await pool.acquireBot(-1004310533766);
+    leaseB.reportInaccessible(-1004310533766, 'CHAT_WRITE_FORBIDDEN');
+    leaseB.release();
+    assert.equal(pool.getAvailableBotCount(-1004310533766), 0);
+    assert.equal(pool.getAvailableBotCount(-1009999999999), 1);
+
+    // Advance past cooldown for botA
+    now += 60_000;
+    assert.equal(pool.getAvailableBotCount(-1004310533766), 1);
+
+    await pool.dispose();
+    assert.equal(pool.getAvailableBotCount(-1004310533766), 0);
+  });
 });

@@ -1220,64 +1220,6 @@ class VaultService {
 
       if (task) task.phase = 'uploading';
       if (needsSplit(stat.size)) {
-        if (this.botUploadPool?.isEnabled?.()) {
-          const lease = await this.botUploadPool.acquireBot(this.chatId);
-          if (lease) {
-            const botUploadStartMs = Date.now();
-            try {
-              if (task) {
-                task.metadata = {
-                  ...(task.metadata || {}),
-                  uploaderLabel: lease.uploaderLabel || null,
-                  uploaderType: 'bot',
-                };
-                this.queue.onChange?.();
-              }
-              await runMultiPartUpload({
-                client: lease.client,
-                chatId: this.chatId,
-                channel: this.channel,
-                db: this.db,
-                localPath: stagingPath,
-                destPath: destVaultPath,
-                sha256: sha,
-                size: stat.size,
-                enc: encMeta,
-                forceDisableContentTypeDetection: true,
-                report: uploadReport,
-                signal,
-                task,
-                awaitUploadComplete: (tempId, progressFn, uploadFileId, abortSignal) =>
-                  this._awaitUploadComplete(tempId, progressFn, uploadFileId, abortSignal, undefined, lease.client),
-                editCaption: async (messageId, caption) => {
-                  try {
-                    await lease.client.invoke({
-                      _: 'editMessageCaption',
-                      chat_id: this.chatId,
-                      message_id: messageId,
-                      caption: { _: 'formattedText', text: caption, entities: [] },
-                    });
-                  } catch {
-                    await this._editCaption(messageId, caption);
-                  }
-                },
-                tdId: (v) => this._tdId(v),
-                onChange: () => this.onChange(),
-              });
-              const elapsedSec = Math.max(0.05, (Date.now() - botUploadStartMs) / 1000);
-              lease.reportSuccess(stat.size, stat.size / elapsedSec);
-              return;
-            } catch (botErr) {
-              if (signal?.aborted) throw botErr;
-              const floodSec = parseFloodWaitSeconds(botErr);
-              if (floodSec != null) lease.reportFlood(floodSec);
-              else if (isBotAccessError(botErr)) lease.reportInaccessible(this.chatId, botErr?.message);
-              console.warn('[VaultService] Bot encrypted multipart upload failed, falling back:', botErr?.message || botErr);
-            } finally {
-              lease.release();
-            }
-          }
-        }
         await runMultiPartUpload({
           client: this.client,
           chatId: this.chatId,
@@ -1292,9 +1234,35 @@ class VaultService {
           report: uploadReport,
           signal,
           task,
-          awaitUploadComplete: (tempId, progressFn, uploadFileId, abortSignal) =>
-            this._awaitUploadComplete(tempId, progressFn, uploadFileId, abortSignal),
-          editCaption: (messageId, caption) => this._editCaption(messageId, caption),
+          botUploadPool: this.botUploadPool,
+          isBotAccessError,
+          getMainAccountLabel: this.getMainAccountLabel,
+          onQueueChange: () => this.queue?.onChange?.(),
+          awaitUploadComplete: (tempId, progressFn, uploadFileId, abortSignal, targetClient) =>
+            this._awaitUploadComplete(
+              tempId,
+              progressFn,
+              uploadFileId,
+              abortSignal,
+              undefined,
+              targetClient && targetClient !== this.client ? targetClient : null,
+            ),
+          editCaption: async (messageId, caption, manifestClient) => {
+            if (manifestClient && manifestClient !== this.client) {
+              try {
+                await manifestClient.invoke({
+                  _: 'editMessageCaption',
+                  chat_id: this.chatId,
+                  message_id: messageId,
+                  caption: { _: 'formattedText', text: caption, entities: [] },
+                });
+                return;
+              } catch {
+                // fallback to main client
+              }
+            }
+            await this._editCaption(messageId, caption);
+          },
           tdId: (v) => this._tdId(v),
           onChange: () => this.onChange(),
         });
@@ -1402,70 +1370,6 @@ class VaultService {
     }
 
     if (needsSplit(stat.size)) {
-      if (this.botUploadPool?.isEnabled?.()) {
-        const lease = await this.botUploadPool.acquireBot(this.chatId);
-        if (lease) {
-          const botUploadStartMs = Date.now();
-          try {
-            if (task) {
-              task.metadata = {
-                ...(task.metadata || {}),
-                uploaderLabel: lease.uploaderLabel || null,
-                uploaderType: 'bot',
-              };
-              this.queue.onChange?.();
-            }
-            await runMultiPartUpload({
-              client: lease.client,
-              chatId: this.chatId,
-              channel: this.channel,
-              db: this.db,
-              localPath,
-              destPath,
-              sha256: sha,
-              size: stat.size,
-              report,
-              signal,
-              task,
-              awaitUploadComplete: (tempId, progressFn, uploadFileId, abortSignal) =>
-                this._awaitUploadComplete(tempId, progressFn, uploadFileId, abortSignal, undefined, lease.client),
-              editCaption: async (messageId, caption) => {
-                try {
-                  await lease.client.invoke({
-                    _: 'editMessageCaption',
-                    chat_id: this.chatId,
-                    message_id: messageId,
-                    caption: { _: 'formattedText', text: caption, entities: [] },
-                  });
-                } catch {
-                  await this._editCaption(messageId, caption);
-                }
-              },
-              tdId: (v) => this._tdId(v),
-              onChange: () => this.onChange(),
-            });
-            const elapsedSec = Math.max(0.05, (Date.now() - botUploadStartMs) / 1000);
-            lease.reportSuccess(stat.size, stat.size / elapsedSec);
-            return;
-          } catch (botErr) {
-            if (signal?.aborted) throw botErr;
-            const floodSec = parseFloodWaitSeconds(botErr);
-            if (floodSec != null) lease.reportFlood(floodSec);
-            else if (isBotAccessError(botErr)) lease.reportInaccessible(this.chatId, botErr?.message);
-            console.warn('[VaultService] Bot multipart upload failed, falling back to main client:', botErr?.message || botErr);
-          } finally {
-            lease.release();
-          }
-        }
-      }
-      if (task) {
-        task.metadata = {
-          ...(task.metadata || {}),
-          uploaderLabel: this.getMainAccountLabel?.() || null,
-          uploaderType: 'account',
-        };
-        this.queue.onChange?.();
-      }
       await runMultiPartUpload({
         client: this.client,
         chatId: this.chatId,
@@ -1478,9 +1382,35 @@ class VaultService {
         report,
         signal,
         task,
-        awaitUploadComplete: (tempId, progressFn, uploadFileId, abortSignal) =>
-          this._awaitUploadComplete(tempId, progressFn, uploadFileId, abortSignal),
-        editCaption: (messageId, caption) => this._editCaption(messageId, caption),
+        botUploadPool: this.botUploadPool,
+        isBotAccessError,
+        getMainAccountLabel: this.getMainAccountLabel,
+        onQueueChange: () => this.queue?.onChange?.(),
+        awaitUploadComplete: (tempId, progressFn, uploadFileId, abortSignal, targetClient) =>
+          this._awaitUploadComplete(
+            tempId,
+            progressFn,
+            uploadFileId,
+            abortSignal,
+            undefined,
+            targetClient && targetClient !== this.client ? targetClient : null,
+          ),
+        editCaption: async (messageId, caption, manifestClient) => {
+          if (manifestClient && manifestClient !== this.client) {
+            try {
+              await manifestClient.invoke({
+                _: 'editMessageCaption',
+                chat_id: this.chatId,
+                message_id: messageId,
+                caption: { _: 'formattedText', text: caption, entities: [] },
+              });
+              return;
+            } catch {
+              // fallback to main client
+            }
+          }
+          await this._editCaption(messageId, caption);
+        },
         tdId: (v) => this._tdId(v),
         onChange: () => this.onChange(),
       });
