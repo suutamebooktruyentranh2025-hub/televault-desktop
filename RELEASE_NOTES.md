@@ -1,3 +1,25 @@
+# Release Notes - TeleVault Desktop v2.5.0
+
+**Ngày phát hành / Release Date** 2027-01-01
+
+Bổ sung kiểm tra dung lượng ổ đĩa trước khi tải, phân bổ tải lên tệp lớn (>5 GiB) qua nhiều bot kèm dự phòng theo từng phần, sắp xếp & kéo-thả thứ tự hàng đợi, cùng hướng dẫn kết nối Google Drive minh hoạ từng bước.
+
+## Tính năng chính
+
+- **Kiểm tra dung lượng ổ đĩa & giới hạn luồng theo dung lượng trống.** Tự động kiểm tra dung lượng trống khả dụng trước khi tải tệp từ Google Drive hoặc tải xuống nhiều phần (kèm vùng đệm an toàn 512 MiB), bỏ qua kèm thông báo rõ ràng khi thiếu chỗ thay vì lỗi giữa chừng, đồng thời tự điều chỉnh số luồng chia mảnh song song theo dung lượng đĩa còn lại.
+- **Phân bổ tải lên tệp lớn (>5 GiB) qua nhiều bot.** Chia mảnh và phân phối các phần của tệp dung lượng lớn đồng thời trên Multi-Bot Upload Pool để tăng tốc độ tải lên; khi một bot gặp lỗi hoặc bị giới hạn tốc độ, từng phần sẽ tự động chuyển dự phòng sang bot khác mà không cần tải lại cả tệp.
+- **Sắp xếp & kéo-thả thứ tự hàng đợi.** Hỗ trợ sắp xếp hàng đợi đồng bộ Google Drive và hàng đợi Truyền tải theo tên hoặc dung lượng, đồng thời kéo-thả trực tiếp từng tác vụ để thay đổi mức độ ưu tiên.
+
+## Cải tiến và sửa lỗi
+
+- **Hướng dẫn kết nối Google Drive minh hoạ từng bước.** Bổ sung hộp thoại hướng dẫn trực quan 5 bước kèm hình minh hoạ cho việc tạo OAuth Client ID/Secret trên Google Cloud và sửa lỗi không cuộn được biểu mẫu đăng nhập Google Drive.
+- **Khắc phục hiển thị changelog bản cập nhật.** Giải mã phản hồi GitHub Releases theo đúng chuẩn UTF-8 để tránh vỡ ký tự tiếng Việt và hỗ trợ hiển thị mã nội dòng (`inline code`) trong hộp thoại Bản cập nhật mới.
+- **Tinh chỉnh quét và đồng bộ Google Drive.** Cải thiện hiển thị trạng thái trực tiếp khi kiểm tra thay đổi / chuẩn bị đồng bộ, tăng độ ổn định của bộ nhớ đệm quét thư mục và lưu trữ phiên bản tệp.
+
+[Toàn bộ thay đổi từ v2.4.0 đến v2.5.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v2.4.0...v2.5.0)
+
+---
+
 # Release Notes - TeleVault Desktop v2.4.0
 
 **Ngày phát hành / Release Date** 2026-12-30
