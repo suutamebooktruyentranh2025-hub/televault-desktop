@@ -12,6 +12,19 @@ function IconFolderAction({ className = 'h-4 w-4 shrink-0' }) {
   );
 }
 
+function IconDragGrip({ className = 'h-4 w-4 shrink-0' }) {
+  return (
+    <svg className={className} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <circle cx="5.5" cy="3.5" r="1.25" />
+      <circle cx="10.5" cy="3.5" r="1.25" />
+      <circle cx="5.5" cy="8" r="1.25" />
+      <circle cx="10.5" cy="8" r="1.25" />
+      <circle cx="5.5" cy="12.5" r="1.25" />
+      <circle cx="10.5" cy="12.5" r="1.25" />
+    </svg>
+  );
+}
+
 export const GDriveQueueRow = memo(({
   item,
   isSelected,
@@ -25,6 +38,14 @@ export const GDriveQueueRow = memo(({
   uploaderLabel = null,
   uploaderType = null,
   density = 'comfortable',
+  canDrag = false,
+  isDragging = false,
+  dropPosition = null,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onDragEnd,
 }) => {
   const { t } = useI18n();
   const isCompact = density === 'compact';
@@ -42,9 +63,21 @@ export const GDriveQueueRow = memo(({
     ? 'bg-[var(--gd-surface-elevated)]/40'
     : '';
 
+  const dropIndicatorClass = dropPosition === 'before'
+    ? 'border-t-2 border-t-[var(--gd-primary)]'
+    : dropPosition === 'after'
+    ? 'border-b-2 border-b-[var(--gd-primary)]'
+    : '';
+
   return (
     <tr
-      className={`gd-row cursor-pointer border-b border-[var(--gd-border)] transition-colors ${rowTint}`}
+      draggable={canDrag}
+      onDragStart={canDrag ? (e) => onDragStart?.(e, item.driveFileId) : undefined}
+      onDragOver={canDrag ? (e) => onDragOver?.(e, item.driveFileId) : undefined}
+      onDragLeave={canDrag ? (e) => onDragLeave?.(e, item.driveFileId) : undefined}
+      onDrop={canDrag ? (e) => onDrop?.(e, item.driveFileId) : undefined}
+      onDragEnd={canDrag ? (e) => onDragEnd?.(e) : undefined}
+      className={`gd-row cursor-pointer border-b border-[var(--gd-border)] transition-colors ${rowTint} ${dropIndicatorClass} ${isDragging ? 'opacity-45' : ''}`}
       onMouseDown={(e) => {
         if (e.shiftKey || e.ctrlKey || e.metaKey) {
           e.preventDefault();
@@ -52,13 +85,24 @@ export const GDriveQueueRow = memo(({
       }}
       onClick={(e) => onSelectRow?.(e, item.driveFileId)}
     >
-      <td className={`w-10 px-3 ${padY} align-middle`} onClick={(e) => e.stopPropagation()}>
-        <input
-          type="checkbox"
-          className="gd-row-checkbox cursor-pointer accent-[var(--gd-primary)] align-middle"
-          checked={isSelected}
-          onChange={() => onToggle(item.driveFileId, { additive: true, range: false })}
-        />
+      <td className={`w-14 px-2 ${padY} align-middle`} onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-center gap-1">
+          <span
+            className={`inline-flex h-5 w-4 items-center justify-center rounded text-[var(--gd-text-secondary)] ${
+              canDrag ? 'cursor-grab active:cursor-grabbing opacity-60 hover:opacity-100 hover:bg-[var(--gd-hover)]' : 'opacity-20 cursor-not-allowed'
+            }`}
+            title={canDrag ? t('queueDragToReorder') : t('queueCannotDragRunning')}
+            aria-hidden="true"
+          >
+            <IconDragGrip className="h-3.5 w-3.5" />
+          </span>
+          <input
+            type="checkbox"
+            className="gd-row-checkbox cursor-pointer accent-[var(--gd-primary)] align-middle"
+            checked={isSelected}
+            onChange={() => onToggle(item.driveFileId, { additive: true, range: false })}
+          />
+        </div>
       </td>
       <td className={`px-3 ${padY} align-middle min-w-0`}>
         <div className="flex items-start gap-2.5 min-w-0">
@@ -214,5 +258,13 @@ export const GDriveQueueRow = memo(({
          prevProps.speedBps === nextProps.speedBps &&
          prevProps.uploaderLabel === nextProps.uploaderLabel &&
          prevProps.uploaderType === nextProps.uploaderType &&
-         prevProps.density === nextProps.density;
+         prevProps.density === nextProps.density &&
+         prevProps.canDrag === nextProps.canDrag &&
+         prevProps.isDragging === nextProps.isDragging &&
+         prevProps.dropPosition === nextProps.dropPosition &&
+         prevProps.onDragStart === nextProps.onDragStart &&
+         prevProps.onDragOver === nextProps.onDragOver &&
+         prevProps.onDragLeave === nextProps.onDragLeave &&
+         prevProps.onDrop === nextProps.onDrop &&
+         prevProps.onDragEnd === nextProps.onDragEnd;
 });

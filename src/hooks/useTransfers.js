@@ -106,7 +106,17 @@ export function useTransfers({ enabled = true } = {}) {
     await refresh();
   }, [refresh]);
 
+  const reorder = useCallback(async (orderedIds, kind = null) => {
+    await api?.reorderTransfers?.(orderedIds, kind);
+    await refresh();
+  }, [refresh]);
+
+  const sort = useCallback(async (field, direction, kind = null) => {
+    await api?.sortTransfers?.(field, direction, kind);
+    await refresh();
+  }, [refresh]);
+
   const activeCount = tasks.filter((t) => t.status === 'queued' || t.status === 'running').length;
 
-  return { tasks, activeCount, refresh, cancel, cancelAll, retry, pause, resume, pauseAll, resumeAll, clearFinished };
+  return { tasks, activeCount, refresh, cancel, cancelAll, retry, pause, resume, pauseAll, resumeAll, clearFinished, reorder, sort };
 }

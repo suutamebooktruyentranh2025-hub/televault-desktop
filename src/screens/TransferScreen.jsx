@@ -14,6 +14,39 @@ import { EXT_BADGE_CLASSES, getFileExtensionBadge } from '../utils/gdriveActivit
 import { getSelectionSummary, reconcileSelection, toggleSelectAll } from '../utils/gdriveSelection';
 import { getGDriveActivityStripContainerClass } from '../utils/gdriveWorkspaceState';
 import { getSubTabButtonClass } from '../utils/workspaceUi';
+import { sortQueueItems, reorderQueueIds } from '../utils/queueOrdering';
+
+function IconDragGrip({ className = 'h-3.5 w-3.5 shrink-0' }) {
+  return (
+    <svg className={className} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <circle cx="5.5" cy="3.5" r="1.25" />
+      <circle cx="10.5" cy="3.5" r="1.25" />
+      <circle cx="5.5" cy="8" r="1.25" />
+      <circle cx="10.5" cy="8" r="1.25" />
+      <circle cx="5.5" cy="12.5" r="1.25" />
+      <circle cx="10.5" cy="12.5" r="1.25" />
+    </svg>
+  );
+}
+
+function SortChevron({ active, direction }) {
+  if (!active) {
+    return (
+      <svg className="h-3.5 w-3.5 shrink-0 opacity-35" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.7} aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M5 6.5l3-3 3 3M5 9.5l3 3 3-3" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="h-3.5 w-3.5 shrink-0 text-[var(--gd-primary)]" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+      {direction === 'asc' ? (
+        <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 9.5l3.5-3.5 3.5 3.5" />
+      ) : (
+        <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 6.5l3.5 3.5 3.5-3.5" />
+      )}
+    </svg>
+  );
+}
 
 function IconFolderFilled({ className = 'h-4 w-4 shrink-0' }) {
   return (
@@ -39,6 +72,9 @@ export function TransferScreen({ isActive = true }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [sortState, setSortState] = useState({ field: null, direction: 'asc' });
+  const [draggedId, setDraggedId] = useState(null);
+  const [dropTarget, setDropTarget] = useState(null);
   const scrollRef = useRef(null);
   const [headerSlotEl, setHeaderSlotEl] = useState(() =>
     resolveLiveTransfersHeaderSlot(null),
@@ -105,12 +141,80 @@ export function TransferScreen({ isActive = true }) {
     totalSpeedBps,
   } = summary;
 
-  const currentList =
+  const baseList =
     activeTab === 'active'
       ? filteredActive
       : activeTab === 'errors'
         ? filteredFailed
         : filteredHistory;
+
+  const currentList = useMemo(() => {
+    if (activeTab === 'active' || !sortState.field) return baseList;
+    return sortQueueItems(baseList, sortState, {
+      getName: (item) => item.label,
+      getSize: (item) => Number(item.totalBytes) || 0,
+      isActive: (item) => item.status === 'running',
+    });
+  }, [activeTab, baseList, sortState]);
+
+  const handleSort = useCallback((field) => {
+    setSortState((prev) => {
+      const nextDirection = prev.field === field && prev.direction === 'asc' ? 'desc' : 'asc';
+      if (activeTab === 'active') {
+        void transfers.sort?.(field, nextDirection, directionTab);
+      }
+      return { field, direction: nextDirection };
+    });
+  }, [activeTab, directionTab, transfers]);
+
+  const handleDragStart = useCallback((e, id) => {
+    setDraggedId(id);
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(id));
+    }
+  }, []);
+
+  const handleDragOver = useCallback((e, targetId) => {
+    e.preventDefault();
+    if (!draggedId || draggedId === targetId) return;
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position = e.clientY >= rect.top + rect.height / 2 ? 'after' : 'before';
+    setDropTarget((prev) => (prev?.id === targetId && prev?.position === position ? prev : { id: targetId, position }));
+  }, [draggedId]);
+
+  const handleDragLeave = useCallback((e, targetId) => {
+    if (e.currentTarget.contains(e.relatedTarget)) return;
+    setDropTarget((prev) => (prev?.id === targetId ? null : prev));
+  }, []);
+
+  const handleDrop = useCallback((e, targetId) => {
+    e.preventDefault();
+    const sourceId = draggedId || e.dataTransfer?.getData('text/plain') || null;
+    const position = dropTarget?.id === targetId ? dropTarget.position : 'before';
+    setDraggedId(null);
+    setDropTarget(null);
+    if (!sourceId || !targetId || sourceId === targetId) return;
+
+    const waitingIds = active
+      .filter((item) => item.status === 'queued' || item.status === 'paused')
+      .map((item) => item.id);
+    const nextIds = reorderQueueIds(waitingIds, sourceId, targetId, position);
+    setSortState({ field: null, direction: 'asc' });
+    void transfers.reorder?.(nextIds, directionTab);
+  }, [draggedId, dropTarget, active, transfers, directionTab]);
+
+  const handleDragEnd = useCallback(() => {
+    setDraggedId(null);
+    setDropTarget(null);
+  }, []);
+
+  const getSortTitle = (field) => {
+    const base = field === 'size' ? t('queueSortBySize') : t('queueSortByName');
+    if (sortState.field !== field) return base;
+    return `${base} (${sortState.direction === 'asc' ? t('queueSortAsc') : t('queueSortDesc')})`;
+  };
 
   const rawTabCount =
     activeTab === 'active'
@@ -464,23 +568,55 @@ export function TransferScreen({ isActive = true }) {
               <table className="w-full min-w-[720px] table-fixed border-collapse text-sm">
                 <thead className="sticky top-0 z-10 bg-[var(--gd-surface)]">
                   <tr className="border-b border-[var(--gd-border)] text-left text-xs font-semibold text-[var(--gd-text-secondary)]">
-                    <th className="w-10 px-3 py-2" onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        className="cursor-pointer accent-[var(--gd-primary)] align-middle"
-                        checked={selectionSummary.allSelected}
-                        ref={(el) => {
-                          if (el) el.indeterminate = selectionSummary.someSelected;
-                        }}
-                        onChange={() => {
-                          setSelectedIds(toggleSelectAll(selectedIds, currentList, (item) => item.id));
-                        }}
-                        title={selectionSummary.allSelected ? t('gdriveBtnDeselect') : t('gdriveBtnSelectAll')}
-                        aria-label={t('gdriveBtnSelectAll')}
-                      />
+                    <th className="w-14 px-2 py-2 text-center" onClick={(e) => e.stopPropagation()}>
+                      <div className={`flex items-center justify-center ${activeTab === 'active' ? 'pl-5' : ''}`}>
+                        <input
+                          type="checkbox"
+                          className="cursor-pointer accent-[var(--gd-primary)] align-middle"
+                          checked={selectionSummary.allSelected}
+                          ref={(el) => {
+                            if (el) el.indeterminate = selectionSummary.someSelected;
+                          }}
+                          onChange={() => {
+                            setSelectedIds(toggleSelectAll(selectedIds, currentList, (item) => item.id));
+                          }}
+                          title={selectionSummary.allSelected ? t('gdriveBtnDeselect') : t('gdriveBtnSelectAll')}
+                          aria-label={t('gdriveBtnSelectAll')}
+                        />
+                      </div>
                     </th>
-                    <th className="px-3 py-2 min-w-0">{t('gdriveColFileName')}</th>
-                    <th className="w-28 px-3 py-2 text-right whitespace-nowrap">{t('gdriveColSize')}</th>
+                    <th
+                      className="px-3 py-2 min-w-0"
+                      aria-sort={sortState.field === 'name' ? (sortState.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort('name')}
+                        title={getSortTitle('name')}
+                        className={`inline-flex items-center gap-1 rounded px-1 -ml-1 py-0.5 hover:bg-[var(--gd-hover)] transition-colors cursor-pointer ${
+                          sortState.field === 'name' ? 'text-[var(--gd-primary)]' : 'text-[var(--gd-text-secondary)]'
+                        }`}
+                      >
+                        <span>{t('gdriveColFileName')}</span>
+                        <SortChevron active={sortState.field === 'name'} direction={sortState.direction} />
+                      </button>
+                    </th>
+                    <th
+                      className="w-28 px-3 py-2 text-right whitespace-nowrap"
+                      aria-sort={sortState.field === 'size' ? (sortState.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort('size')}
+                        title={getSortTitle('size')}
+                        className={`inline-flex items-center justify-end gap-1 rounded px-1 -mr-1 py-0.5 hover:bg-[var(--gd-hover)] transition-colors cursor-pointer ${
+                          sortState.field === 'size' ? 'text-[var(--gd-primary)]' : 'text-[var(--gd-text-secondary)]'
+                        }`}
+                      >
+                        <span>{t('gdriveColSize')}</span>
+                        <SortChevron active={sortState.field === 'size'} direction={sortState.direction} />
+                      </button>
+                    </th>
                     <th className="w-[290px] px-4 py-2 whitespace-nowrap">{t('transfersColProgress')}</th>
                     <th className="w-24 px-3 py-2 text-right whitespace-nowrap">{t('gdriveActivityColActions')}</th>
                   </tr>
@@ -495,20 +631,46 @@ export function TransferScreen({ isActive = true }) {
                     const isUpload = task.kind === 'upload';
                     const isDownload = task.kind === 'download';
                     const isSelected = selectedIds.has(task.id);
+                    const canDrag = activeTab === 'active' && (task.status === 'queued' || task.status === 'paused');
+                    const dropPosition = dropTarget?.id === task.id ? dropTarget.position : null;
+                    const dropIndicatorClass = dropPosition === 'before'
+                      ? 'border-t-2 border-t-[var(--gd-primary)]'
+                      : dropPosition === 'after'
+                        ? 'border-b-2 border-b-[var(--gd-primary)]'
+                        : '';
 
                     return (
                       <tr
                         key={task.id}
+                        draggable={canDrag}
+                        onDragStart={canDrag ? (e) => handleDragStart(e, task.id) : undefined}
+                        onDragOver={canDrag ? (e) => handleDragOver(e, task.id) : undefined}
+                        onDragLeave={canDrag ? (e) => handleDragLeave(e, task.id) : undefined}
+                        onDrop={canDrag ? (e) => handleDrop(e, task.id) : undefined}
+                        onDragEnd={canDrag ? handleDragEnd : undefined}
                         onClick={() => toggleRowSelection(task.id)}
-                        className={`gd-row border-b border-[var(--gd-border)] cursor-pointer hover:bg-[var(--gd-hover)] transition-colors ${isSelected ? 'selected' : ''}`}
+                        className={`gd-row border-b border-[var(--gd-border)] cursor-pointer hover:bg-[var(--gd-hover)] transition-colors ${isSelected ? 'selected' : ''} ${dropIndicatorClass} ${draggedId === task.id ? 'opacity-45' : ''}`}
                       >
-                        <td className="w-10 px-3 py-3 align-middle" onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            className="gd-row-checkbox cursor-pointer accent-[var(--gd-primary)] align-middle"
-                            checked={isSelected}
-                            onChange={() => toggleRowSelection(task.id)}
-                          />
+                        <td className="w-14 px-2 py-3 align-middle" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-center gap-1">
+                            {activeTab === 'active' && (
+                              <span
+                                className={`inline-flex h-5 w-4 items-center justify-center rounded text-[var(--gd-text-secondary)] ${
+                                  canDrag ? 'cursor-grab active:cursor-grabbing opacity-60 hover:opacity-100 hover:bg-[var(--gd-hover)]' : 'opacity-20 cursor-not-allowed'
+                                }`}
+                                title={canDrag ? t('queueDragToReorder') : t('queueCannotDragRunning')}
+                                aria-hidden="true"
+                              >
+                                <IconDragGrip className="h-3.5 w-3.5" />
+                              </span>
+                            )}
+                            <input
+                              type="checkbox"
+                              className="gd-row-checkbox cursor-pointer accent-[var(--gd-primary)] align-middle"
+                              checked={isSelected}
+                              onChange={() => toggleRowSelection(task.id)}
+                            />
+                          </div>
                         </td>
                         <td className="px-3 py-3 align-middle min-w-0">
                           <div className="flex items-start gap-2.5 min-w-0">

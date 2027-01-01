@@ -272,3 +272,60 @@ test('cancel works on paused tasks and cancelAll cancels all active tasks withou
   assert.equal(tPaused2.status, 'cancelled');
   assert.equal(tDone.status, 'done');
 });
+
+test('reorderWaiting changes queued execution order without disturbing running or other-kind tasks', async () => {
+  const queue = new TransferQueue({ maxConcurrent: 1, maxAttempts: 1, pacingMs: 0 });
+  const started = [];
+  let releaseFirst;
+  const firstGate = new Promise((r) => { releaseFirst = r; });
+
+  const t1 = new TransferTask({ id: 'u1', kind: 'upload', label: 'u1.bin', totalBytes: 10, run: async () => { started.push('u1'); await firstGate; } });
+  const t2 = new TransferTask({ id: 'u2', kind: 'upload', label: 'u2.bin', totalBytes: 20, run: async () => { started.push('u2'); } });
+  const d1 = new TransferTask({ id: 'd1', kind: 'download', label: 'd1.bin', totalBytes: 5, run: async () => { started.push('d1'); } });
+  const t3 = new TransferTask({ id: 'u3', kind: 'upload', label: 'u3.bin', totalBytes: 30, run: async () => { started.push('u3'); } });
+
+  const p1 = queue.add(t1);
+  const p2 = queue.add(t2);
+  const pd = queue.add(d1);
+  const p3 = queue.add(t3);
+  await new Promise((r) => setImmediate(r));
+
+  queue.reorderWaiting(['u3', 'u2'], 'upload');
+  assert.deepEqual(
+    queue.tasks.filter((t) => t.kind === 'upload').map((t) => t.id),
+    ['u1', 'u3', 'u2'],
+  );
+
+  releaseFirst();
+  await Promise.all([p1, p2, pd, p3]);
+  assert.equal(started[0], 'u1');
+  assert.ok(started.indexOf('u3') < started.indexOf('u2'), `Expected u3 before u2, got ${started.join(',')}`);
+});
+
+test('sortWaiting sorts waiting tasks by size and name and affects next executed task', async () => {
+  const queue = new TransferQueue({ maxConcurrent: 1, maxAttempts: 1, pacingMs: 0 });
+  const started = [];
+  let releaseFirst;
+  const firstGate = new Promise((r) => { releaseFirst = r; });
+
+  const t1 = new TransferTask({ id: 'u1', kind: 'upload', label: 'z-run.bin', totalBytes: 500, run: async () => { started.push('u1'); await firstGate; } });
+  const t2 = new TransferTask({ id: 'u2', kind: 'upload', label: 'file10.bin', totalBytes: 300, run: async () => { started.push('u2'); } });
+  const t3 = new TransferTask({ id: 'u3', kind: 'upload', label: 'file2.bin', totalBytes: 100, run: async () => { started.push('u3'); } });
+  const t4 = new TransferTask({ id: 'u4', kind: 'upload', label: 'alpha.bin', totalBytes: 200, run: async () => { started.push('u4'); } });
+
+  const p1 = queue.add(t1);
+  const p2 = queue.add(t2);
+  const p3 = queue.add(t3);
+  const p4 = queue.add(t4);
+  await new Promise((r) => setImmediate(r));
+
+  queue.sortWaiting({ field: 'size', direction: 'asc', kind: 'upload' });
+  assert.deepEqual(queue.tasks.map((t) => t.id), ['u1', 'u3', 'u4', 'u2']);
+
+  queue.sortWaiting({ field: 'name', direction: 'desc', kind: 'upload' });
+  assert.deepEqual(queue.tasks.map((t) => t.id), ['u1', 'u2', 'u3', 'u4']);
+
+  releaseFirst();
+  await Promise.all([p1, p2, p3, p4]);
+  assert.deepEqual(started, ['u1', 'u2', 'u3', 'u4']);
+});

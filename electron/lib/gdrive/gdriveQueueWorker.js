@@ -395,6 +395,23 @@ const queueWorkerMethods = {
     if (typeof this.onChange === 'function') this.onChange();
   },
 
+  reorderQueue(orderedIds) {
+    if (!Array.isArray(orderedIds) || orderedIds.length === 0) return;
+    if (typeof this.db.gdriveSyncQueueReorder === 'function') {
+      this.db.gdriveSyncQueueReorder(orderedIds);
+    }
+    this._downloadGate?.notifyChange();
+    if (typeof this.onChange === 'function') this.onChange(true);
+  },
+
+  sortQueue({ field = 'name', direction = 'asc' } = {}) {
+    if (typeof this.db.gdriveSyncQueueSort === 'function') {
+      this.db.gdriveSyncQueueSort({ field, direction });
+    }
+    this._downloadGate?.notifyChange();
+    if (typeof this.onChange === 'function') this.onChange(true);
+  },
+
   async retryFile(driveFileId) {
     if (this._pathMaintenance) return { ok: false, busy: true };
     const captured_generation = this._lifecycleGeneration || 0;

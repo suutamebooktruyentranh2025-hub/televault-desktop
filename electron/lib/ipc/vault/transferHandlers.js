@@ -287,6 +287,22 @@ function registerTransferHandlers(ipcMain, ctx, requireVault, guardUpload) {
     return { ok: true };
   });
 
+  ipcMain.handle('vault:reorderTransfers', (_evt, { orderedIds, kind = null } = {}) => {
+    const queue = ctx.getQueue();
+    if (!queue) return { ok: false, error: 'not_ready' };
+    queue.reorderWaiting(orderedIds, kind);
+    broadcastTransfersChanged();
+    return { ok: true };
+  });
+
+  ipcMain.handle('vault:sortTransfers', (_evt, { field, direction, kind = null } = {}) => {
+    const queue = ctx.getQueue();
+    if (!queue) return { ok: false, error: 'not_ready' };
+    queue.sortWaiting({ field, direction, kind });
+    broadcastTransfersChanged();
+    return { ok: true };
+  });
+
   ipcMain.handle('vault:cancelAllTransfers', () => {
     ctx.getQueue()?.cancelAll();
     return { ok: true };

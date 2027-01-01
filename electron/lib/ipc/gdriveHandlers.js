@@ -369,6 +369,30 @@ function registerGDriveHandlers(ipcMain, ctx) {
     return { ok: true };
   });
 
+  ipcMain.handle('gdrive:reorderQueue', async (_evt, { orderedIds } = {}) => {
+    const svc = ctx.getGDriveSyncService();
+    if (!svc) return { ok: false, error: 'Service not available' };
+    if (typeof svc.reorderQueue === 'function') {
+      svc.reorderQueue(orderedIds);
+    } else {
+      ctx.getDb()?.gdriveSyncQueueReorder?.(orderedIds);
+    }
+    broadcastGDriveChanged(true);
+    return { ok: true };
+  });
+
+  ipcMain.handle('gdrive:sortQueue', async (_evt, { field, direction } = {}) => {
+    const svc = ctx.getGDriveSyncService();
+    if (!svc) return { ok: false, error: 'Service not available' };
+    if (typeof svc.sortQueue === 'function') {
+      svc.sortQueue({ field, direction });
+    } else {
+      ctx.getDb()?.gdriveSyncQueueSort?.({ field, direction });
+    }
+    broadcastGDriveChanged(true);
+    return { ok: true };
+  });
+
   ipcMain.handle('gdrive:skipItem', async (_evt, { driveFileId }) => {
     const db = ctx.getDb();
     if (!db || !driveFileId) return { ok: false };

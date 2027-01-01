@@ -127,6 +127,91 @@ class TransferQueue {
     this.onChange();
   }
 
+  /**
+   * Reorder waiting (non-running) tasks matching `kind` (or all if null)
+   * in both `this._waiting` and `this.tasks`.
+   * @param {string[]} orderedTaskIds
+   * @param {string | null} [kind]
+   */
+  reorderWaiting(orderedTaskIds, kind = null) {
+    if (!Array.isArray(orderedTaskIds) || orderedTaskIds.length === 0) return;
+    const rank = new Map();
+    orderedTaskIds.forEach((id, idx) => {
+      if (id && !rank.has(id)) rank.set(id, idx);
+    });
+    const matchesKind = (task) => !kind || task?.kind === kind;
+
+    // 1. Reorder matching entries inside this._waiting while leaving other-kind slots intact
+    const waitingPositions = [];
+    const matchingWaiting = [];
+    for (let i = 0; i < this._waiting.length; i += 1) {
+      if (matchesKind(this._waiting[i][0])) {
+        waitingPositions.push(i);
+        matchingWaiting.push(this._waiting[i]);
+      }
+    }
+    if (matchingWaiting.length > 1) {
+      matchingWaiting.sort((a, b) => {
+        const ra = rank.has(a[0].id) ? rank.get(a[0].id) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(b[0].id) ? rank.get(b[0].id) : Number.MAX_SAFE_INTEGER;
+        return ra - rb;
+      });
+      for (let k = 0; k < waitingPositions.length; k += 1) {
+        this._waiting[waitingPositions[k]] = matchingWaiting[k];
+      }
+    }
+
+    // 2. Reorder matching non-running (queued/paused) entries inside this.tasks
+    const taskPositions = [];
+    const matchingTasks = [];
+    for (let i = 0; i < this.tasks.length; i += 1) {
+      const t = this.tasks[i];
+      if (matchesKind(t) && (t.status === 'queued' || t.status === 'paused')) {
+        taskPositions.push(i);
+        matchingTasks.push(t);
+      }
+    }
+    if (matchingTasks.length > 1) {
+      matchingTasks.sort((a, b) => {
+        const ra = rank.has(a.id) ? rank.get(a.id) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(b.id) ? rank.get(b.id) : Number.MAX_SAFE_INTEGER;
+        return ra - rb;
+      });
+      for (let k = 0; k < taskPositions.length; k += 1) {
+        this.tasks[taskPositions[k]] = matchingTasks[k];
+      }
+    }
+
+    this.onChange();
+  }
+
+  /**
+   * Sort waiting (non-running) tasks matching `kind` (or all if null) by `name` or `size`.
+   * @param {{ field?: 'name' | 'size', direction?: 'asc' | 'desc', kind?: string | null }} [opts]
+   */
+  sortWaiting({ field = 'name', direction = 'asc', kind = null } = {}) {
+    const sortField = field === 'size' ? 'size' : 'name';
+    const dir = direction === 'desc' ? -1 : 1;
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const matchesKind = (task) => !kind || task?.kind === kind;
+
+    const candidates = this.tasks.filter(
+      (t) => matchesKind(t) && (t.status === 'queued' || t.status === 'paused'),
+    );
+    if (candidates.length <= 1) return;
+
+    candidates.sort((a, b) => {
+      if (sortField === 'size') {
+        const diff = (Number(a.totalBytes) || 0) - (Number(b.totalBytes) || 0);
+        if (diff !== 0) return diff * dir;
+        return collator.compare(String(a.label || ''), String(b.label || ''));
+      }
+      return collator.compare(String(a.label || ''), String(b.label || '')) * dir;
+    });
+
+    this.reorderWaiting(candidates.map((t) => t.id), kind);
+  }
+
   startTask(task) {
     if (task.status === 'paused' || task.status === 'failed') {
       task.error = null;

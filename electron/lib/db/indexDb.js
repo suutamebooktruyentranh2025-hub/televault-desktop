@@ -166,6 +166,7 @@ function createSchema(db) {
     ['status', "TEXT DEFAULT 'queued'"],
     ['claimed_at', 'TEXT'],
     ['claimed_by', 'TEXT'],
+    ['sort_order', 'INTEGER'],
   ]) {
     try {
       db.prepare(`SELECT ${col[0]} FROM gdrive_sync_queue LIMIT 0`).get();
@@ -1272,23 +1273,27 @@ function openIndexDb(dbPath) {
     gdriveSyncQueueAdd({
       driveFileId, fileName, drivePath, vaultPath, size, modifiedTime, md5Checksum = null, retryCount = 0,
     }) {
+      const nextOrderRow = db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order FROM gdrive_sync_queue').get();
+      const nextOrder = nextOrderRow?.next_order || 1;
       db.prepare(`
         INSERT OR REPLACE INTO gdrive_sync_queue(
           drive_file_id, file_name, drive_path, vault_path, size, modified_time, md5_checksum, added_at, retry_count,
-          status, claimed_at, claimed_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, 'queued', NULL, NULL)
-      `).run(driveFileId, fileName, drivePath, vaultPath, size, modifiedTime, md5Checksum, retryCount);
+          status, claimed_at, claimed_by, sort_order
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, 'queued', NULL, NULL, ?)
+      `).run(driveFileId, fileName, drivePath, vaultPath, size, modifiedTime, md5Checksum, retryCount, nextOrder);
     },
     gdriveSyncQueueAddBatch(items) {
       if (!Array.isArray(items) || items.length === 0) return 0;
       const stmt = db.prepare(`
         INSERT OR REPLACE INTO gdrive_sync_queue(
           drive_file_id, file_name, drive_path, vault_path, size, modified_time, md5_checksum, added_at, retry_count,
-          status, claimed_at, claimed_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, 'queued', NULL, NULL)
+          status, claimed_at, claimed_by, sort_order
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, 'queued', NULL, NULL, ?)
       `);
       const errStmt = db.prepare('DELETE FROM gdrive_sync_errors WHERE drive_file_id = ?');
       const batchTx = db.transaction((rows) => {
+        const nextOrderRow = db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order FROM gdrive_sync_queue').get();
+        let nextOrder = nextOrderRow?.next_order || 1;
         let count = 0;
         for (const item of rows) {
           errStmt.run(item.driveFileId);
@@ -1300,8 +1305,10 @@ function openIndexDb(dbPath) {
             item.size,
             item.modifiedTime,
             item.md5Checksum || null,
-            item.retryCount || 0
+            item.retryCount || 0,
+            nextOrder,
           );
+          nextOrder += 1;
           count += 1;
         }
         return count;
@@ -1313,7 +1320,7 @@ function openIndexDb(dbPath) {
         const r = db.prepare(
           `SELECT * FROM gdrive_sync_queue
            WHERE status = 'queued' OR status IS NULL OR status = ''
-           ORDER BY added_at ASC LIMIT 1`,
+           ORDER BY COALESCE(sort_order, 2147483647) ASC, added_at ASC, rowid ASC LIMIT 1`,
         ).get();
         if (!r || (canClaimSize && !canClaimSize(r.size))) return null;
         const now = new Date().toISOString();
@@ -1368,7 +1375,9 @@ function openIndexDb(dbPath) {
       ).run(cutoff);
     },
     gdriveSyncQueueGetNext() {
-      const r = db.prepare('SELECT * FROM gdrive_sync_queue ORDER BY added_at ASC LIMIT 1').get();
+      const r = db.prepare(
+        'SELECT * FROM gdrive_sync_queue ORDER BY COALESCE(sort_order, 2147483647) ASC, added_at ASC, rowid ASC LIMIT 1',
+      ).get();
       if (!r) return null;
       return {
         driveFileId: r.drive_file_id,
@@ -1383,7 +1392,9 @@ function openIndexDb(dbPath) {
     },
 
     gdriveSyncQueueGetAll() {
-      return db.prepare('SELECT * FROM gdrive_sync_queue ORDER BY added_at ASC').all().map(r => ({
+      return db.prepare(
+        'SELECT * FROM gdrive_sync_queue ORDER BY COALESCE(sort_order, 2147483647) ASC, added_at ASC, rowid ASC',
+      ).all().map(r => ({
         driveFileId: r.drive_file_id,
         fileName: r.file_name,
         drivePath: r.drive_path,
@@ -1393,7 +1404,67 @@ function openIndexDb(dbPath) {
         md5Checksum: r.md5_checksum || null,
         status: r.status || 'queued',
         claimedBy: r.claimed_by || null,
+        sortOrder: r.sort_order ?? null,
       }));
+    },
+
+    gdriveSyncQueueReorder(orderedIds) {
+      if (!Array.isArray(orderedIds) || orderedIds.length === 0) return;
+      const reorderTx = db.transaction((ids) => {
+        const rows = db.prepare(
+          'SELECT drive_file_id FROM gdrive_sync_queue ORDER BY COALESCE(sort_order, 2147483647) ASC, added_at ASC, rowid ASC',
+        ).all();
+        const existing = new Set(rows.map((r) => r.drive_file_id));
+        const seen = new Set();
+        const finalOrder = [];
+        for (const id of ids) {
+          if (id && existing.has(id) && !seen.has(id)) {
+            seen.add(id);
+            finalOrder.push(id);
+          }
+        }
+        for (const r of rows) {
+          if (!seen.has(r.drive_file_id)) {
+            finalOrder.push(r.drive_file_id);
+          }
+        }
+        const updateStmt = db.prepare('UPDATE gdrive_sync_queue SET sort_order = ? WHERE drive_file_id = ?');
+        finalOrder.forEach((id, idx) => {
+          updateStmt.run(idx + 1, id);
+        });
+      });
+      reorderTx(orderedIds);
+    },
+
+    gdriveSyncQueueSort({ field = 'name', direction = 'asc' } = {}) {
+      const sortField = field === 'size' ? 'size' : 'name';
+      const dir = direction === 'desc' ? -1 : 1;
+      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+      const sortTx = db.transaction(() => {
+        const rows = db.prepare(
+          'SELECT drive_file_id, file_name, size, status FROM gdrive_sync_queue ORDER BY COALESCE(sort_order, 2147483647) ASC, added_at ASC, rowid ASC',
+        ).all();
+        const running = [];
+        const queued = [];
+        for (const row of rows) {
+          if (row.status === 'running') running.push(row);
+          else queued.push(row);
+        }
+        queued.sort((a, b) => {
+          if (sortField === 'size') {
+            const diff = (Number(a.size) || 0) - (Number(b.size) || 0);
+            if (diff !== 0) return diff * dir;
+            return collator.compare(String(a.file_name || ''), String(b.file_name || ''));
+          }
+          return collator.compare(String(a.file_name || ''), String(b.file_name || '')) * dir;
+        });
+        const updateStmt = db.prepare('UPDATE gdrive_sync_queue SET sort_order = ? WHERE drive_file_id = ?');
+        const ordered = [...running, ...queued];
+        ordered.forEach((row, idx) => {
+          updateStmt.run(idx + 1, row.drive_file_id);
+        });
+      });
+      sortTx();
     },
 
     gdriveSyncQueueRemove(driveFileId) {

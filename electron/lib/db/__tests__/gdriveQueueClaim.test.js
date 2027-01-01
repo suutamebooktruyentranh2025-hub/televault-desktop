@@ -112,3 +112,51 @@ test('vault path cleanup removes only matching GDrive rows', () => {
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('gdriveSyncQueueSort sorts queued rows by size or name while keeping running rows first', () => {
+  const { db, dir } = openTempDb();
+  const base = { drivePath: 'd', vaultPath: '/GDrive/d', modifiedTime: '2026-01-01T00:00:00.000Z' };
+  db.gdriveSyncQueueAdd({ ...base, driveFileId: 'id1', fileName: 'file10.zip', size: 300 });
+  db.gdriveSyncQueueAdd({ ...base, driveFileId: 'id2', fileName: 'file2.zip', size: 100 });
+  db.gdriveSyncQueueAdd({ ...base, driveFileId: 'id3', fileName: 'alpha.zip', size: 500 });
+  db.gdriveSyncQueueAdd({ ...base, driveFileId: 'id4', fileName: 'beta.zip', size: 200 });
+
+  // Claim id1 so it is running and must stay pinned first
+  assert.equal(db.gdriveSyncQueueClaimNext('w1').driveFileId, 'id1');
+
+  db.gdriveSyncQueueSort({ field: 'size', direction: 'asc' });
+  assert.deepEqual(db.gdriveSyncQueueGetAll().map((r) => r.driveFileId), ['id1', 'id2', 'id4', 'id3']);
+
+  db.gdriveSyncQueueSort({ field: 'size', direction: 'desc' });
+  assert.deepEqual(db.gdriveSyncQueueGetAll().map((r) => r.driveFileId), ['id1', 'id3', 'id4', 'id2']);
+
+  db.gdriveSyncQueueSort({ field: 'name', direction: 'asc' });
+  assert.deepEqual(db.gdriveSyncQueueGetAll().map((r) => r.driveFileId), ['id1', 'id3', 'id4', 'id2']);
+
+  db.gdriveSyncQueueSort({ field: 'name', direction: 'desc' });
+  assert.deepEqual(db.gdriveSyncQueueGetAll().map((r) => r.driveFileId), ['id1', 'id2', 'id4', 'id3']);
+  assert.equal(db.gdriveSyncQueueClaimNext('w2').driveFileId, 'id2');
+
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('gdriveSyncQueueReorder persists custom order and newly added rows append after it', () => {
+  const { db, dir } = openTempDb();
+  const base = { drivePath: 'd', vaultPath: '/GDrive/d', modifiedTime: '2026-01-01T00:00:00.000Z' };
+  db.gdriveSyncQueueAdd({ ...base, driveFileId: 'a', fileName: 'a.bin', size: 10 });
+  db.gdriveSyncQueueAdd({ ...base, driveFileId: 'b', fileName: 'b.bin', size: 20 });
+  db.gdriveSyncQueueAdd({ ...base, driveFileId: 'c', fileName: 'c.bin', size: 30 });
+
+  db.gdriveSyncQueueReorder(['c', 'a', 'b']);
+  assert.deepEqual(db.gdriveSyncQueueGetAll().map((r) => r.driveFileId), ['c', 'a', 'b']);
+
+  db.gdriveSyncQueueAdd({ ...base, driveFileId: 'd', fileName: 'd.bin', size: 40 });
+  assert.deepEqual(db.gdriveSyncQueueGetAll().map((r) => r.driveFileId), ['c', 'a', 'b', 'd']);
+
+  assert.equal(db.gdriveSyncQueueClaimNext('w1').driveFileId, 'c');
+  assert.equal(db.gdriveSyncQueueClaimNext('w2').driveFileId, 'a');
+
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
