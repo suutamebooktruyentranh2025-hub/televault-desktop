@@ -1,5 +1,7 @@
 const { bindDriveEntry, ownsDriveEntry } = require('./versionChanges');
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { repairQueuedPaths } = require('./pathRepair');
 const { stage, publish, pinned } = require('../vault/versionArchive');
 const { isInTrash } = require('@televault/core');
@@ -7,6 +9,7 @@ const { shouldSkipDownload, resolveConflictVaultPath } = require('./gdriveDiscov
 const { createSpeedTracker } = require('../transfer/transferMetrics');
 const { DownloadGate } = require('./downloadGate');
 const { createAbortError } = require('./gdriveFloodController');
+const { checkDiskSpaceForGDriveSync } = require('../diskSpace');
 
 function isDownloadIntegrityMismatch(err) {
   const msg = String(err?.message || err || '');
@@ -102,8 +105,42 @@ const uploaderMethods = {
         return;
       }
 
-      // Download to temp
+      // Download to temp — check available disk space BEFORE downloading any bytes
       const customTempDir = this.db.gdriveStateGet('temp_download_dir', '');
+      const defaultTempRoot = os.tmpdir?.() || '/tmp';
+      const downloadDir = (customTempDir && fs.existsSync(customTempDir))
+        ? customTempDir
+        : path.join(defaultTempRoot, 'gdrive-sync');
+      const partsDir = path.join(defaultTempRoot, 'televault');
+      const safeName = String(fileName || '').replace(/[<>:"/\\|?*\x00-\x1F]/g, '_');
+      const expectedTempPath = path.join(downloadDir, `${driveFileId}_${safeName}`);
+      const getExistingPartialBytes = () => {
+        try {
+          if (fs.existsSync(expectedTempPath)) {
+            const st = fs.statSync(expectedTempPath);
+            return st.size < (Number(size) || 0) ? st.size : 0;
+          }
+        } catch {
+          // ignore
+        }
+        return 0;
+      };
+      const assertEnoughDiskSpace = (targetSize) => {
+        if (!(Number(targetSize) > 0)) return;
+        const spaceCheck = checkDiskSpaceForGDriveSync({
+          fileSize: targetSize,
+          downloadDir,
+          partsDir,
+          existingPartialBytes: getExistingPartialBytes(),
+          getAvailableBytes: this._getAvailableDiskBytes,
+        });
+        if (!spaceCheck.ok) {
+          throw spaceCheck.error;
+        }
+      };
+
+      assertEnoughDiskSpace(size);
+
       const gate = this._downloadGate ??= new DownloadGate();
       let resultHolder = {};
       const download = () => gate.run(size, signal, async () => {
@@ -148,6 +185,7 @@ const uploaderMethods = {
         md5Checksum = freshMd5 || md5Checksum;
         if (freshSize > 0) size = freshSize;
         if (fresh.modifiedTime) modifiedTime = fresh.modifiedTime;
+        assertEnoughDiskSpace(size);
         if (workerId) {
           // Worker retries reuse this item. Pause/resume claims it from SQLite again.
           Object.assign(item, { size, md5Checksum, modifiedTime });

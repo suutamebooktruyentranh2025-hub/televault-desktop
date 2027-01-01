@@ -6,6 +6,7 @@ const {
   createPartsTempDir,
   removeTempDir,
 } = require('./partFiles');
+const { checkDiskSpaceForBytes } = require('../diskSpace');
 
 /**
  * Download a multi-part vault entry and merge shards into one local file.
@@ -44,6 +45,15 @@ async function runMultiPartDownload(ctx) {
   }
 
   const tmpRoot = createPartsTempDir('download');
+  const spaceCheck = checkDiskSpaceForBytes({
+    requiredBytes: entry.size,
+    targetDir: tmpRoot,
+    context: 'tải và ghép tệp',
+  });
+  if (!spaceCheck.ok) {
+    removeTempDir(tmpRoot);
+    throw spaceCheck.error;
+  }
   const mergedPath = path.join(tmpRoot, `merged-${entry.messageId}.bin`);
   allocateFile(mergedPath, entry.size);
 

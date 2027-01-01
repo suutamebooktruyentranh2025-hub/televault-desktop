@@ -5,6 +5,7 @@ const { inputMessageDocument, shouldDisableContentTypeDetection } = require('../
 const { parseFloodWaitSeconds } = require('../telegram/floodRetry');
 const { SPLIT_SIZE, planSplits } = require('./splitPlanner');
 const { extractPartFile, createPartsTempDir, removeTempDir } = require('./partFiles');
+const { capConcurrencyByDiskSpace } = require('../diskSpace');
 
 /** Only parallelize a single large file across multiple bots above 5 GiB. */
 const MULTI_BOT_PART_THRESHOLD_BYTES = 5 * 1024 * 1024 * 1024;
@@ -332,7 +333,12 @@ async function runMultiPartUpload(ctx) {
       if (botUploadPool?.isEnabled?.() && size > multiBotThresholdBytes) {
         const availableBots = Number(botUploadPool.getAvailableBotCount?.(chatId)) || 0;
         if (availableBots >= 2) {
-          workerCount = Math.min(availableBots, remainingCount, Math.max(1, maxPartConcurrency));
+          const desired = Math.min(availableBots, remainingCount, Math.max(1, maxPartConcurrency));
+          workerCount = capConcurrencyByDiskSpace({
+            desiredConcurrency: desired,
+            partSize: splitSize,
+            targetDir: tmpRoot,
+          });
         }
       }
 

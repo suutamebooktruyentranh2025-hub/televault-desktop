@@ -92,6 +92,17 @@ function classifyError(err) {
     return 'network';
   }
 
+  // Disk space exhaustion / preflight skip (do not retry in a loop)
+  if (
+    err?.code === 'ENOSPC' ||
+    err?.code === 'ERR_INSUFFICIENT_DISK_SPACE' ||
+    msg.includes('enospc') ||
+    msg.includes('insufficient disk space') ||
+    msg.includes('không đủ dung lượng ổ đĩa')
+  ) {
+    return 'permanent';
+  }
+
   // Permanent errors (404, 403 non-rate-limit, trashed)
   if (msg.includes('404') || msg.includes('not found') || msg.includes('trashed')) {
     return 'permanent';
