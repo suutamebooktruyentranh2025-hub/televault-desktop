@@ -206,17 +206,19 @@ export function useVault({ enabled = true, rootLabel = 'My Vault', ownedChatId, 
     };
   }, [enabled, source, folderListingCache, reloadListing, reloadMetadata]);
 
-  const goTo = useCallback((folder, targetPath = null) => {
+  const goTo = useCallback((folder, targetPath = null, targetId = null) => {
     const nextFolder = sanitizeFolderPath(folder);
-    if (nextFolder === currentFolder && browseScope === 'folders' && !targetPath) return;
+    const effectiveId = targetId ?? id;
+    const switchingId = targetId != null && String(targetId) !== String(id);
+    if (!switchingId && nextFolder === currentFolder && browseScope === 'folders' && !targetPath) return;
     listingGuard.begin(cacheKey); // Invalidate any response still in flight.
     const key = namespace + listingKey('folders', nextFolder, sortField, sortDirection);
     const trash = !shared && isTrashPath(nextFolder);
-    const target = (trash ? 'trash:' : 'files:') + id;
+    const target = (trash ? 'trash:' : 'files:') + effectiveId;
     openTrash(trash);
     setBrowseScopeState('folders', target);
     setRequest(targetPath ? { tab: target, folder: nextFolder, targetPath } : null);
-    setLoading(Boolean(targetPath) || !folderListingCache.has(key));
+    setLoading(switchingId || Boolean(targetPath) || !folderListingCache.has(key));
     setCurrentFolder(nextFolder, target);
   }, [currentFolder, sortField, sortDirection, browseScope, namespace, folderListingCache, listingGuard, cacheKey, shared, id, setBrowseScopeState, setCurrentFolder]);
 

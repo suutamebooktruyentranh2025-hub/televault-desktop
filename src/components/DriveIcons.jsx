@@ -444,3 +444,12 @@ export function IconHelp({ className = 'h-4 w-4' }) {
     </svg>
   );
 }
+
+export function IconYoutubeLogo({ className = 'h-5 w-5' }) {
+  return (
+    <svg className={className} viewBox="0 0 32 24" aria-hidden>
+      <rect width="32" height="24" rx="7" fill="#ef3037" />
+      <path d="M13 6L23 12L13 18Z" fill="white" />
+    </svg>
+  );
+}

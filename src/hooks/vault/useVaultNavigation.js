@@ -16,6 +16,7 @@ export function sectionTitle(section, t, isTrash, vaultView = 'files') {
   if (section === 'versions') return t('versionsTitle');
   if (section === 'dashboard') return t('dashboardTitle');
   if (section === 'gdrive') return t('gdriveSection');
+  if (section === 'youtube') return t('youtubeSection');
   if (section === 'transfers') return t('transfersTitle');
   if (section === 'duplicates' || (section === 'vault' && vaultView === 'duplicates')) return t('navDuplicates');
   if (section === 'settings') return t('settingsTitle');
@@ -286,13 +287,14 @@ export function useVaultNavigation({ t, vault, sharedVaults }) {
     setDraft(null);
   }, [setSubmittedSearch, setDraft]);
 
-  const openOwnedFolder = useCallback((folder, targetPath = null) => {
+  const openOwnedFolder = useCallback((folder, targetPath = null, targetChatId = null) => {
+    const targetScope = targetChatId != null ? 'vault:' + targetChatId : ownedScope;
     setSection('vault');
-    setVaultView('files');
-    setSubmittedSearch(null, ownedScope);
-    setDraft(null, ownedScope);
-    clearScope(ownedScope);
-    vault.goTo(folder, targetPath);
+    setVaultView('files', targetScope);
+    setSubmittedSearch(null, targetScope);
+    setDraft(null, targetScope);
+    clearScope(targetScope);
+    vault.goTo(folder, targetPath, targetChatId);
   }, [setSection, setVaultView, setSubmittedSearch, setDraft, clearScope, ownedScope, vault.goTo]);
 
   function submitSearch(value, foldersOnly = section === 'vault') {

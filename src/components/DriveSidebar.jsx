@@ -10,6 +10,7 @@ import {
   IconDashboard,
   IconDriveLogo,
   IconGDriveLogo,
+  IconYoutubeLogo,
   IconHome,
   IconNewFolder,
   IconSettings,
@@ -288,6 +289,12 @@ export function DriveSidebar({
               icon={<IconGDriveLogo className="h-5 w-5 shrink-0" />}
               label={t('gdriveSection')}
               onClick={() => onSectionChange('gdrive')}
+            />
+            <NavItem
+              active={section === 'youtube'}
+              icon={<IconYoutubeLogo className="h-5 w-5 shrink-0" />}
+              label={t('youtubeSection')}
+              onClick={() => onSectionChange('youtube')}
             />
             <NavItem
               active={section === 'dashboard'}

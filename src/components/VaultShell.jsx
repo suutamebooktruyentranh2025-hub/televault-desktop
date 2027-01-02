@@ -27,6 +27,7 @@ import { formatFolderSummary } from '../utils/folderSummary';
 import { formatWaitTime } from '../utils/format';
 import { appLog } from '../utils/logger';
 import { resolveUploadContext } from '../utils/sharedVaultUpload';
+import { shouldShowUploadActivityPanel } from '../utils/transferViewState';
 import { DriveSelectionBar } from './DriveSelectionBar';
 import { UpdateBadge } from './updater/UpdateBadge';
 import { AppUpdateModal } from './updater/AppUpdateModal';
@@ -35,6 +36,7 @@ import {
   IconDashboard,
   IconDuplicate,
   IconGDriveLogo,
+  IconYoutubeLogo,
   IconHome,
   IconMoveTo,
   IconRefresh,
@@ -454,6 +456,13 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
         <div id="tv-gdrive-header-slot" className="min-w-0 flex-1 flex items-center" />
       </div>
     );
+  } else if (navigation.section === 'youtube') {
+    topBarLeftContent = (
+      <div className="flex items-center gap-2.5 min-w-0">
+        <IconYoutubeLogo className="h-5 w-5 shrink-0" />
+        <h1 className="text-sm font-semibold text-[var(--gd-text)] truncate">{t('youtubeSection')}</h1>
+      </div>
+    );
   } else if (navigation.section === 'versions') {
     topBarLeftContent = (
       <div className="flex items-center gap-2.5">
@@ -736,6 +745,40 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
     navigation.setSection('vault');
   }, [activeOwnedVaultId, navigation, vault, showToast, t]);
 
+  const handleOpenVaultFolder = useCallback(async (chatId, folderPath) => {
+    const rawId = chatId != null && String(chatId).trim() !== '' ? String(chatId).trim() : null;
+    const matchShared = rawId
+      ? (sharedVaults?.vaults || []).find((v) => String(v.chatId) === rawId)
+      : null;
+
+    if (matchShared) {
+      sharedVaults.unhideVault?.(matchShared.chatId);
+      sharedVaults.openVault?.(matchShared.chatId);
+      sharedVaults.goTo?.(folderPath, null, matchShared.chatId);
+      navigation.setSection('shared-vault');
+      return;
+    }
+
+    const matchOwned = rawId ? ownedVaults.find((v) => String(v.chatId) === rawId) : null;
+    const targetOwnedId = matchOwned
+      ? matchOwned.chatId
+      : (rawId && Number.isFinite(Number(rawId)) ? Number(rawId) : null);
+
+    if (targetOwnedId != null && String(targetOwnedId) !== String(activeOwnedVaultId)) {
+      const res = await window.televault?.vault?.switchOwned?.(targetOwnedId);
+      if (!res?.ok) {
+        showToast(t('switchOwnedVaultFailed', { error: res?.error || t('unknownError') }), 'error');
+        return;
+      }
+      const nextId = res.activeChatId ?? targetOwnedId;
+      setActiveOwnedVaultId(nextId);
+      navigation.openOwnedFolder(folderPath, null, nextId);
+      return;
+    }
+
+    navigation.openOwnedFolder(folderPath);
+  }, [sharedVaults, ownedVaults, activeOwnedVaultId, navigation, showToast, t]);
+
   const handleHideSharedVault = useCallback((chatId) => {
     sharedVaults.hideVault(chatId);
     if (navigation.section === 'shared-vault' && Number(sharedVaults.activeVaultId) === Number(chatId)) {
@@ -876,6 +919,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 navigation={navigation}
                 vault={vault}
                 activeVaultChatId={ownedChatId}
+                ownedVaults={ownedVaults}
                 sharedVaults={sharedVaults}
                 sharedUploadActions={{
                   canUpload: uploadCtx.target === 'shared' && uploadCtx.canUpload,
@@ -891,6 +935,7 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
                 coverPrefetch={coverPrefetch}
                 onCancelCoverPrefetch={handleCancelCoverPrefetch}
                 onSignOut={onSignOut}
+                onOpenVaultFolder={handleOpenVaultFolder}
                 onOpenUpdateModal={(info) => {
                   setUpdateInfo(info);
                   setShowUpdateModal(true);
@@ -907,17 +952,22 @@ export function VaultShell({ accounts, activeAccountId, onSignOut, onSwitchAccou
 
       {/* Unified Bottom-Right Floating Activity Stack */}
       <div className="fixed bottom-5 right-5 md:right-6 z-40 w-[340px] sm:w-[370px] flex flex-col-reverse gap-2.5 pointer-events-none">
-        <UploadActivityPanel
-          embedded
-          folderProgress={actions.folderProgress}
-          tasks={transfers.tasks}
-          onClearFinished={() => void transfers.clearFinished()}
-          onCancel={(id) => void transfers.cancel(id)}
-          onRetry={(id) => void transfers.retry(id)}
-          onResume={(id) => void transfers.resume(id)}
-          onPauseAll={() => void transfers.pauseAll()}
-          onResumeAll={() => void transfers.resumeAll()}
-        />
+        {shouldShowUploadActivityPanel({
+          section: navigation.section,
+          folderProgress: actions.folderProgress,
+        }) && (
+          <UploadActivityPanel
+            embedded
+            folderProgress={actions.folderProgress}
+            tasks={transfers.tasks}
+            onClearFinished={() => void transfers.clearFinished()}
+            onCancel={(id) => void transfers.cancel(id)}
+            onRetry={(id) => void transfers.retry(id)}
+            onResume={(id) => void transfers.resume(id)}
+            onPauseAll={() => void transfers.pauseAll()}
+            onResumeAll={() => void transfers.resumeAll()}
+          />
+        )}
 
         {actions.moveProgress && (
           <div className="w-full pointer-events-auto bg-[var(--gd-surface)] rounded-2xl shadow-xl border border-[var(--gd-border)] text-[var(--gd-text)] overflow-hidden flex flex-col">

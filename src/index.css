@@ -1245,6 +1245,16 @@ body,
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
+@keyframes tv-indeterminate-bar {
+  0% { transform: translateX(-110%); width: 42%; }
+  50% { transform: translateX(90%); width: 48%; }
+  100% { transform: translateX(260%); width: 42%; }
+}
+
+.tv-indeterminate-bar {
+  animation: tv-indeterminate-bar 1.35s ease-in-out infinite;
+}
+
 .gd-dialog {
   width: min(420px, calc(100vw - 48px));
   border-radius: 12px;

@@ -23,6 +23,13 @@ const { readVaultIgnoredFormats } = require('../gdrive/sharedGDriveStore');
 const { registerGDriveHandlers } = require('./gdriveHandlers');
 const { registerUpdateHandlers } = require('./updateHandlers');
 const { CoverCacheService } = require('../cover/coverCacheService');
+const { registerYoutubeHandlers, createSessionEmitter } = require('./youtubeHandlers');
+const { openStore: openYoutubeStore } = require('../youtube/store');
+const { resolveTools: resolveYoutubeTools, probeTools: probeYoutubeTools } = require('../youtube/tools');
+const { createEngine: createYoutubeEngine } = require('../youtube/engine');
+const { createVaultAdapter: createYoutubeVaultAdapter } = require('../youtube/vaultAdapter');
+const { createYoutubeService } = require('../youtube/service');
+const crypto = require('crypto');
 
 /** @typedef {'booting'|'supabaseAuth'|'telegramApiSetup'|'telegramBooting'|'auth'|'syncing'|'ready'} SessionPhase */
 
@@ -188,6 +195,8 @@ function registerSessionHandlers(ctx) {
 
   let syncService = null;
   let gdriveSyncService = null;
+  let youtubeService = null;
+  let youtubeSessionId = null;
   let lifecycleChain = Promise.resolve();
 
   function runLifecycle(fn) {
@@ -196,7 +205,74 @@ function registerSessionHandlers(ctx) {
     return next;
   }
 
+  async function resolveVaultForYoutube(chatId) {
+    if (chatId == null || chatId === '') return telegram.vault || null;
+    const targetNum = Number(chatId);
+    if (!Number.isFinite(targetNum)) return null;
+    if (telegram.chatId != null && targetNum === Number(telegram.chatId)) {
+      return telegram.vault || null;
+    }
+    const owned = typeof telegram.listOwnedVaults === 'function' ? telegram.listOwnedVaults() : [];
+    const matchingOwned = Array.isArray(owned) ? owned.find((v) => Number(v.chatId) === targetNum) : null;
+    if (matchingOwned && Number(telegram.getActiveVaultChatId?.()) === targetNum) {
+      return telegram.getActiveVault?.() || telegram.vault || null;
+    }
+    const mgr = telegram.sharedVaults;
+    if (!mgr || !telegram.queue) return null;
+    try {
+      return await mgr.ensureUploadVault(targetNum, {
+        queue: telegram.queue,
+        onChange: () => {
+          broadcastVaultChanged();
+        },
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  function createYoutubeServiceForActiveAccount() {
+    const sid = crypto.randomBytes(12).toString('hex');
+    const accountDir = getActiveUserDataPath();
+    const store = openYoutubeStore(accountDir);
+    const tools = resolveYoutubeTools({
+      packaged: Boolean(app?.isPackaged),
+      resourcesPath: process.resourcesPath,
+    });
+    const engine = createYoutubeEngine({
+      tools,
+      root: path.join(accountDir, 'youtube-staging'),
+    });
+    const adapter = createYoutubeVaultAdapter({
+      resolveVault: resolveVaultForYoutube,
+      guardUpload,
+      getTvencKeyService: () => tvencKeyService,
+    });
+    youtubeSessionId = sid;
+    const svc = createYoutubeService({
+      store,
+      engine,
+      adapter,
+      sessionId: sid,
+      emit: createSessionEmitter({
+        sessionId: sid,
+        getSessionId: () => youtubeSessionId,
+        broadcast: safeBroadcast,
+      }),
+      probeTools: () => probeYoutubeTools(tools),
+    });
+    return svc;
+  }
+
   async function stopBackgroundServices({ keepGDriveIfDb = false } = {}) {
+    if (youtubeService) {
+      const ysvc = youtubeService;
+      youtubeService = null;
+      youtubeSessionId = null;
+      await ysvc.dispose().catch((err) => console.warn('[YoutubeService dispose failed]', err?.message || err));
+    } else {
+      youtubeSessionId = null;
+    }
     if (syncService) {
       const svc = syncService;
       syncService = null;
@@ -213,6 +289,17 @@ function registerSessionHandlers(ctx) {
   }
 
   async function ensureBackgroundServicesStarted() {
+    if (telegram.db && telegram.vault && !youtubeService) {
+      try {
+        const ysvc = createYoutubeServiceForActiveAccount();
+        youtubeService = ysvc;
+        void ysvc.init().catch((err) => console.error('[YoutubeService init failed]', err?.message || err));
+      } catch (err) {
+        youtubeService = null;
+        youtubeSessionId = null;
+        console.error('[YoutubeService create failed]', err?.message || err);
+      }
+    }
     if (telegram.db && telegram.vault && !syncService) {
       const svc = new SyncService({
         db: telegram.db,
@@ -496,6 +583,12 @@ function registerSessionHandlers(ctx) {
     getAppVersion: () => require('electron').app.getVersion(),
   });
   registerUpdateHandlers(ipcMain);
+  registerYoutubeHandlers({
+    ipcMain,
+    getService: () => youtubeService,
+    getSessionId: () => youtubeSessionId,
+    broadcast: safeBroadcast,
+  });
   registerUploadBoostHandlers(ipcMain, {
     accountRotationManager,
     healthMonitor: uploadHealthMonitor,

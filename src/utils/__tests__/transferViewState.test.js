@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sortTransferTasks, summarizeTransferTasks } from '../transferViewState.js';
+import {
+  TRANSFER_MONITOR_SECTIONS,
+  shouldShowUploadActivityPanel,
+  sortTransferTasks,
+  summarizeTransferTasks,
+} from '../transferViewState.js';
 
 test('sortTransferTasks filters cancelled tasks and orders by status priority', () => {
   const sorted = sortTransferTasks([
@@ -50,4 +55,26 @@ test('summarizeTransferTasks computes splits, search/kind filter, separated spee
   assert.deepEqual(uploadsOnly.filteredActive.map((t) => t.id), ['1', '3']);
   assert.deepEqual(uploadsOnly.filteredFailed.map((t) => t.id), ['4']);
   assert.deepEqual(uploadsOnly.filteredHistory.map((t) => t.id), []);
+});
+
+test('TRANSFER_MONITOR_SECTIONS lists dedicated transfer/pipeline monitoring sections', () => {
+  assert.deepEqual(TRANSFER_MONITOR_SECTIONS, ['transfers', 'youtube', 'gdrive']);
+});
+
+test('shouldShowUploadActivityPanel hides popup on monitoring tabs unless folderProgress is active', () => {
+  for (const section of ['transfers', 'youtube', 'gdrive']) {
+    assert.equal(shouldShowUploadActivityPanel({ section }), false);
+    assert.equal(shouldShowUploadActivityPanel({ section, folderProgress: null }), false);
+    assert.equal(
+      shouldShowUploadActivityPanel({
+        section,
+        folderProgress: { current: 1, total: 3, name: 'doc.pdf' },
+      }),
+      true,
+    );
+  }
+
+  for (const section of ['vault', 'shared-vault', 'dashboard', 'versions', 'duplicates', 'settings', undefined, 'other']) {
+    assert.equal(shouldShowUploadActivityPanel({ section }), true);
+  }
 });

@@ -4,6 +4,7 @@ import { BrowserScreen } from '../BrowserScreen';
 import { SearchResultsBody } from '../SearchResultsBody';
 import { SettingsScreen } from '../../screens/SettingsScreen';
 import { GDriveSyncScreen } from '../../screens/GDriveSyncScreen';
+import { YoutubeScreen } from '../../screens/youtube';
 import { TransferScreen } from '../../screens/TransferScreen';
 import { DashboardScreen } from '../../screens/DashboardScreen';
 import { VersionsScreen } from '../../screens/VersionsScreen';
@@ -21,6 +22,7 @@ export function VaultContentArea({
   navigation,
   vault,
   activeVaultChatId = 'personal',
+  ownedVaults = [],
   sharedVaults,
   sharedUploadActions,
   selection,
@@ -31,6 +33,7 @@ export function VaultContentArea({
   coverPrefetch = null,
   onCancelCoverPrefetch = null,
   onSignOut,
+  onOpenVaultFolder = null,
   onOpenUpdateModal,
   t,
   showToast,
@@ -733,6 +736,25 @@ export function VaultContentArea({
           }
         >
           <GDriveSyncScreen isActive={section === 'gdrive'} />
+        </div>
+      )}
+
+      {/* 5b. YouTube Sync */}
+      {visitedSections.has('youtube') && (
+        <div
+          className={
+            section === 'youtube'
+              ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
+              : 'hidden'
+          }
+        >
+          <YoutubeScreen
+            isActive={section === 'youtube'}
+            activeAccountId={activeAccount?.id || null}
+            ownedVaults={ownedVaults}
+            sharedVaults={sharedVaults?.vaults || []}
+            onOpenVaultFolder={onOpenVaultFolder}
+          />
         </div>
       )}
 

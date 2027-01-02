@@ -311,6 +311,16 @@ contextBridge.exposeInMainWorld('televault', {
       return () => ipcRenderer.removeListener('gdrive:progress', listener);
     },
   },
+  youtube: {
+    getSnapshot: () => ipcRenderer.invoke('youtube:snapshot'),
+    send: (command) => ipcRenderer.invoke('youtube:command', command),
+    openDownloadFolder: (jobId) => ipcRenderer.invoke('youtube:openDownloadFolder', { jobId }),
+    onChanged: (callback) => {
+      const listener = (_evt, snapshot) => callback(snapshot);
+      ipcRenderer.on('youtube:changed', listener);
+      return () => ipcRenderer.removeListener('youtube:changed', listener);
+    },
+  },
   window: {
     onNavigate: (callback) => {
       const listener = (_event, direction) => callback(direction);

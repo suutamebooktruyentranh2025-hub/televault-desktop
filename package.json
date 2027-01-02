@@ -22,11 +22,12 @@
     "electron:dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
     "prepare-native:mac": "node scripts/prepare-native.js darwin",
     "prepare-native:win": "node scripts/prepare-native.js win32",
+    "prepare:youtube": "node scripts/prepare-youtube.js",
     "generate-icons": "node scripts/generate-icons.js",
     "electron:build": "vite build && electron-builder --publish never",
-    "electron:build:mac": "npm run prepare-native:mac && vite build && COPYFILE_DISABLE=1 electron-builder --mac --publish never",
-    "electron:build:win": "npm run prepare-native:win && vite build && electron-builder --win --publish never",
-    "electron:build:all": "npm run prepare-native:mac && vite build && COPYFILE_DISABLE=1 electron-builder --mac --publish never && npm run prepare-native:win && electron-builder --win --publish never"
+    "electron:build:mac": "npm run prepare-native:mac && npm run prepare:youtube && vite build && COPYFILE_DISABLE=1 electron-builder --mac --publish never",
+    "electron:build:win": "npm run prepare-native:win && npm run prepare:youtube -- win32 x64 && vite build && electron-builder --win --publish never",
+    "electron:build:all": "npm run prepare-native:mac && npm run prepare:youtube && vite build && COPYFILE_DISABLE=1 electron-builder --mac --publish never && npm run prepare-native:win && npm run prepare:youtube -- win32 x64 && electron-builder --win --publish never"
   },
   "build": {
     "appId": "com.televault.desktop",
@@ -72,6 +73,15 @@
       "node_modules/@prebuilt-tdlib/**/*",
       "node_modules/tdl/**/*",
       "node_modules/better-sqlite3/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "build/youtube-tools/${os}-${arch}",
+        "to": "youtube",
+        "filter": [
+          "**/*"
+        ]
+      }
     ]
   },
   "optionalDependencies": {

@@ -1,5 +1,21 @@
 const STATUS_ORDER = { running: 0, queued: 1, paused: 2, failed: 3, done: 4 };
 
+export const TRANSFER_MONITOR_SECTIONS = Object.freeze(['transfers', 'youtube', 'gdrive']);
+const TRANSFER_MONITOR_SECTION_SET = new Set(TRANSFER_MONITOR_SECTIONS);
+
+/**
+ * Determine whether the floating UploadActivityPanel should be shown for the active section.
+ * Hidden on sections that already provide dedicated transfer/pipeline monitoring unless an
+ * active Vault folder download banner (folderProgress) is in progress.
+ *
+ * @param {{ section?: string | null, folderProgress?: object | null }} [options]
+ * @returns {boolean}
+ */
+export function shouldShowUploadActivityPanel({ section, folderProgress = null } = {}) {
+  if (folderProgress) return true;
+  return !TRANSFER_MONITOR_SECTION_SET.has(section);
+}
+
 /**
  * Filter out cancelled tasks and sort by status priority.
  *

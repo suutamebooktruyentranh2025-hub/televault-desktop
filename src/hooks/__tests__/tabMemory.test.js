@@ -127,6 +127,26 @@ test('a functional update initializes an unopened tab without changing the activ
   renderToStaticMarkup(createElement(Scenario));
 });
 
+test('openOwnedFolder with targetChatId navigates the target vault without overwriting the previous vault folder', () => {
+  runSteps([
+    (vault) => vault.goTo('/CurrentVaultFolder/'),
+    (vault, nav, switchOwned) => {
+      switchOwned(3);
+      nav.openOwnedFolder('/YouTube/Target/', null, 3);
+    },
+    (vault, nav, switchOwned) => {
+      assert.equal(vault.ownedChatId, 3);
+      assert.equal(vault.currentFolder, '/YouTube/Target/');
+      assert.equal(nav.section, 'vault');
+      switchOwned(1);
+    },
+    (vault) => {
+      assert.equal(vault.ownedChatId, 1);
+      assert.equal(vault.currentFolder, '/CurrentVaultFolder/');
+    },
+  ]);
+});
+
 test('an unopened tab uses the latest initializer while existing tabs keep their values', () => {
   function Scenario() {
     const [step, advance] = useState(0);
