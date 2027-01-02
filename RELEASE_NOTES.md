@@ -1,4 +1,4 @@
-# Release Notes - TeleVault Desktop v2.6.0
+# Release Notes - TeleVault Desktop v2.6.1
 
 **Ngày phát hành / Release Date** 2027-01-02
 
@@ -18,7 +18,7 @@ Làm mới toàn diện không gian Đồng bộ YouTube với giao diện đồ
 - **Khắc phục lỗi React tái sử dụng bảng.** Gắn `key` riêng biệt cho từng tab **Hàng đợi**, **Lỗi** và **Lịch sử** để chuyển tab luôn hiển thị đúng nội dung và đặt lại vị trí cuộn.
 - **Tự kiểm tra lại công cụ & dọn lỗi cũ.** Tự động kiểm tra lại `yt-dlp`/`ffmpeg` khi khởi động bị timeout và ẩn báo lỗi thừa cho video đã được tải lại thành công.
 
-[Toàn bộ thay đổi từ v2.5.0 đến v2.6.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v2.5.0...v2.6.0)
+[Toàn bộ thay đổi từ v2.5.0 đến v2.6.1](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v2.5.0...v2.6.1)
 
 ---
 

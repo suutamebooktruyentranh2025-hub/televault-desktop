@@ -62,22 +62,21 @@ describe('youtube/tools', () => {
       const ffmpeg = path.join(dir, 'ffmpeg');
       fs.writeFileSync(downloader, '#!/bin/sh\necho 2026.12.01\n');
       fs.writeFileSync(ffmpeg, '#!/bin/sh\necho ffmpeg version 7.1\n');
-      fs.chmodSync(downloader, 0o644);
-      fs.chmodSync(ffmpeg, 0o644);
 
       if (process.platform !== 'win32') {
+        fs.chmodSync(downloader, 0o644);
+        fs.chmodSync(ffmpeg, 0o644);
         const resNoExec = await probeTools({ downloader, ffmpeg }, { platform: 'darwin' });
         assert.equal(resNoExec.ok, false);
         assert.equal(resNoExec.errorCode, 'TOOLS_NOT_EXECUTABLE');
+        fs.chmodSync(downloader, 0o755);
+        fs.chmodSync(ffmpeg, 0o755);
       }
-
-      fs.chmodSync(downloader, 0o755);
-      fs.chmodSync(ffmpeg, 0o755);
 
       const resMismatch = await probeTools(
         { downloader, ffmpeg },
         {
-          platform: 'darwin',
+          platform: process.platform,
           expectedVersions: { downloader: '2026.12.01', ffmpeg: '7.1' },
           spawn: fakeSpawn((cmd) => ({
             stdout: cmd === downloader ? '2025.01.01\n' : 'ffmpeg version 7.1\n',
@@ -90,7 +89,7 @@ describe('youtube/tools', () => {
       const resTimeout = await probeTools(
         { downloader, ffmpeg },
         {
-          platform: 'darwin',
+          platform: process.platform,
           timeoutMs: 25,
           spawn: fakeSpawn(() => ({ hang: true })),
         },
@@ -101,7 +100,7 @@ describe('youtube/tools', () => {
       const resOk = await probeTools(
         { downloader, ffmpeg },
         {
-          platform: 'darwin',
+          platform: process.platform,
           expectedVersions: { downloader: '2026.12.01', ffmpeg: '7.1' },
           spawn: fakeSpawn((cmd) => ({
             stdout: cmd === downloader ? '2026.12.01\n' : 'ffmpeg version 7.1 copyright\n',
@@ -124,10 +123,12 @@ describe('youtube/tools', () => {
       const goodHash = crypto.createHash('sha256').update(content).digest('hex');
       const binPath = path.join(dir, 'yt-dlp');
       fs.writeFileSync(binPath, content);
-      fs.chmodSync(binPath, 0o755);
+      if (process.platform !== 'win32') {
+        fs.chmodSync(binPath, 0o755);
+      }
 
       assert.throws(
-        () => verifyBinaryFile(binPath, { sha256: '0'.repeat(64), version: '2026.12.01' }, { platform: 'darwin', versionOutput: '2026.12.01' }),
+        () => verifyBinaryFile(binPath, { sha256: '0'.repeat(64), version: '2026.12.01' }, { platform: process.platform, versionOutput: '2026.12.01' }),
         /CHECKSUM_MISMATCH/,
       );
 
@@ -141,7 +142,7 @@ describe('youtube/tools', () => {
       }
 
       assert.throws(
-        () => verifyBinaryFile(binPath, { sha256: goodHash, version: '2026.12.01' }, { platform: 'darwin', versionOutput: '2025.01.01' }),
+        () => verifyBinaryFile(binPath, { sha256: goodHash, version: '2026.12.01' }, { platform: process.platform, versionOutput: '2025.01.01' }),
         /VERSION_MISMATCH/,
       );
 
@@ -162,7 +163,7 @@ describe('youtube/tools', () => {
       const ok = verifyBinaryFile(
         binPath,
         { sha256: goodHash, version: '2026.12.01' },
-        { platform: 'darwin', versionOutput: '2026.12.01\n' },
+        { platform: process.platform, versionOutput: '2026.12.01\n' },
       );
       assert.equal(ok.sha256, goodHash);
     } finally {
