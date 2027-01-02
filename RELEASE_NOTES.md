@@ -1,3 +1,27 @@
+# Release Notes - TeleVault Desktop v2.6.0
+
+**Ngày phát hành / Release Date** 2027-01-02
+
+Làm mới toàn diện không gian Đồng bộ YouTube với giao diện đồng nhất Google Drive, pipeline tải/upload đa bước qua Multi-Bot Pool, tính năng **Tự động thêm vào hàng đợi** (cả copy liên tiếp lẫn dán nhiều link), quét toàn bộ playlist từ URL kênh `/playlists` kèm chống trùng 2 tầng, và tối ưu cuộn hàng đợi mượt mà 60fps.
+
+## Tính năng chính
+
+- **Đồng bộ YouTube thế hệ mới (Đồng nhất với Google Drive).** Làm mới hoàn toàn tab YouTube với giao diện `ActivityWorkspaceCard` hiển thị phẳng từng video qua 3 tab **Hàng đợi**, **Lỗi**, **Lịch sử**, thanh tiến độ trực tiếp nhiều bước (`Tải xuống` → `Ghép video` → `Mã hoá` → `Tải lên`), chọn thư mục tạm tùy chỉnh (`tempDir`) và khởi động nhanh không bị chặn bởi `yt-dlp`.
+- **Tự động thêm vào hàng đợi & dán nhiều liên kết cùng lúc.** Bổ sung công tắc **Tự thêm hàng đợi** hỗ trợ theo dõi clipboard nền khi copy từng link liên tiếp lẫn dán nhiều link cùng lúc mà không cần chờ preview hay xác nhận, kèm thanh tiến độ thêm lô trực tiếp (`processed / total`, `%`, thống kê đã thêm / trùng / lỗi).
+- **Quét toàn bộ playlist từ URL kênh `/playlists` & chống trùng 2 tầng.** Hỗ trợ các đường dẫn kênh (`/@handle/playlists`, `/channel/.../playlists`, `/c/.../playlists`, `/user/.../playlists`), lọc bỏ playlist đang chờ hoặc đã đồng bộ xong (`completed`), đồng thời bổ sung tùy chọn **Chặn trùng video giữa các playlist** (mặc định bật) để tránh tải/upload lặp lại cùng một video trên toàn Vault.
+- **Tải lên song song qua Multi-Bot Pool & chống lỗi tải tốt hơn.** Hỗ trợ phân luồng tải xuống/tải lên song song theo đúng giới hạn cài đặt ứng dụng (`max_concurrent_transfers`), tự thử lại thông minh khi tải lỗi tạm thời và hiển thị rõ bot đang tải lên.
+
+## Cải tiến và sửa lỗi
+
+- **Tối ưu hiệu năng cuộn hàng đợi YouTube đạt 60fps.** Giới hạn tần suất phát tiến độ (`250ms`), gom frame bằng `requestAnimationFrame`, chuyển thanh tiến trình sang GPU `transform`, khóa chiều cao dòng và thêm độ trễ hover-intent (`120ms`) cho `TooltipButton`.
+- **Cải thiện điều phối hàng đợi playlist & hiển thị `%`.** Chỉ mở playlist kế tiếp khi còn slot trống thay vì quét đồng thời hàng loạt playlist, và tính `%` tổng trực tiếp theo tiến độ từng video đang chạy thay vì đứng ở `0%`.
+- **Khắc phục lỗi React tái sử dụng bảng.** Gắn `key` riêng biệt cho từng tab **Hàng đợi**, **Lỗi** và **Lịch sử** để chuyển tab luôn hiển thị đúng nội dung và đặt lại vị trí cuộn.
+- **Tự kiểm tra lại công cụ & dọn lỗi cũ.** Tự động kiểm tra lại `yt-dlp`/`ffmpeg` khi khởi động bị timeout và ẩn báo lỗi thừa cho video đã được tải lại thành công.
+
+[Toàn bộ thay đổi từ v2.5.0 đến v2.6.0](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v2.5.0...v2.6.0)
+
+---
+
 # Release Notes - TeleVault Desktop v2.5.0
 
 **Ngày phát hành / Release Date** 2027-01-01
