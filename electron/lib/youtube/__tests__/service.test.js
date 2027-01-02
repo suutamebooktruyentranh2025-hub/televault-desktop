@@ -743,4 +743,1079 @@ describe('youtube/service', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test('runs playlist downloads and uploads concurrently up to configured limits and releases per video', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-conc-pl-'));
+    const store = openStore(tmpDir);
+    let inFlightDl = 0;
+    let maxInFlightDl = 0;
+    let inFlightUp = 0;
+    let maxInFlightUp = 0;
+    let maxProgressEntries = 0;
+    const releasedVideos = [];
+    const releasedJobs = [];
+    const dlGates = new Map();
+    const upGates = new Map();
+    const vids = ['v1', 'v2', 'v3', 'v4'];
+    for (const id of vids) {
+      dlGates.set(id, deferred());
+      upGates.set(id, deferred());
+    }
+
+    const engine = {
+      async inspect() {
+        return {
+          title: 'Concurrent PL',
+          videos: vids.map((id) => ({ id, title: `Video ${id}`, availability: 'public' })),
+        };
+      },
+      async prepare(video, _config, _jobId, _signal, onProgress) {
+        inFlightDl += 1;
+        maxInFlightDl = Math.max(maxInFlightDl, inFlightDl);
+        onProgress?.({ videoId: video.id, stage: 'download', bytes: 10, totalBytes: 100, speedBps: 50 });
+        try {
+          await dlGates.get(video.id).promise;
+          return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 100 };
+        } finally {
+          inFlightDl -= 1;
+        }
+      },
+      releaseVideo(jobId, videoId, quality) {
+        releasedVideos.push({ jobId, videoId, quality });
+      },
+      release(jobId) {
+        releasedJobs.push(jobId);
+      },
+      sweep() {},
+    };
+
+    const adapter = {
+      async check() {},
+      async has() { return false; },
+      async upload({ config, video, onProgress }) {
+        inFlightUp += 1;
+        maxInFlightUp = Math.max(maxInFlightUp, inFlightUp);
+        onProgress?.({ videoId: video.id, stage: 'upload', fraction: 0.5, speedBps: 100, uploaderLabel: 'Bot #1', uploaderType: 'bot' });
+        try {
+          await upGates.get(video.id).promise;
+          return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+        } finally {
+          inFlightUp -= 1;
+        }
+      },
+      async hasActiveTransfer() { return false; },
+    };
+
+    const service = createYoutubeService({
+      store,
+      engine,
+      adapter,
+      sessionId: 'sess-conc',
+      getDesiredConcurrency: () => ({ maxConcurrency: 3, downloadConcurrency: 2 }),
+      emit: (snap) => {
+        const count = Object.keys(snap.progressByVideoId || {}).length;
+        maxProgressEntries = Math.max(maxProgressEntries, count);
+      },
+      probeTools: async () => ({ ok: true }),
+    });
+
+    const waitUntil = async (fn, ms = 2000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        if (fn()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timed out; inFlightDl=${inFlightDl}, inFlightUp=${inFlightUp}`);
+    };
+
+    try {
+      await service.init();
+      await service.dispatch({
+        type: 'enqueue',
+        source: { kind: 'playlist', id: 'PL_CONC' },
+        config: { chatId: '-1001', folder: '/YouTube/Conc/', quality: 720, encrypt: false },
+      });
+
+      await waitUntil(() => inFlightDl === 2);
+      assert.equal(maxInFlightDl, 2);
+
+      // Finish v1 & v2 downloads so they enter upload while v3 & v4 start downloading
+      dlGates.get('v1').resolve();
+      dlGates.get('v2').resolve();
+      await waitUntil(() => inFlightUp === 2 && inFlightDl === 1);
+      dlGates.get('v3').resolve();
+      dlGates.get('v4').resolve();
+      await waitUntil(() => inFlightUp === 3);
+      assert.equal(maxInFlightUp, 3);
+      assert.ok(maxProgressEntries >= 3, `expected >= 3 concurrent progress entries, got ${maxProgressEntries}`);
+
+      // Complete v1 upload: releaseVideo called, shared job dir NOT released yet
+      upGates.get('v1').resolve();
+      await waitUntil(() => releasedVideos.some((r) => r.videoId === 'v1'));
+      assert.equal(releasedJobs.length, 0);
+
+      upGates.get('v2').resolve();
+      upGates.get('v3').resolve();
+      upGates.get('v4').resolve();
+      await waitUntil(() => service.snapshot().recent.some((j) => j.status === 'completed'));
+      assert.equal(releasedVideos.length, 4);
+      assert.equal(releasedJobs.length, 1);
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('runs multiple queued single-video jobs concurrently and cancelling one leaves others running', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-conc-jobs-'));
+    const store = openStore(tmpDir);
+    const gates = { j1: deferred(), j2: deferred(), j3: deferred() };
+    const started = [];
+
+    const engine = {
+      async inspect(source) {
+        return { title: source.id, videos: [{ id: source.id, title: source.id, availability: 'public' }] };
+      },
+      async prepare(video, _config, _jobId, signal) {
+        started.push(video.id);
+        await new Promise((resolve, reject) => {
+          const onAbort = () => {
+            const err = new Error('Cancelled');
+            err.code = 'CANCELLED';
+            reject(err);
+          };
+          if (signal?.aborted) return onAbort();
+          signal?.addEventListener('abort', onAbort, { once: true });
+          gates[video.id].promise.then(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+          });
+        });
+        return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 50 };
+      },
+      releaseVideo() {},
+      release() {},
+      sweep() {},
+    };
+    const adapter = {
+      async check() {},
+      async has() { return false; },
+      async upload({ config, video }) {
+        return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+      },
+      async hasActiveTransfer() { return false; },
+    };
+    const service = createYoutubeService({
+      store,
+      engine,
+      adapter,
+      sessionId: 'sess-multi',
+      getDesiredConcurrency: () => ({ maxConcurrency: 3, downloadConcurrency: 3 }),
+      probeTools: async () => ({ ok: true }),
+    });
+
+    const waitUntil = async (fn, ms = 2000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        if (fn()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timed out; activeJobs=${JSON.stringify(service.snapshot().activeJobs)}`);
+    };
+
+    try {
+      await service.init();
+      for (const id of ['j1', 'j2', 'j3']) {
+        await service.dispatch({
+          type: 'enqueue',
+          source: { kind: 'video', id },
+          config: { chatId: '-1001', folder: '/YouTube/Multi/', quality: 720, encrypt: false },
+        });
+      }
+      await waitUntil(() => (service.snapshot().activeJobs || []).length === 3);
+      const job1 = service.snapshot().activeJobs.find((j) => j.source.id === 'j1');
+      await service.dispatch({ type: 'cancel', jobId: job1.id });
+      await waitUntil(() => service.snapshot().recent.some((j) => j.id === job1.id && j.status === 'cancelled'));
+
+      gates.j2.resolve();
+      gates.j3.resolve();
+      await waitUntil(() => service.snapshot().recent.filter((j) => j.status === 'completed').length === 2);
+      assert.equal(service.snapshot().activeJobs.length, 0);
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('pause aborts all concurrent workers cleanly and resume finishes remaining items', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-conc-pause-'));
+    const store = openStore(tmpDir);
+    let pauseFirstBatch = true;
+    let activeCount = 0;
+
+    const engine = {
+      async inspect() {
+        return {
+          title: 'Pause PL',
+          videos: [
+            { id: 'p1', title: 'P1', availability: 'public' },
+            { id: 'p2', title: 'P2', availability: 'public' },
+          ],
+        };
+      },
+      async prepare(video, _config, _jobId, signal) {
+        if (pauseFirstBatch) {
+          activeCount += 1;
+          await new Promise((_resolve, reject) => {
+            const onAbort = () => {
+              const err = new Error('Cancelled');
+              err.code = 'CANCELLED';
+              reject(err);
+            };
+            if (signal?.aborted) return onAbort();
+            signal?.addEventListener('abort', onAbort, { once: true });
+          });
+        }
+        return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 50 };
+      },
+      releaseVideo() {},
+      release() {},
+      sweep() {},
+    };
+    const adapter = {
+      async check() {},
+      async has() { return false; },
+      async upload({ config, video }) {
+        return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+      },
+      async hasActiveTransfer() { return false; },
+    };
+    const service = createYoutubeService({
+      store,
+      engine,
+      adapter,
+      sessionId: 'sess-pause-conc',
+      getDesiredConcurrency: () => ({ maxConcurrency: 2, downloadConcurrency: 2 }),
+      probeTools: async () => ({ ok: true }),
+    });
+
+    const waitUntil = async (fn, ms = 2000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        if (fn()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timed out; snap=${JSON.stringify(service.snapshot())}`);
+    };
+
+    try {
+      await service.init();
+      await service.dispatch({
+        type: 'enqueue',
+        source: { kind: 'playlist', id: 'PL_PAUSE' },
+        config: { chatId: '-1001', folder: '/YouTube/Pause/', quality: 720, encrypt: false },
+      });
+      await waitUntil(() => activeCount === 2);
+      await service.dispatch({ type: 'pause' });
+      await waitUntil(() => service.snapshot().queued[0]?.status === 'paused' && (service.snapshot().activeJobs || []).length === 0);
+
+      pauseFirstBatch = false;
+      await service.dispatch({ type: 'resume' });
+      await waitUntil(() => service.snapshot().recent[0]?.status === 'completed');
+      assert.equal(service.snapshot().recent[0].items.every((it) => it.outcome === 'saved'), true);
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('re-probes tools on inspect/resume after initial TOOLS_TIMEOUT and recovers', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-reprobe-'));
+    const store = openStore(tmpDir);
+    let probeCalls = 0;
+    const service = createYoutubeService({
+      store,
+      engine: {
+        async inspect(source) {
+          return { title: 'Recovered', videos: [{ id: source.id, title: 'Recovered', availability: 'public' }] };
+        },
+        async prepare(video) {
+          return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 10 };
+        },
+        releaseVideo() {},
+        release() {},
+        sweep() {},
+      },
+      adapter: {
+        async check() {},
+        async has() { return false; },
+        async upload({ config, video }) {
+          return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+        },
+        async hasActiveTransfer() { return false; },
+      },
+      sessionId: 'sess-reprobe',
+      probeTools: async () => {
+        probeCalls += 1;
+        if (probeCalls === 1) return { ok: false, errorCode: 'TOOLS_TIMEOUT' };
+        return { ok: true, versions: { downloader: '2026.12.12', ffmpeg: '6.0' } };
+      },
+    });
+
+    try {
+      await service.init();
+      assert.equal(service.snapshot().toolsStatus.ok, false);
+      assert.equal(service.snapshot().toolsStatus.errorCode, 'TOOLS_TIMEOUT');
+
+      const res = await service.dispatch({
+        type: 'inspect',
+        source: { kind: 'video', id: 'vid12345678' },
+      });
+      assert.equal(res?.info?.title, 'Recovered');
+      assert.equal(probeCalls, 2);
+      assert.equal(service.snapshot().toolsStatus.ok, true);
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('does not mark videos waiting for downloadSlots as downloading in progressByVideoId', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-dl-wait-'));
+    const store = openStore(tmpDir);
+    const vids = ['w1', 'w2', 'w3', 'w4'];
+    const dlGates = new Map(vids.map((id) => [id, deferred()]));
+    let inFlightDl = 0;
+
+    const service = createYoutubeService({
+      store,
+      engine: {
+        async inspect() {
+          return {
+            title: 'Waiting PL',
+            videos: vids.map((id) => ({ id, title: id, availability: 'public' })),
+          };
+        },
+        async prepare(video, _config, _jobId, signal) {
+          inFlightDl += 1;
+          try {
+            await new Promise((resolve, reject) => {
+              const onAbort = () => {
+                const err = new Error('Cancelled');
+                err.code = 'CANCELLED';
+                reject(err);
+              };
+              if (signal?.aborted) return onAbort();
+              signal?.addEventListener('abort', onAbort, { once: true });
+              dlGates.get(video.id).promise.then(() => {
+                signal?.removeEventListener('abort', onAbort);
+                resolve();
+              });
+            });
+            return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 50 };
+          } finally {
+            inFlightDl -= 1;
+          }
+        },
+        releaseVideo() {},
+        release() {},
+        sweep() {},
+      },
+      adapter: {
+        async check() {},
+        async has() { return false; },
+        async upload({ config, video }) {
+          return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+        },
+        async hasActiveTransfer() { return false; },
+      },
+      sessionId: 'sess-dl-wait',
+      getDesiredConcurrency: () => ({ maxConcurrency: 4, downloadConcurrency: 2 }),
+      probeTools: async () => ({ ok: true }),
+    });
+
+    const waitUntil = async (fn, ms = 2000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        if (fn()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timed out; snap=${JSON.stringify(service.snapshot())}`);
+    };
+
+    try {
+      await service.init();
+      await service.dispatch({
+        type: 'enqueue',
+        source: { kind: 'playlist', id: 'PL_WAIT' },
+        config: { chatId: '-1001', folder: '/YouTube/Wait/', quality: 720, encrypt: false },
+      });
+
+      await waitUntil(() => inFlightDl === 2);
+      // Allow waiting workers to reach downloadSlots.acquire()
+      await new Promise((r) => setTimeout(r, 25));
+
+      const snap = service.snapshot();
+      const activeIds = Object.keys(snap.progressByVideoId || {});
+      assert.deepEqual(activeIds.sort(), ['w1', 'w2']);
+      const job = snap.activeJobs[0];
+      assert.equal(job.items.find((it) => it.videoId === 'w3').stage, 'scan');
+      assert.equal(job.items.find((it) => it.videoId === 'w4').stage, 'scan');
+
+      for (const id of vids) dlGates.get(id).resolve();
+      await waitUntil(() => service.snapshot().recent[0]?.status === 'completed');
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('enqueueBatch enqueues multiple playlists/videos, reuses saved playlist config, skips duplicates, and isolates failures', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-batch-'));
+    const store = openStore(tmpDir);
+    const savedConfig = { chatId: '-2002', folder: '/Custom/Saved/', quality: 480, encrypt: true };
+    store.savePlaylist({
+      id: 'PL_SAVED',
+      title: 'Saved Playlist',
+      config: savedConfig,
+      total: 1,
+      knownVideoIds: ['s1'],
+      status: 'never_synced',
+    }, 0);
+
+    const service = createYoutubeService({
+      store,
+      engine: {
+        async inspect(source) {
+          if (source.id === 'PL_PRIVATE') {
+            const err = new Error('Private playlist');
+            err.code = 'VIDEO_PRIVATE';
+            throw err;
+          }
+          if (source.kind === 'playlist') {
+            return {
+              title: `Name ${source.id}`,
+              videos: [{ id: `${source.id}_v1`, title: `V1 ${source.id}`, availability: 'public' }],
+            };
+          }
+          return {
+            title: `Video ${source.id}`,
+            videos: [{ id: source.id, title: `Video ${source.id}`, availability: 'public' }],
+          };
+        },
+        async prepare(video) {
+          return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 10 };
+        },
+        releaseVideo() {},
+        release() {},
+        sweep() {},
+      },
+      adapter: {
+        async check() {},
+        async has() { return false; },
+        async upload({ config, video }) {
+          return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+        },
+        async hasActiveTransfer() { return false; },
+      },
+      sessionId: 'sess-batch',
+      probeTools: async () => ({ ok: true }),
+    });
+
+    const waitUntil = async (fn, ms = 2000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        if (fn()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timed out; snap=${JSON.stringify(service.snapshot())}`);
+    };
+
+    try {
+      await service.init();
+      await service.dispatch({ type: 'pause' });
+
+      const batchRes = await service.dispatch({
+        type: 'enqueueBatch',
+        sources: [
+          { kind: 'playlist', id: 'PL_NEW' },
+          { kind: 'playlist', id: 'PL_NEW' }, // intra-batch duplicate
+          { kind: 'playlist', id: 'PL_SAVED' },
+          { kind: 'playlist', id: 'PL_PRIVATE' },
+          { kind: 'video', id: 'VID_1' },
+        ],
+        config: { chatId: '-1001', folder: '', quality: 720, encrypt: false },
+      });
+
+      assert.equal(batchRes.added, 3);
+      assert.equal(batchRes.skipped, 0);
+      assert.equal(batchRes.jobIds.length, 3);
+      assert.equal(batchRes.failed.length, 1);
+      assert.deepEqual(batchRes.failed[0], {
+        source: { kind: 'playlist', id: 'PL_PRIVATE' },
+        errorCode: 'VIDEO_PRIVATE',
+      });
+
+      const snap = service.snapshot();
+      const plNewJob = snap.queued.find((j) => j.source.id === 'PL_NEW');
+      assert.equal(plNewJob.config.chatId, '-1001');
+      assert.equal(plNewJob.config.folder, '/YouTube/Name PL_NEW/');
+      assert.equal(plNewJob.config.quality, 720);
+      assert.equal(plNewJob.title, 'Name PL_NEW');
+
+      const plSavedJob = snap.queued.find((j) => j.source.id === 'PL_SAVED');
+      assert.equal(plSavedJob.config.chatId, '-2002');
+      assert.equal(plSavedJob.config.folder, '/Custom/Saved/');
+      assert.equal(plSavedJob.config.quality, 480);
+      assert.equal(plSavedJob.config.encrypt, true);
+
+      const vidJob = snap.queued.find((j) => j.source.id === 'VID_1');
+      assert.equal(vidJob.config.chatId, '-1001');
+      assert.equal(vidJob.config.folder, '/YouTube/Single Videos/');
+
+      // Re-submitting already queued sources skips cleanly without throwing.
+      const dupRes = await service.dispatch({
+        type: 'enqueueBatch',
+        sources: [
+          { kind: 'playlist', id: 'PL_NEW' },
+          { kind: 'playlist', id: 'PL_SAVED' },
+          { kind: 'video', id: 'VID_1' },
+        ],
+        config: { chatId: '-1001', folder: '', quality: 720, encrypt: false },
+      });
+      assert.equal(dupRes.added, 0);
+      assert.equal(dupRes.skipped, 3);
+      assert.equal(dupRes.failed.length, 0);
+
+      await service.dispatch({ type: 'resume' });
+      await waitUntil(() => service.snapshot().recent.length === 3);
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('enqueueBatch throws upfront when tools are missing or target vault fails check', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-batch-err-'));
+    const store = openStore(tmpDir);
+    let toolsOk = false;
+    let vaultErr = null;
+    const service = createYoutubeService({
+      store,
+      engine: {
+        async inspect() { return { title: 'T', videos: [] }; },
+        async prepare() { return { localPath: '', size: 0 }; },
+        releaseVideo() {},
+        release() {},
+        sweep() {},
+      },
+      adapter: {
+        async check() {
+          if (vaultErr) {
+            const err = new Error(vaultErr);
+            err.code = vaultErr;
+            throw err;
+          }
+        },
+        async has() { return false; },
+        async upload() { return { outcome: 'saved', destPath: '' }; },
+        async hasActiveTransfer() { return false; },
+      },
+      sessionId: 'sess-batch-err',
+      probeTools: async () => (toolsOk ? { ok: true } : { ok: false, errorCode: 'TOOLS_MISSING' }),
+    });
+
+    try {
+      await service.init();
+      await assert.rejects(
+        () => service.dispatch({
+          type: 'enqueueBatch',
+          sources: [{ kind: 'playlist', id: 'PL_1' }],
+          config: { chatId: '-1001', folder: '', quality: 720, encrypt: false },
+        }),
+        (err) => err?.code === 'TOOLS_MISSING',
+      );
+
+      toolsOk = true;
+      vaultErr = 'VAULT_READ_ONLY';
+      await assert.rejects(
+        () => service.dispatch({
+          type: 'enqueueBatch',
+          sources: [{ kind: 'playlist', id: 'PL_1' }],
+          config: { chatId: '-1001', folder: '', quality: 720, encrypt: false },
+        }),
+        (err) => err?.code === 'VAULT_READ_ONLY',
+      );
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('channel_playlists inspect annotates status and enqueueBatch expands while skipping queued/completed playlists', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-ch-'));
+    const store = openStore(tmpDir);
+
+    store.savePlaylist({
+      id: 'PL_DONE',
+      title: 'Already Done',
+      config: { chatId: '-1001', folder: '/YouTube/Already Done/', quality: 720, encrypt: false },
+      total: 2,
+      knownVideoIds: ['d1', 'd2'],
+      status: 'completed',
+    }, 0);
+    store.savePlaylist({
+      id: 'PL_PARTIAL',
+      title: 'Partial PL',
+      config: { chatId: '-1001', folder: '/YouTube/Partial PL/', quality: 720, encrypt: false },
+      total: 2,
+      knownVideoIds: ['p1', 'p2'],
+      status: 'partial',
+    }, 0);
+    store.enqueue({
+      id: 'job-queued-1',
+      source: { kind: 'playlist', id: 'PL_QUEUED' },
+      title: 'Queued PL',
+      config: { chatId: '-1001', folder: '/YouTube/Queued PL/', quality: 720, encrypt: false },
+      status: 'queued',
+      total: 1,
+      items: [],
+      failedIds: [],
+      retryAllowed: true,
+      errorCode: null,
+      createdAt: new Date().toISOString(),
+      endedAt: null,
+    });
+
+    const service = createYoutubeService({
+      store,
+      engine: {
+        async inspect(source) {
+          if (source.kind === 'channel_playlists') {
+            return {
+              kind: 'channel_playlists',
+              id: source.id,
+              title: 'Demo Channel',
+              thumbnailUrl: null,
+              playlists: [
+                { id: 'PL_DONE', title: 'Already Done', thumbnailUrl: null, videoCount: 2 },
+                { id: 'PL_QUEUED', title: 'Queued PL', thumbnailUrl: null, videoCount: 1 },
+                { id: 'PL_PARTIAL', title: 'Partial PL', thumbnailUrl: null, videoCount: 2 },
+                { id: 'PL_NEW', title: 'Brand New', thumbnailUrl: null, videoCount: 3 },
+              ],
+            };
+          }
+          return {
+            title: `Title ${source.id}`,
+            videos: [{ id: `${source.id}_v1`, title: `V1 ${source.id}`, availability: 'public' }],
+          };
+        },
+        async prepare(video) {
+          return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 10 };
+        },
+        releaseVideo() {},
+        release() {},
+        sweep() {},
+      },
+      adapter: {
+        async check() {},
+        async has() { return false; },
+        async existingIds() { return new Set(); },
+        async upload({ config, video }) {
+          return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+        },
+        async hasActiveTransfer() { return false; },
+      },
+      sessionId: 'sess-ch',
+      probeTools: async () => ({ ok: true }),
+    });
+
+    try {
+      await service.init();
+      const inspected = await service.dispatch({
+        type: 'inspect',
+        source: { kind: 'channel_playlists', id: '@Truyenhinhhomnay' },
+      });
+      const byId = Object.fromEntries(inspected.info.playlists.map((p) => [p.id, p]));
+      assert.equal(byId.PL_DONE.alreadyCompleted, true);
+      assert.equal(byId.PL_DONE.alreadyQueued, false);
+      assert.equal(byId.PL_QUEUED.alreadyQueued, true);
+      assert.equal(byId.PL_PARTIAL.savedStatus, 'partial');
+      assert.equal(byId.PL_PARTIAL.alreadyCompleted, false);
+      assert.equal(byId.PL_NEW.savedStatus, null);
+      assert.equal(byId.PL_NEW.alreadyQueued, false);
+
+      const batchRes = await service.dispatch({
+        type: 'enqueueBatch',
+        sources: [
+          { kind: 'channel_playlists', id: '@Truyenhinhhomnay' },
+          { kind: 'playlist', id: 'PL_NEW' }, // deduplicated against expanded channel
+        ],
+        config: { chatId: '-1001', folder: '', quality: 720, encrypt: false },
+      });
+      assert.equal(batchRes.added, 2); // PL_PARTIAL + PL_NEW
+      assert.equal(batchRes.skipped, 2); // PL_DONE + PL_QUEUED
+      assert.equal(batchRes.failed.length, 0);
+
+      const snap = service.snapshot();
+      const queuedIds = snap.queued.map((j) => j.source.id);
+      assert.ok(queuedIds.includes('PL_PARTIAL'));
+      assert.ok(queuedIds.includes('PL_NEW'));
+      assert.equal(queuedIds.includes('PL_DONE'), false);
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('runSingleJob passes acrossVault option to adapter.has based on prefs.dedupeAcrossPlaylists', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-dedupe-'));
+    const store = openStore(tmpDir);
+    const hasCalls = [];
+
+    const service = createYoutubeService({
+      store,
+      engine: {
+        async inspect(source) {
+          return {
+            title: `Video ${source.id}`,
+            videos: [{ id: source.id, title: `Video ${source.id}`, availability: 'public' }],
+          };
+        },
+        async prepare(video) {
+          return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 10 };
+        },
+        releaseVideo() {},
+        release() {},
+        sweep() {},
+      },
+      adapter: {
+        async check() {},
+        async has(_cfg, videoId, opts) {
+          hasCalls.push({ videoId, acrossVault: opts?.acrossVault });
+          return Boolean(opts?.acrossVault && videoId === 'SHARED_VID');
+        },
+        async upload({ config, video }) {
+          return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+        },
+        async hasActiveTransfer() { return false; },
+      },
+      sessionId: 'sess-dedupe',
+      probeTools: async () => ({ ok: true }),
+    });
+
+    const waitUntil = async (fn, ms = 2000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        if (fn()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timed out; snap=${JSON.stringify(service.snapshot())}`);
+    };
+
+    try {
+      await service.init();
+      // Default dedupeAcrossPlaylists = true -> skips SHARED_VID
+      await service.dispatch({
+        type: 'enqueue',
+        source: { kind: 'video', id: 'SHARED_VID' },
+        config: { chatId: '-1001', folder: '/YouTube/P2/', quality: 720, encrypt: false },
+      });
+      await waitUntil(() => service.snapshot().recent.length === 1);
+      assert.equal(service.snapshot().recent[0].items[0].outcome, 'skipped');
+      assert.equal(hasCalls[0].acrossVault, true);
+
+      // Turn dedupeAcrossPlaylists = false -> uploads SHARED_VID even though it exists in another folder
+      await service.dispatch({
+        type: 'savePrefs',
+        prefs: {
+          chatId: '-1001',
+          quality: 720,
+          encrypt: false,
+          customVideoFolder: null,
+          customPlaylistFolder: null,
+          tempDir: null,
+          dedupeAcrossPlaylists: false,
+        },
+      });
+      hasCalls.length = 0;
+      await service.dispatch({
+        type: 'enqueue',
+        source: { kind: 'video', id: 'SHARED_VID' },
+        config: { chatId: '-1001', folder: '/YouTube/P2/', quality: 720, encrypt: false },
+      });
+      await waitUntil(() => service.snapshot().recent.length === 2);
+      assert.equal(service.snapshot().recent[0].items[0].outcome, 'saved');
+      assert.equal(hasCalls[0].acrossVault, false);
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('enqueueBatch emits live batchProgress snapshots and clears on completion', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-batch-prog-'));
+    const store = openStore(tmpDir);
+    const seenProgress = [];
+
+    const service = createYoutubeService({
+      store,
+      emit: (snap) => {
+        if (snap.batchProgress) seenProgress.push({ ...snap.batchProgress });
+      },
+      engine: {
+        async inspect(source) {
+          if (source.id === 'PL_FAIL') {
+            const err = new Error('Private');
+            err.code = 'VIDEO_PRIVATE';
+            throw err;
+          }
+          await new Promise((r) => setTimeout(r, 10));
+          return {
+            title: `Title ${source.id}`,
+            videos: [{ id: `${source.id}_v1`, title: 'V1', availability: 'public' }],
+          };
+        },
+        async prepare(video) {
+          return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 10 };
+        },
+        releaseVideo() {},
+        release() {},
+        sweep() {},
+      },
+      adapter: {
+        async check() {},
+        async has() { return false; },
+        async existingIds() { return new Set(); },
+        async upload({ config, video }) {
+          return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+        },
+        async hasActiveTransfer() { return false; },
+      },
+      sessionId: 'sess-batch-prog',
+      probeTools: async () => ({ ok: true }),
+    });
+
+    try {
+      await service.init();
+      await service.dispatch({ type: 'pause' });
+      const res = await service.dispatch({
+        type: 'enqueueBatch',
+        sources: [
+          { kind: 'playlist', id: 'PL_1' },
+          { kind: 'playlist', id: 'PL_2' },
+          { kind: 'playlist', id: 'PL_FAIL' },
+        ],
+        config: { chatId: '-1001', folder: '', quality: 720, encrypt: false },
+      });
+      assert.equal(res.added, 2);
+      assert.equal(res.failed.length, 1);
+      assert.ok(seenProgress.length >= 2);
+      assert.equal(seenProgress[0].total, 3);
+      assert.equal(seenProgress[0].expanding, false);
+      const last = seenProgress[seenProgress.length - 1];
+      assert.equal(last.processed, 3);
+      assert.equal(last.total, 3);
+      assert.equal(last.added, 2);
+      assert.equal(last.failed, 1);
+      assert.equal(service.snapshot().batchProgress, null);
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('ensurePump does not start extra playlists while active playlist already fills maxConcurrency', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-pump-cap-'));
+    const store = openStore(tmpDir);
+    const prepareGates = new Map();
+    const startedPlaylists = new Set();
+
+    const service = createYoutubeService({
+      store,
+      engine: {
+        async inspect(source) {
+          startedPlaylists.add(source.id);
+          return {
+            title: `PL ${source.id}`,
+            videos: Array.from({ length: 5 }, (_, i) => ({
+              id: `${source.id}_v${i + 1}`,
+              title: `${source.id} V${i + 1}`,
+              availability: 'public',
+            })),
+          };
+        },
+        async prepare(video, _cfg, _jobId, signal) {
+          const gate = deferred();
+          prepareGates.set(video.id, gate);
+          await new Promise((resolve, reject) => {
+            const onAbort = () => {
+              const err = new Error('Cancelled');
+              err.code = 'CANCELLED';
+              reject(err);
+            };
+            if (signal?.aborted) return onAbort();
+            signal?.addEventListener('abort', onAbort, { once: true });
+            gate.promise.then(() => {
+              signal?.removeEventListener('abort', onAbort);
+              resolve();
+            });
+          });
+          return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 10 };
+        },
+        releaseVideo() {},
+        release() {},
+        sweep() {},
+      },
+      adapter: {
+        async check() {},
+        async has() { return false; },
+        async existingIds() { return new Set(); },
+        async upload({ config, video }) {
+          return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+        },
+        async hasActiveTransfer() { return false; },
+      },
+      sessionId: 'sess-pump-cap',
+      getDesiredConcurrency: () => ({ maxConcurrency: 4, downloadConcurrency: 4 }),
+      probeTools: async () => ({ ok: true }),
+    });
+
+    const waitUntil = async (fn, ms = 2000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        if (fn()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timed out; snap=${JSON.stringify(service.snapshot())}`);
+    };
+
+    try {
+      await service.init();
+      await service.dispatch({ type: 'pause' });
+      for (const pid of ['PL_A', 'PL_B', 'PL_C']) {
+        await service.dispatch({
+          type: 'enqueue',
+          source: { kind: 'playlist', id: pid },
+          title: pid,
+          config: { chatId: '-1001', folder: `/YouTube/${pid}/`, quality: 720, encrypt: false },
+        });
+      }
+
+      // Reset after enqueue-time inspectWithCache calls so we measure only runSingleJob scans.
+      startedPlaylists.clear();
+      await service.dispatch({ type: 'resume' });
+      await waitUntil(() => prepareGates.size === 4);
+      await new Promise((r) => setTimeout(r, 30));
+
+      const snap = service.snapshot();
+      assert.equal(snap.activeJobs.length, 1);
+      assert.equal(snap.activeJobs[0].source.id, 'PL_A');
+      assert.equal(snap.queued.length, 2);
+      assert.deepEqual([...startedPlaylists], ['PL_A']);
+
+      // Release all gates to let jobs finish cleanly.
+      const timer = setInterval(() => {
+        for (const [id, gate] of prepareGates.entries()) {
+          gate.resolve();
+          prepareGates.delete(id);
+        }
+      }, 10);
+      try {
+        await waitUntil(() => service.snapshot().recent.length === 3, 4000);
+      } finally {
+        clearInterval(timer);
+      }
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('throttles burst download progress emissions while flushing latest bytes and stage transitions', async () => {
+    const { createYoutubeService } = require('../service');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-svc-throttle-'));
+    const store = openStore(tmpDir);
+    const dlEmits = [];
+    const prepareDone = deferred();
+
+    const service = createYoutubeService({
+      store,
+      progressThrottleMs: 80,
+      emit: (snap) => {
+        if (snap.progress?.stage === 'download' && snap.progress?.bytes > 0) {
+          dlEmits.push(snap.progress.bytes);
+        }
+      },
+      engine: {
+        async inspect(source) {
+          return {
+            title: `Video ${source.id}`,
+            videos: [{ id: source.id, title: `Video ${source.id}`, availability: 'public' }],
+          };
+        },
+        async prepare(video, _cfg, _jobId, _signal, onProgress) {
+          for (let i = 1; i <= 50; i += 1) {
+            onProgress({ stage: 'download', bytes: i * 100, totalBytes: 5000, speedBps: 1000, etaSec: 5 });
+          }
+          await prepareDone.promise;
+          return { localPath: path.join(tmpDir, `${video.id}.mp4`), size: 5000 };
+        },
+        releaseVideo() {},
+        release() {},
+        sweep() {},
+      },
+      adapter: {
+        async check() {},
+        async has() { return false; },
+        async existingIds() { return new Set(); },
+        async upload({ config, video }) {
+          return { outcome: 'saved', destPath: `${config.folder}${video.id}.mp4` };
+        },
+        async hasActiveTransfer() { return false; },
+      },
+      sessionId: 'sess-throttle',
+      probeTools: async () => ({ ok: true }),
+    });
+
+    const waitUntil = async (fn, ms = 2000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        if (fn()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timed out; dlEmits=${JSON.stringify(dlEmits)}`);
+    };
+
+    try {
+      await service.init();
+      await service.dispatch({
+        type: 'enqueue',
+        source: { kind: 'video', id: 'THROT_1' },
+        config: { chatId: '-1001', folder: '/YouTube/Single Videos/', quality: 720, encrypt: false },
+      });
+
+      // Wait for trailing throttle flush while prepare is still paused.
+      await waitUntil(() => dlEmits.includes(5000));
+      assert.ok(dlEmits.length <= 3, `expected throttled emissions (<= 3), got ${dlEmits.length}`);
+      assert.equal(dlEmits[dlEmits.length - 1], 5000);
+
+      prepareDone.resolve();
+      await waitUntil(() => service.snapshot().recent.length === 1);
+    } finally {
+      await service.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

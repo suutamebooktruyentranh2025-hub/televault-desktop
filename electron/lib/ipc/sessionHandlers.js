@@ -254,6 +254,7 @@ function registerSessionHandlers(ctx) {
       engine,
       adapter,
       sessionId: sid,
+      getDesiredConcurrency: computeDesiredYoutubeConcurrency,
       emit: createSessionEmitter({
         sessionId: sid,
         getSessionId: () => youtubeSessionId,
@@ -493,6 +494,18 @@ function registerSessionHandlers(ctx) {
     return readVaultIgnoredFormats(ctx.userDataPath, chatId);
   }
 
+  function computeDesiredYoutubeConcurrency() {
+    const rawSetting = Number(telegram?.db?.getSetting?.('max_concurrent_transfers', '2') || 2);
+    const setting = Math.max(
+      1,
+      Math.min(MAX_CONCURRENT_HARD_CAP, Number.isFinite(rawSetting) ? Math.floor(rawSetting) : 2),
+    );
+    return {
+      maxConcurrency: setting,
+      downloadConcurrency: setting,
+    };
+  }
+
   function syncQueueAndGDriveConcurrency() {
     const desired = computeDesiredGDriveConcurrency();
     if (telegram?.queue) {
@@ -503,6 +516,7 @@ function registerSessionHandlers(ctx) {
       telegram.queue.setMaxConcurrent(targetQueueMax);
     }
     gdriveSyncService?.syncConcurrency?.();
+    youtubeService?.syncConcurrency?.();
   }
 
   registerVaultHandlers(ipcMain, {

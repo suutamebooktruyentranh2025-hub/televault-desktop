@@ -2,6 +2,8 @@ const fs = require('node:fs');
 const { ALLOWED_QUALITIES } = require('../youtube/types');
 
 const VALID_ID_RE = /^[A-Za-z0-9_-]+$/;
+const VALID_CHANNEL_HANDLE_RE = /^@[A-Za-z0-9._-]+$/;
+const VALID_CHANNEL_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const VALID_CHAT_ID_RE = /^-?\d+$/;
 
 const ALLOWED_KEYS_BY_TYPE = Object.freeze({
@@ -11,6 +13,7 @@ const ALLOWED_KEYS_BY_TYPE = Object.freeze({
   removePlaylist: new Set(['type', 'sessionId', 'playlistId']),
   refreshPlaylist: new Set(['type', 'sessionId', 'playlistId']),
   enqueue: new Set(['type', 'sessionId', 'source', 'title', 'config', 'selectedIds']),
+  enqueueBatch: new Set(['type', 'sessionId', 'sources', 'config']),
   syncPlaylist: new Set(['type', 'sessionId', 'playlistId']),
   retry: new Set(['type', 'sessionId', 'jobId']),
   cancel: new Set(['type', 'sessionId', 'jobId']),
@@ -29,13 +32,34 @@ function hasOnlyKeys(obj, allowed) {
   return true;
 }
 
-function validateSource(src, requiredKind = null) {
+function validateSource(src, requiredKind = null, { allowChannel = false } = {}) {
   if (!src || typeof src !== 'object' || Array.isArray(src)) return null;
   if (!hasOnlyKeys(src, new Set(['kind', 'id']))) return null;
-  if (src.kind !== 'video' && src.kind !== 'playlist') return null;
+  const isChannel = src.kind === 'channel_playlists';
+  if (src.kind !== 'video' && src.kind !== 'playlist' && !(allowChannel && isChannel)) return null;
   if (requiredKind && src.kind !== requiredKind) return null;
   const id = String(src.id || '').trim();
-  if (!id || !VALID_ID_RE.test(id)) return null;
+  if (!id) return null;
+  if (isChannel) {
+    if (id.startsWith('@')) {
+      if (id === '@' || id.includes('..') || !VALID_CHANNEL_HANDLE_RE.test(id)) return null;
+      return { kind: 'channel_playlists', id };
+    }
+    const parts = id.split('/');
+    if (
+      parts.length === 2
+      && ['channel', 'c', 'user'].includes(parts[0])
+      && parts[1]
+      && parts[1] !== '.'
+      && parts[1] !== '..'
+      && !parts[1].includes('..')
+      && VALID_CHANNEL_SEGMENT_RE.test(parts[1])
+    ) {
+      return { kind: 'channel_playlists', id };
+    }
+    return null;
+  }
+  if (!VALID_ID_RE.test(id)) return null;
   return { kind: src.kind, id };
 }
 
@@ -57,7 +81,15 @@ function validateConfig(cfg) {
 
 function validatePrefs(prefs) {
   if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) return null;
-  if (!hasOnlyKeys(prefs, new Set(['chatId', 'quality', 'encrypt', 'customVideoFolder', 'customPlaylistFolder', 'tempDir']))) {
+  if (!hasOnlyKeys(prefs, new Set([
+    'chatId',
+    'quality',
+    'encrypt',
+    'customVideoFolder',
+    'customPlaylistFolder',
+    'tempDir',
+    'dedupeAcrossPlaylists',
+  ]))) {
     return null;
   }
   const chatId = prefs.chatId == null || prefs.chatId === '' ? null : String(prefs.chatId).trim();
@@ -71,6 +103,7 @@ function validatePrefs(prefs) {
     customVideoFolder: typeof prefs.customVideoFolder === 'string' ? prefs.customVideoFolder.trim() || null : null,
     customPlaylistFolder: typeof prefs.customPlaylistFolder === 'string' ? prefs.customPlaylistFolder.trim() || null : null,
     tempDir: typeof prefs.tempDir === 'string' ? prefs.tempDir.trim() || null : null,
+    dedupeAcrossPlaylists: prefs.dedupeAcrossPlaylists === undefined ? true : Boolean(prefs.dedupeAcrossPlaylists),
   };
 }
 
@@ -82,7 +115,7 @@ function validateCommand(raw) {
 
   switch (type) {
     case 'inspect': {
-      const source = validateSource(raw.source);
+      const source = validateSource(raw.source, null, { allowChannel: true });
       if (!source) return null;
       const cmd = { type, source };
       if (raw.chatId != null && raw.chatId !== '') {
@@ -139,6 +172,18 @@ function validateCommand(raw) {
       };
       if (selectedIds) cmd.selectedIds = selectedIds;
       return cmd;
+    }
+    case 'enqueueBatch': {
+      const config = validateConfig(raw.config);
+      if (!config) return null;
+      if (!Array.isArray(raw.sources) || raw.sources.length < 1 || raw.sources.length > 100) return null;
+      const sources = [];
+      for (const rawSrc of raw.sources) {
+        const src = validateSource(rawSrc, null, { allowChannel: true });
+        if (!src) return null;
+        sources.push(src);
+      }
+      return { type, sources, config };
     }
     case 'removePlaylist':
     case 'refreshPlaylist':

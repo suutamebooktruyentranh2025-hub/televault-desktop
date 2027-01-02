@@ -20,6 +20,7 @@ function defaultPrefs() {
     customVideoFolder: null,
     customPlaylistFolder: null,
     tempDir: null,
+    dedupeAcrossPlaylists: true,
   };
 }
 
@@ -32,6 +33,7 @@ function sanitizePrefs(raw) {
     customVideoFolder: raw?.customVideoFolder ? String(raw.customVideoFolder).trim() : null,
     customPlaylistFolder: raw?.customPlaylistFolder ? String(raw.customPlaylistFolder).trim() : null,
     tempDir: typeof raw?.tempDir === 'string' && raw.tempDir.trim() ? raw.tempDir.trim() : null,
+    dedupeAcrossPlaylists: raw?.dedupeAcrossPlaylists === undefined ? true : Boolean(raw.dedupeAcrossPlaylists),
   };
 }
 
@@ -122,6 +124,9 @@ function applyMigrations(db) {
   if (!prefCols.some((c) => c.name === 'temp_dir')) {
     db.exec('ALTER TABLE prefs ADD COLUMN temp_dir TEXT');
   }
+  if (!prefCols.some((c) => c.name === 'dedupe_across_playlists')) {
+    db.exec('ALTER TABLE prefs ADD COLUMN dedupe_across_playlists INTEGER NOT NULL DEFAULT 1');
+  }
 
   const itemCols = db.prepare('PRAGMA table_info(job_items)').all();
   if (!itemCols.some((c) => c.name === 'error_detail')) {
@@ -197,6 +202,7 @@ function openStore(accountDir) {
       customVideoFolder: row.custom_video_folder,
       customPlaylistFolder: row.custom_playlist_folder,
       tempDir: row.temp_dir,
+      dedupeAcrossPlaylists: row.dedupe_across_playlists == null ? true : Boolean(row.dedupe_across_playlists),
     });
   }
 
@@ -204,8 +210,8 @@ function openStore(accountDir) {
     const clean = sanitizePrefs(prefs);
     const now = new Date().toISOString();
     db.prepare(`
-      INSERT INTO prefs (id, chat_id, quality, encrypt, custom_video_folder, custom_playlist_folder, temp_dir, updated_at)
-      VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO prefs (id, chat_id, quality, encrypt, custom_video_folder, custom_playlist_folder, temp_dir, dedupe_across_playlists, updated_at)
+      VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         chat_id = excluded.chat_id,
         quality = excluded.quality,
@@ -213,8 +219,18 @@ function openStore(accountDir) {
         custom_video_folder = excluded.custom_video_folder,
         custom_playlist_folder = excluded.custom_playlist_folder,
         temp_dir = excluded.temp_dir,
+        dedupe_across_playlists = excluded.dedupe_across_playlists,
         updated_at = excluded.updated_at
-    `).run(clean.chatId, clean.quality, clean.encrypt ? 1 : 0, clean.customVideoFolder, clean.customPlaylistFolder, clean.tempDir, now);
+    `).run(
+      clean.chatId,
+      clean.quality,
+      clean.encrypt ? 1 : 0,
+      clean.customVideoFolder,
+      clean.customPlaylistFolder,
+      clean.tempDir,
+      clean.dedupeAcrossPlaylists ? 1 : 0,
+      now,
+    );
     return clean;
   }
 

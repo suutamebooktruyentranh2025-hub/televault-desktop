@@ -165,7 +165,113 @@ function killProcessTree(proc) {
   }, 150).unref?.();
 }
 
-function runCommand(spawnFn, cmd, args, { signal, timeoutMs = 180000, onStdoutLine, errorCode = 'DOWNLOAD_FAILED' } = {}) {
+const NON_RETRYABLE_DOWNLOAD_ERRORS = new Set([
+  'CANCELLED',
+  'ERR_INSUFFICIENT_DISK_SPACE',
+  'VIDEO_PRIVATE',
+  'LIVE_NOT_SUPPORTED',
+  'NO_FORMAT',
+  'TOOLS_MISSING',
+]);
+
+let cachedAutoJsRuntime;
+
+/**
+ * Strips ERROR: prefix, redacts local absolute Unix/Windows paths, collapses whitespace,
+ * and caps length at 300 characters so stderr diagnostics are safe to surface.
+ * @param {string} rawLine
+ * @returns {string}
+ */
+function sanitizeStderrError(rawLine) {
+  const cleaned = String(rawLine || '')
+    .trim()
+    .replace(/^ERROR:\s*/i, '')
+    .replace(/(?:[A-Za-z]:\\|\/(?:Users|home|var|tmp|private)\/)[^\s'"]+/g, '<path>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > 300 ? `${cleaned.slice(0, 297)}...` : cleaned;
+}
+
+function isExecutableFile(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return false;
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return false;
+    if (process.platform !== 'win32' && (stat.mode & 0o111) === 0) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Detects a JavaScript runtime (`deno` or `node`) for yt-dlp `--js-runtimes`.
+ * Passing `explicitRuntime` overrides auto-detection (`null` disables it).
+ * @param {string | null | undefined} explicitRuntime
+ * @returns {string | null}
+ */
+function detectJsRuntime(explicitRuntime) {
+  if (explicitRuntime !== undefined) {
+    return explicitRuntime || null;
+  }
+  if (cachedAutoJsRuntime !== undefined) {
+    return cachedAutoJsRuntime;
+  }
+
+  const isWin = process.platform === 'win32';
+  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const candidates = [];
+  for (const name of ['deno', 'node']) {
+    const binName = isWin ? `${name}.exe` : name;
+    for (const dir of pathDirs) {
+      candidates.push({ name, filePath: path.join(dir, binName) });
+    }
+  }
+  if (process.platform === 'darwin') {
+    candidates.push(
+      { name: 'node', filePath: '/opt/homebrew/bin/node' },
+      { name: 'node', filePath: '/usr/local/bin/node' },
+      { name: 'deno', filePath: '/opt/homebrew/bin/deno' },
+      { name: 'deno', filePath: '/usr/local/bin/deno' },
+    );
+  }
+
+  let found = null;
+  for (const cand of candidates) {
+    if (isExecutableFile(cand.filePath)) {
+      found = `${cand.name}:${cand.filePath}`;
+      break;
+    }
+  }
+  cachedAutoJsRuntime = found;
+  return found;
+}
+
+function sleepAbortable(ms, signal) {
+  if (!(ms > 0)) {
+    return signal?.aborted
+      ? Promise.reject(createYoutubeError('CANCELLED', 'Cancelled'))
+      : Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createYoutubeError('CANCELLED', 'Cancelled'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createYoutubeError('CANCELLED', 'Cancelled'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function runCommand(spawnFn, cmd, args, { signal, timeoutMs = 180000, resetTimeoutOnProgress = false, onStdoutLine, errorCode = 'DOWNLOAD_FAILED' } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(createYoutubeError('CANCELLED', 'Cancelled'));
@@ -174,7 +280,11 @@ function runCommand(spawnFn, cmd, args, { signal, timeoutMs = 180000, onStdoutLi
     let settled = false;
     let stdoutBuf = '';
     let lineRemainder = '';
+    let stderrRemainder = '';
+    let lastErrorLine = '';
+    let lastNonWarningLine = '';
     let stderrFlag = '';
+    let timer = null;
 
     const finish = (fn, val) => {
       if (settled) return;
@@ -182,6 +292,15 @@ function runCommand(spawnFn, cmd, args, { signal, timeoutMs = 180000, onStdoutLi
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       fn(val);
+    };
+
+    const resetTimer = () => {
+      if (settled) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        finish(reject, createYoutubeError('TIMEOUT', 'Command timed out'));
+        killProcessTree(proc);
+      }, timeoutMs);
     };
 
     let proc;
@@ -202,16 +321,15 @@ function runCommand(spawnFn, cmd, args, { signal, timeoutMs = 180000, onStdoutLi
     };
 
     signal?.addEventListener('abort', onAbort, { once: true });
-
-    const timer = setTimeout(() => {
-      finish(reject, createYoutubeError('TIMEOUT', 'Command timed out'));
-      killProcessTree(proc);
-    }, timeoutMs);
+    resetTimer();
 
     proc.stdout?.on('data', (chunk) => {
       const text = chunk.toString('utf8');
       if (stdoutBuf.length < 16 * 1024 * 1024) {
         stdoutBuf += text;
+      }
+      if (resetTimeoutOnProgress && text.trim()) {
+        resetTimer();
       }
       if (onStdoutLine) {
         lineRemainder += text;
@@ -223,7 +341,17 @@ function runCommand(spawnFn, cmd, args, { signal, timeoutMs = 180000, onStdoutLi
       }
     });
 
-    // Never expose raw stderr; only inspect for known error tokens like ENOSPC.
+    const recordStderrLine = (rawLine) => {
+      const line = String(rawLine || '').trim();
+      if (!line) return;
+      if (/^ERROR:/i.test(line)) {
+        lastErrorLine = line;
+      } else if (!/^WARNING:/i.test(line) && !line.startsWith('[')) {
+        lastNonWarningLine = line;
+      }
+    };
+
+    // Never expose raw stderr; only inspect known tokens and retain a sanitized ERROR line.
     proc.stderr?.on('data', (chunk) => {
       const text = chunk.toString('utf8');
       if (/no space left on device|ENOSPC/i.test(text)) {
@@ -232,6 +360,12 @@ function runCommand(spawnFn, cmd, args, { signal, timeoutMs = 180000, onStdoutLi
         stderrFlag = 'VIDEO_PRIVATE';
       } else if (/live event/i.test(text)) {
         stderrFlag = 'LIVE_NOT_SUPPORTED';
+      }
+      stderrRemainder += text;
+      const lines = stderrRemainder.split(/\r?\n/);
+      stderrRemainder = lines.pop() || '';
+      for (const line of lines) {
+        recordStderrLine(line);
       }
     });
 
@@ -246,6 +380,9 @@ function runCommand(spawnFn, cmd, args, { signal, timeoutMs = 180000, onStdoutLi
     proc.on('close', (code) => {
       if (lineRemainder.trim() && onStdoutLine) {
         onStdoutLine(lineRemainder);
+      }
+      if (stderrRemainder.trim()) {
+        recordStderrLine(stderrRemainder);
       }
       if (code === 0) {
         finish(resolve, { stdout: stdoutBuf });
@@ -263,7 +400,9 @@ function runCommand(spawnFn, cmd, args, { signal, timeoutMs = 180000, onStdoutLi
         finish(reject, createYoutubeError('LIVE_NOT_SUPPORTED', 'Active livestream is not supported'));
         return;
       }
-      finish(reject, createYoutubeError(errorCode, `${errorCode} (exit ${code})`));
+      const detail = sanitizeStderrError(lastErrorLine || lastNonWarningLine);
+      const message = detail ? `${errorCode} (exit ${code}): ${detail}` : `${errorCode} (exit ${code})`;
+      finish(reject, createYoutubeError(errorCode, message));
     });
   });
 }
@@ -271,8 +410,9 @@ function runCommand(spawnFn, cmd, args, { signal, timeoutMs = 180000, onStdoutLi
 function parseProgressLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed.startsWith('{')) return null;
+  const jsonSafe = trimmed.replace(/(:\s*)(?:NA|None|nan|Infinity|-Infinity)(?=\s*[,}])/gi, '$1null');
   try {
-    const obj = JSON.parse(trimmed);
+    const obj = JSON.parse(jsonSafe);
     if (obj && typeof obj.downloaded_bytes === 'number') {
       return {
         bytes: obj.downloaded_bytes,
@@ -297,13 +437,30 @@ function parseProgressLine(line) {
  *   checkSpace?: typeof checkDiskSpaceForBytes,
  *   root: string,
  *   timeoutMs?: number,
+ *   maxDownloadRetries?: number,
+ *   retryDelayMs?: number,
+ *   jsRuntime?: string | null,
  * }} opts
  */
-function createEngine({ tools, spawn = defaultSpawn, checkSpace = checkDiskSpaceForBytes, root, timeoutMs = 180000 }) {
+function createEngine({
+  tools,
+  spawn = defaultSpawn,
+  checkSpace = checkDiskSpaceForBytes,
+  root,
+  timeoutMs = 180000,
+  maxDownloadRetries = 2,
+  retryDelayMs = 1500,
+  jsRuntime,
+}) {
   const defaultRoot = path.resolve(String(root));
   let staging = createStaging(defaultRoot);
   const jobStagingMap = new Map();
   let sourceModPromise = null;
+  const resolvedJsRuntime = detectJsRuntime(jsRuntime);
+
+  const withJsRuntime = (args) => (
+    resolvedJsRuntime ? ['--js-runtimes', resolvedJsRuntime, ...args] : args
+  );
 
   function setRoot(nextRoot) {
     const trimmed = typeof nextRoot === 'string' ? nextRoot.trim() : '';
@@ -334,12 +491,12 @@ function createEngine({ tools, spawn = defaultSpawn, checkSpace = checkDiskSpace
     }
     const url = await getCanonicalUrl(source);
     const args = ['--ignore-config', '--no-warnings', '--dump-single-json'];
-    if (source.kind === 'playlist') {
+    if (source.kind === 'playlist' || source.kind === 'channel_playlists') {
       args.push('--flat-playlist');
     }
     args.push(url);
 
-    const { stdout } = await runCommand(spawn, tools.downloader, args, {
+    const { stdout } = await runCommand(spawn, tools.downloader, withJsRuntime(args), {
       signal,
       timeoutMs,
       errorCode: 'INSPECT_FAILED',
@@ -354,6 +511,48 @@ function createEngine({ tools, spawn = defaultSpawn, checkSpace = checkDiskSpace
 
     if (!data || typeof data !== 'object') {
       throw createYoutubeError('INSPECT_FAILED', 'Empty metadata');
+    }
+
+    if (source.kind === 'channel_playlists') {
+      const seen = new Set();
+      const playlists = [];
+      for (const entry of Array.isArray(data.entries) ? data.entries : []) {
+        let pid = '';
+        const rawEntryId = String(entry?.id || '').trim();
+        const urlCandidate = String(entry?.url || entry?.webpage_url || '').trim();
+        if (urlCandidate) {
+          try {
+            const parsedUrl = new URL(urlCandidate);
+            const listParam = String(parsedUrl.searchParams.get('list') || '').trim();
+            if (listParam && VALID_THUMB_ID_RE.test(listParam)) {
+              pid = listParam;
+            }
+          } catch {
+            // ignore non-URL entry fields
+          }
+        }
+        if (!pid && rawEntryId && VALID_THUMB_ID_RE.test(rawEntryId) && !rawEntryId.startsWith('UC')) {
+          pid = rawEntryId;
+        }
+        if (!pid || seen.has(pid)) continue;
+        seen.add(pid);
+        const videoCount = Number.isFinite(Number(entry?.playlist_count)) && Number(entry.playlist_count) >= 0
+          ? Number(entry.playlist_count)
+          : null;
+        playlists.push({
+          id: pid,
+          title: String(entry?.title || pid),
+          thumbnailUrl: pickThumbnailUrl(entry, null),
+          videoCount,
+        });
+      }
+      return {
+        kind: 'channel_playlists',
+        id: source.id,
+        title: String(data.title || source.id),
+        thumbnailUrl: pickThumbnailUrl(data, null),
+        playlists,
+      };
     }
 
     if (source.kind === 'playlist') {
@@ -403,7 +602,7 @@ function createEngine({ tools, spawn = defaultSpawn, checkSpace = checkDiskSpace
   }
 
   async function downloadFormat(url, formatId, outPath, { signal, onProgress }) {
-    const args = [
+    const args = withJsRuntime([
       '--ignore-config',
       '--no-warnings',
       '--no-playlist',
@@ -416,16 +615,29 @@ function createEngine({ tools, spawn = defaultSpawn, checkSpace = checkDiskSpace
       '-o',
       outPath,
       url,
-    ];
-    await runCommand(spawn, tools.downloader, args, {
-      signal,
-      timeoutMs,
-      errorCode: 'DOWNLOAD_FAILED',
-      onStdoutLine: (line) => {
-        const p = parseProgressLine(line);
-        if (p && onProgress) onProgress(p);
-      },
-    });
+    ]);
+    const retries = Math.max(0, Number(maxDownloadRetries) || 0);
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
+      try {
+        await runCommand(spawn, tools.downloader, args, {
+          signal,
+          timeoutMs,
+          resetTimeoutOnProgress: true,
+          errorCode: 'DOWNLOAD_FAILED',
+          onStdoutLine: (line) => {
+            const p = parseProgressLine(line);
+            if (p && onProgress) onProgress(p);
+          },
+        });
+        return;
+      } catch (err) {
+        const isPermanent = isAbortError(err) || NON_RETRYABLE_DOWNLOAD_ERRORS.has(err?.code);
+        if (isPermanent || attempt >= retries) {
+          throw err;
+        }
+        await sleepAbortable(retryDelayMs * (attempt + 1), signal);
+      }
+    }
   }
 
   async function prepare(video, config, jobId, signal, onProgress) {
@@ -461,7 +673,7 @@ function createEngine({ tools, spawn = defaultSpawn, checkSpace = checkDiskSpace
     const metaRes = await runCommand(
       spawn,
       tools.downloader,
-      ['--ignore-config', '--no-warnings', '--no-playlist', '--dump-single-json', url],
+      withJsRuntime(['--ignore-config', '--no-warnings', '--no-playlist', '--dump-single-json', url]),
       { signal, timeoutMs, errorCode: 'INSPECT_FAILED' },
     );
 
@@ -563,12 +775,39 @@ function createEngine({ tools, spawn = defaultSpawn, checkSpace = checkDiskSpace
     return staging.root;
   }
 
+  function releaseVideo(jobId, videoId, quality = 1080) {
+    const id = String(jobId ?? '').trim();
+    const safeVid = String(videoId ?? '').replace(/[^A-Za-z0-9_-]/g, '');
+    if (!id || !safeVid) return;
+    const target = jobStagingMap.get(id) || staging;
+    const dir = path.join(target.root, id);
+    const baseKey = `${safeVid}_${Number(quality) || 1080}p`;
+    const candidates = [
+      `${baseKey}.out.mp4`,
+      `${baseKey}.video.mp4`,
+      `${baseKey}.video.mp4.part`,
+      `${baseKey}.audio.m4a`,
+      `${baseKey}.audio.m4a.part`,
+      `${baseKey}.merging.mp4`,
+    ];
+    for (const name of candidates) {
+      const filePath = path.join(dir, name);
+      if (!target.isInsideStaging(filePath)) continue;
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch {
+        // ignore transient unlink failures
+      }
+    }
+  }
+
   return {
     inspect,
     prepare,
     setRoot,
     getRoot: () => staging.root,
     getJobDir,
+    releaseVideo,
     release: (jobId) => {
       const target = jobStagingMap.get(jobId) || staging;
       jobStagingMap.delete(jobId);
@@ -581,5 +820,7 @@ function createEngine({ tools, spawn = defaultSpawn, checkSpace = checkDiskSpace
 module.exports = {
   selectStreams,
   computeQualitySizeMap,
+  parseProgressLine,
+  sanitizeStderrError,
   createEngine,
 };

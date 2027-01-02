@@ -67,6 +67,70 @@ function clonePlaylist(pl, liveStatus, syncedCount) {
 }
 
 /**
+ * Abortable semaphore whose limit is read dynamically on every acquire/release/kick.
+ * @param {() => number} getLimit
+ */
+function createSemaphore(getLimit) {
+  let active = 0;
+  const waiters = [];
+
+  const effectiveLimit = () => {
+    const n = Number(getLimit?.());
+    return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
+  };
+
+  function drain() {
+    while (waiters.length > 0 && active < effectiveLimit()) {
+      const waiter = waiters.shift();
+      if (!waiter || waiter.done) continue;
+      waiter.done = true;
+      waiter.cleanup?.();
+      active += 1;
+      waiter.resolve(makeRelease());
+    }
+  }
+
+  function makeRelease() {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      active = Math.max(0, active - 1);
+      drain();
+    };
+  }
+
+  function acquire(signal) {
+    if (signal?.aborted) {
+      return Promise.reject(createServiceError('CANCELLED', 'Cancelled'));
+    }
+    if (active < effectiveLimit() && waiters.length === 0) {
+      active += 1;
+      return Promise.resolve(makeRelease());
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = { done: false, resolve, reject, cleanup: null };
+      const onAbort = () => {
+        if (waiter.done) return;
+        waiter.done = true;
+        const idx = waiters.indexOf(waiter);
+        if (idx >= 0) waiters.splice(idx, 1);
+        reject(createServiceError('CANCELLED', 'Cancelled'));
+      };
+      waiter.cleanup = () => signal?.removeEventListener('abort', onAbort);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      waiters.push(waiter);
+      drain();
+    });
+  }
+
+  return {
+    acquire,
+    kick: drain,
+  };
+}
+
+/**
  * Creates the per-account YouTube sync orchestrator service.
  * @param {{
  *   store: ReturnType<import('./store').openStore>,
@@ -75,22 +139,37 @@ function clonePlaylist(pl, liveStatus, syncedCount) {
  *   emit?: (snapshot: object) => void,
  *   sessionId: string,
  *   probeTools?: () => Promise<{ ok: boolean, errorCode?: string, versions?: object }>,
+ *   getDesiredConcurrency?: () => { maxConcurrency?: number, downloadConcurrency?: number },
+ *   progressThrottleMs?: number,
  * }} deps
  */
-function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTools }) {
+function createYoutubeService({
+  store,
+  engine,
+  adapter,
+  emit,
+  sessionId,
+  probeTools,
+  getDesiredConcurrency,
+  progressThrottleMs = 250,
+}) {
   let revision = 0;
   let paused = false;
   let pauseRequested = false;
   let disposed = false;
   let disposing = false;
   let toolsStatus = { ok: true };
-  let progress = null;
-  let activeJob = null;
-  let activeAbort = null;
-  let pumpPromise = null;
+  let reprobePromise = null;
+  let activeJobs = [];
+  let activeAborts = new Map();
+  let activeProgressByVideoId = new Map();
+  let runningJobPromises = new Set();
   let retryFilterByJobId = new Map();
   let selectedFilterByJobId = new Map();
   let lastSyncedCountByPlaylistId = new Map();
+  let activeBatchProgress = new Map();
+  let lastProgressPublishAt = 0;
+  let progressPublishTimer = null;
   let inspectCache = new Map();
   const INSPECT_CACHE_TTL_MS = 10 * 60 * 1000;
   const INSPECT_CACHE_MAX = 10;
@@ -104,8 +183,38 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     customVideoFolder: null,
     customPlaylistFolder: null,
     tempDir: null,
+    dedupeAcrossPlaylists: true,
   };
   let sourceModPromise = null;
+
+  function resolveConcurrency() {
+    if (typeof getDesiredConcurrency !== 'function') {
+      return { maxConcurrency: 1, downloadConcurrency: 1 };
+    }
+    const raw = getDesiredConcurrency() || {};
+    const maxConcurrency = Math.max(1, Math.min(20, Math.floor(Number(raw.maxConcurrency) || 1)));
+    const rawDl = Number(raw.downloadConcurrency);
+    const downloadConcurrency = Number.isFinite(rawDl) && rawDl >= 1
+      ? Math.max(1, Math.min(maxConcurrency, Math.floor(rawDl)))
+      : Math.max(1, Math.min(3, maxConcurrency));
+    return { maxConcurrency, downloadConcurrency };
+  }
+
+  const itemSlots = createSemaphore(() => resolveConcurrency().maxConcurrency);
+  const downloadSlots = createSemaphore(() => resolveConcurrency().downloadConcurrency);
+
+  function removeActiveJob(jobId) {
+    activeJobs = activeJobs.filter((j) => j.id !== jobId);
+    activeAborts.delete(jobId);
+  }
+
+  function clearJobProgress(job) {
+    if (!job || !Array.isArray(job.items)) return;
+    for (const it of job.items) {
+      if (it?.videoId) activeProgressByVideoId.delete(it.videoId);
+    }
+    if (job.source?.id) activeProgressByVideoId.delete(job.source.id);
+  }
 
   async function loadSource() {
     if (!sourceModPromise) sourceModPromise = import('./source.mjs');
@@ -117,9 +226,10 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
   }
 
   function findLockingJobForPlaylist(playlistId) {
-    if (activeJob && activeJob.source.kind === 'playlist' && activeJob.source.id === playlistId) {
-      return activeJob;
-    }
+    const activeMatch = activeJobs.find(
+      (j) => j.source.kind === 'playlist' && j.source.id === playlistId,
+    );
+    if (activeMatch) return activeMatch;
     return queuedJobs.find(
       (j) => j.source.kind === 'playlist' && j.source.id === playlistId && LOCKING_STATUSES.has(j.status),
     ) || null;
@@ -193,7 +303,33 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     }
   }
 
+  function aggregateBatchProgress() {
+    if (activeBatchProgress.size === 0) return null;
+    let total = 0;
+    let processed = 0;
+    let added = 0;
+    let skipped = 0;
+    let failed = 0;
+    let expanding = false;
+    for (const entry of activeBatchProgress.values()) {
+      total += entry.total || 0;
+      processed += entry.processed || 0;
+      added += entry.added || 0;
+      skipped += entry.skipped || 0;
+      failed += entry.failed || 0;
+      if (entry.expanding) expanding = true;
+    }
+    return { total, processed, added, skipped, failed, expanding };
+  }
+
   function buildSnapshot() {
+    const firstActive = activeJobs[0] || null;
+    const progressEntries = [...activeProgressByVideoId.entries()];
+    const firstProgress = progressEntries.length > 0 ? progressEntries[0][1] : null;
+    const progressByVideoId = {};
+    for (const [vid, val] of progressEntries) {
+      progressByVideoId[vid] = { ...val };
+    }
     return {
       sessionId,
       revision,
@@ -205,25 +341,57 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
       },
       prefs: { ...prefs },
       playlists: playlists.map((pl) => {
-        const activeSaved = (activeJob && activeJob.source?.kind === 'playlist' && activeJob.source?.id === pl.id)
-          ? (activeJob.items || []).filter((it) => it.outcome === 'saved' || it.outcome === 'skipped').length
+        const activeMatch = activeJobs.find(
+          (j) => j.source?.kind === 'playlist' && j.source?.id === pl.id,
+        );
+        const activeSaved = activeMatch
+          ? (activeMatch.items || []).filter((it) => it.outcome === 'saved' || it.outcome === 'skipped').length
           : 0;
         const baseSynced = lastSyncedCountByPlaylistId.get(pl.id) ?? pl.synced ?? 0;
         const syncedCount = Math.max(baseSynced, activeSaved);
         return clonePlaylist(pl, playlistLiveStatus(pl, syncedCount), syncedCount);
       }),
-      active: cloneJob(activeJob),
+      active: cloneJob(firstActive),
+      activeJobs: activeJobs.map(cloneJob),
       queued: queuedJobs.map(cloneJob),
       recent: recentJobs.map(cloneJob),
-      progress: progress ? { ...progress } : null,
+      progress: firstProgress ? { ...firstProgress } : null,
+      progressByVideoId,
+      batchProgress: aggregateBatchProgress(),
     };
   }
 
   function publish() {
+    if (progressPublishTimer) {
+      clearTimeout(progressPublishTimer);
+      progressPublishTimer = null;
+    }
     if (disposed) return;
+    lastProgressPublishAt = Date.now();
     revision += 1;
     if (typeof emit === 'function') {
       emit(buildSnapshot());
+    }
+  }
+
+  function publishProgress(force = false) {
+    if (disposed || disposing) return;
+    const interval = Math.max(0, Number(progressThrottleMs) || 0);
+    if (force || interval === 0) {
+      publish();
+      return;
+    }
+    const elapsed = Date.now() - lastProgressPublishAt;
+    if (elapsed >= interval) {
+      publish();
+      return;
+    }
+    if (!progressPublishTimer) {
+      progressPublishTimer = setTimeout(() => {
+        progressPublishTimer = null;
+        if (!disposed && !disposing) publish();
+      }, Math.max(10, interval - elapsed));
+      progressPublishTimer.unref?.();
     }
   }
 
@@ -235,11 +403,11 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     }
   }
 
-  async function getExistingIdsForConfig(config, candidateIds = []) {
+  async function getExistingIdsForConfig(config, candidateIds = [], { acrossVault = false } = {}) {
     if (!config?.chatId) return new Set();
     if (typeof adapter.existingIds === 'function') {
       try {
-        return await adapter.existingIds(config);
+        return await adapter.existingIds(config, acrossVault ? { acrossVault: true } : undefined);
       } catch {
         return new Set();
       }
@@ -247,7 +415,7 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     const found = new Set();
     for (const vid of candidateIds) {
       try {
-        if (await adapter.has(config, vid)) found.add(vid);
+        if (await adapter.has(config, vid, acrossVault ? { acrossVault: true } : undefined)) found.add(vid);
       } catch {
         // ignore transient lookup failure
       }
@@ -342,20 +510,24 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     await Promise.all(tasks);
   }
 
-  function pauseActiveJob(job, interruptedItem = null) {
-    if (interruptedItem && interruptedItem.outcome === 'pending') {
-      interruptedItem.stage = 'scan';
-      interruptedItem.bytes = 0;
-      interruptedItem.errorCode = null;
-      interruptedItem.errorDetail = null;
+  function pauseActiveJob(job, interruptedItems = null) {
+    const list = Array.isArray(interruptedItems)
+      ? interruptedItems
+      : (interruptedItems ? [interruptedItems] : []);
+    for (const item of list) {
+      if (item && item.outcome === 'pending') {
+        item.stage = 'scan';
+        item.bytes = 0;
+        item.errorCode = null;
+        item.errorDetail = null;
+      }
     }
     job.status = 'paused';
     persistJob(job);
     paused = true;
+    clearJobProgress(job);
+    removeActiveJob(job.id);
     queuedJobs = [job, ...queuedJobs.filter((j) => j.id !== job.id)];
-    activeJob = null;
-    activeAbort = null;
-    progress = null;
     publish();
   }
 
@@ -367,10 +539,8 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     persistJob(job);
     retryFilterByJobId.delete(job.id);
     selectedFilterByJobId.delete(job.id);
-    progress = null;
-
-    activeJob = null;
-    activeAbort = null;
+    clearJobProgress(job);
+    removeActiveJob(job.id);
     queuedJobs = queuedJobs.filter((j) => j.id !== job.id);
     recentJobs = [cloneJob(job), ...recentJobs.filter((j) => j.id !== job.id)].slice(0, 30);
 
@@ -406,22 +576,47 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     publish();
   }
 
+  async function ensureToolsReady() {
+    if (toolsStatus?.ok || typeof probeTools !== 'function') {
+      return toolsStatus;
+    }
+    if (reprobePromise) {
+      return reprobePromise;
+    }
+    reprobePromise = Promise.resolve()
+      .then(() => probeTools())
+      .catch(() => ({ ok: false, errorCode: 'TOOLS_INVALID' }))
+      .then((status) => {
+        if (!disposed && !disposing) {
+          toolsStatus = status;
+          publish();
+        }
+        return toolsStatus;
+      })
+      .finally(() => {
+        reprobePromise = null;
+      });
+    return reprobePromise;
+  }
+
   async function runSingleJob(job) {
-    activeJob = job;
     const abort = new AbortController();
-    activeAbort = abort;
+    activeJobs.push(job);
+    activeAborts.set(job.id, abort);
     const signal = abort.signal;
     const retryOnlyIds = retryFilterByJobId.get(job.id) || null;
     const selectedOnlyIds = selectedFilterByJobId.get(job.id) || null;
 
     if (!toolsStatus?.ok) {
+      await ensureToolsReady();
+    }
+    if (!toolsStatus?.ok) {
       job.status = 'blocked';
       job.errorCode = toolsStatus?.errorCode || 'TOOLS_MISSING';
       persistJob(job);
       paused = true;
+      removeActiveJob(job.id);
       queuedJobs = [job, ...queuedJobs.filter((j) => j.id !== job.id)];
-      activeJob = null;
-      activeAbort = null;
       publish();
       return;
     }
@@ -433,9 +628,8 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
       job.errorCode = err?.code || 'VAULT_UNAVAILABLE';
       persistJob(job);
       paused = true;
+      removeActiveJob(job.id);
       queuedJobs = [job, ...queuedJobs.filter((j) => j.id !== job.id)];
-      activeJob = null;
-      activeAbort = null;
       publish();
       return;
     }
@@ -495,8 +689,8 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
           if (disposing) {
             job.status = 'interrupted';
             persistJob(job);
-            activeJob = null;
-            activeAbort = null;
+            clearJobProgress(job);
+            removeActiveJob(job.id);
             return;
           }
           if (pauseRequested) {
@@ -517,109 +711,106 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     persistJob(job);
     publish();
 
-    for (let i = 0; i < job.items.length; i += 1) {
-      const item = job.items[i];
-      if (item.outcome === 'saved' || item.outcome === 'skipped') {
-        continue;
-      }
-      if (signal.aborted) {
-        if (disposing) {
-          job.status = 'interrupted';
-          persistJob(job);
-          activeJob = null;
-          activeAbort = null;
-          return;
-        }
-        if (pauseRequested) {
-          pauseActiveJob(job, item);
-          return;
-        }
-        finalizeJob(job, 'cancelled', null);
-        return;
-      }
+    const pendingItems = job.items.filter((it) => it.outcome !== 'saved' && it.outcome !== 'skipped');
+    let nextIndex = 0;
+    let blockingError = null;
+    const interruptedItems = [];
+    const { maxConcurrency } = resolveConcurrency();
+    const workerCount = Math.min(maxConcurrency, Math.max(1, pendingItems.length));
 
-      // Reconcile against Vault index first (critical for recovery after crash & mobile dedup).
+    async function processItem(item) {
+      let releaseItem = null;
+      let preserveStaging = false;
       try {
-        if (await adapter.has(job.config, item.videoId)) {
-          item.stage = 'verify';
-          item.outcome = 'skipped';
-          item.errorCode = null;
-          persistJob(job);
-          updateLivePlaylistProgress(job, item.videoId);
-          publish();
-          if (pauseRequested) {
-            job.status = 'paused';
+        releaseItem = await itemSlots.acquire(signal);
+        if (signal.aborted || blockingError || pauseRequested || disposing) {
+          interruptedItems.push(item);
+          return;
+        }
+
+        // Reconcile against Vault index first (critical for recovery after crash & mobile dedup).
+        try {
+          const acrossVault = prefs.dedupeAcrossPlaylists !== false;
+          if (await adapter.has(job.config, item.videoId, { acrossVault })) {
+            item.stage = 'verify';
+            item.outcome = 'skipped';
+            item.errorCode = null;
             persistJob(job);
-            paused = true;
-            queuedJobs = [job, ...queuedJobs.filter((j) => j.id !== job.id)];
-            activeJob = null;
-            activeAbort = null;
-            progress = null;
+            updateLivePlaylistProgress(job, item.videoId);
             publish();
             return;
           }
-          continue;
+        } catch (err) {
+          if (BLOCKING_ERROR_CODES.has(err?.code)) {
+            blockingError = err.code;
+            interruptedItems.push(item);
+            abort.abort();
+            return;
+          }
         }
-      } catch (err) {
-        if (BLOCKING_ERROR_CODES.has(err?.code)) {
-          job.status = 'blocked';
-          job.errorCode = err.code;
-          persistJob(job);
-          paused = true;
-          queuedJobs = [job, ...queuedJobs.filter((j) => j.id !== job.id)];
-          activeJob = null;
-          activeAbort = null;
-          progress = null;
-          publish();
+
+        if (signal.aborted || blockingError || pauseRequested || disposing) {
+          interruptedItems.push(item);
           return;
         }
-      }
 
-      // Prepare (download / merge)
-      let prepared = null;
-      let preserveStaging = false;
-      try {
-        item.stage = 'download';
-        item.outcome = 'pending';
-        item.errorCode = null;
-        persistJob(job);
-        progress = {
-          videoId: item.videoId,
-          stage: 'download',
-          bytes: 0,
-          totalBytes: null,
-          speedBps: 0,
-          etaSec: null,
-          uploaderLabel: null,
-          uploaderType: null,
-        };
-        publish();
+        let prepared = null;
+        let releaseDownload = null;
+        try {
+          releaseDownload = await downloadSlots.acquire(signal);
+          item.stage = 'download';
+          item.outcome = 'pending';
+          item.errorCode = null;
+          persistJob(job);
+          activeProgressByVideoId.set(item.videoId, {
+            videoId: item.videoId,
+            stage: 'download',
+            bytes: 0,
+            totalBytes: null,
+            speedBps: 0,
+            etaSec: null,
+            uploaderLabel: null,
+            uploaderType: null,
+          });
+          publish();
 
-        prepared = await engine.prepare(
-          { id: item.videoId, title: item.title },
-          job.config,
-          job.id,
-          signal,
-          (p) => {
-            item.stage = p.stage || item.stage;
-            item.bytes = p.bytes || 0;
-            item.totalBytes = p.totalBytes ?? null;
-            progress = {
-              videoId: item.videoId,
-              stage: p.stage || 'download',
-              bytes: p.bytes || 0,
-              totalBytes: p.totalBytes ?? null,
-              speedBps: p.speedBps || 0,
-              etaSec: p.etaSec ?? null,
-            };
-            publish();
-          },
-        );
+          prepared = await engine.prepare(
+            { id: item.videoId, title: item.title },
+            job.config,
+            job.id,
+            signal,
+            (p) => {
+              const prevStage = item.stage;
+              const nextStage = p.stage || item.stage;
+              item.stage = nextStage;
+              item.bytes = p.bytes || 0;
+              item.totalBytes = p.totalBytes ?? null;
+              activeProgressByVideoId.set(item.videoId, {
+                videoId: item.videoId,
+                stage: p.stage || 'download',
+                bytes: p.bytes || 0,
+                totalBytes: p.totalBytes ?? null,
+                speedBps: p.speedBps || 0,
+                etaSec: p.etaSec ?? null,
+              });
+              publishProgress(nextStage !== prevStage);
+            },
+          );
+        } finally {
+          releaseDownload?.();
+        }
 
-        // Upload & verify
+        // Upload & verify (download slot already released so next video downloads while this uploads)
         item.stage = job.config.encrypt ? 'encrypt' : 'upload';
         persistJob(job);
-        progress = { videoId: item.videoId, stage: item.stage, bytes: 0, totalBytes: prepared.size || null, speedBps: 0, etaSec: null };
+        activeProgressByVideoId.set(item.videoId, {
+          videoId: item.videoId,
+          stage: item.stage,
+          bytes: 0,
+          totalBytes: prepared.size || null,
+          speedBps: 0,
+          etaSec: null,
+        });
         publish();
 
         const uploadRes = await adapter.upload({
@@ -628,18 +819,22 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
           localPath: prepared.localPath,
           signal,
           onProgress: (p) => {
+            const prevStage = item.stage;
             item.stage = 'upload';
-            progress = {
+            const prev = activeProgressByVideoId.get(item.videoId);
+            const nextUploaderLabel = p.uploaderLabel ?? prev?.uploaderLabel ?? null;
+            const uploaderChanged = nextUploaderLabel !== (prev?.uploaderLabel ?? null);
+            activeProgressByVideoId.set(item.videoId, {
               videoId: item.videoId,
               stage: 'upload',
               bytes: Math.round((prepared.size || 0) * (p.fraction || 0)),
               totalBytes: prepared.size || null,
               speedBps: p.speedBps || 0,
               etaSec: null,
-              uploaderLabel: p.uploaderLabel ?? progress?.uploaderLabel ?? null,
-              uploaderType: p.uploaderType ?? progress?.uploaderType ?? null,
-            };
-            publish();
+              uploaderLabel: nextUploaderLabel,
+              uploaderType: p.uploaderType ?? prev?.uploaderType ?? null,
+            });
+            publishProgress(prevStage !== 'upload' || uploaderChanged);
           },
         });
 
@@ -652,65 +847,83 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
         if (uploadRes.outcome === 'saved' || uploadRes.outcome === 'skipped') {
           updateLivePlaylistProgress(job, item.videoId);
         }
-        progress = null;
+        activeProgressByVideoId.delete(item.videoId);
         publish();
+        ensurePump();
       } catch (err) {
         if (isAbortErr(err)) {
-          if (disposing) {
+          if (disposing || pauseRequested) {
             preserveStaging = true;
-            job.status = 'interrupted';
-            persistJob(job);
-            activeJob = null;
-            activeAbort = null;
-            progress = null;
-            return;
           }
-          if (pauseRequested) {
-            preserveStaging = true;
-            pauseActiveJob(job, item);
-            return;
-          }
-          finalizeJob(job, 'cancelled', null);
+          interruptedItems.push(item);
           return;
         }
         if (BLOCKING_ERROR_CODES.has(err?.code)) {
           preserveStaging = true;
-          job.status = 'blocked';
-          job.errorCode = err.code;
+          blockingError = err.code;
           item.errorCode = err.code;
           item.errorDetail = err?.message ? String(err.message).slice(0, 2000) : null;
           persistJob(job);
-          paused = true;
-          queuedJobs = [job, ...queuedJobs.filter((j) => j.id !== job.id)];
-          activeJob = null;
-          activeAbort = null;
-          progress = null;
-          publish();
+          interruptedItems.push(item);
+          abort.abort();
           return;
         }
         item.outcome = 'failed';
         item.errorCode = err?.code || 'UPLOAD_FAILED';
         item.errorDetail = err?.message ? String(err.message).slice(0, 2000) : null;
         persistJob(job);
-        progress = null;
+        activeProgressByVideoId.delete(item.videoId);
         publish();
       } finally {
         if (!preserveStaging) {
-          engine.release?.(job.id);
+          if (typeof engine.releaseVideo === 'function') {
+            engine.releaseVideo(job.id, item.videoId, job.config?.quality);
+          } else if (maxConcurrency === 1) {
+            engine.release?.(job.id);
+          }
         }
+        releaseItem?.();
       }
+    }
 
-      if (pauseRequested) {
-        job.status = 'paused';
-        persistJob(job);
-        paused = true;
-        queuedJobs = [job, ...queuedJobs.filter((j) => j.id !== job.id)];
-        activeJob = null;
-        activeAbort = null;
-        progress = null;
-        publish();
-        return;
-      }
+    const workers = [];
+    for (let w = 0; w < workerCount; w += 1) {
+      workers.push((async () => {
+        while (!signal.aborted && !blockingError && !pauseRequested && !disposing) {
+          const idx = nextIndex;
+          nextIndex += 1;
+          if (idx >= pendingItems.length) break;
+          await processItem(pendingItems[idx]);
+        }
+      })());
+    }
+    await Promise.all(workers);
+
+    if (disposing) {
+      job.status = 'interrupted';
+      persistJob(job);
+      clearJobProgress(job);
+      removeActiveJob(job.id);
+      return;
+    }
+    if (blockingError) {
+      job.status = 'blocked';
+      job.errorCode = blockingError;
+      persistJob(job);
+      paused = true;
+      clearJobProgress(job);
+      removeActiveJob(job.id);
+      queuedJobs = [job, ...queuedJobs.filter((j) => j.id !== job.id)];
+      publish();
+      return;
+    }
+    if (pauseRequested) {
+      pauseActiveJob(job, interruptedItems);
+      return;
+    }
+    if (signal.aborted) {
+      finalizeJob(job, 'cancelled', null);
+      return;
     }
 
     const saved = job.items.filter((it) => it.outcome === 'saved' || it.outcome === 'skipped').length;
@@ -719,25 +932,59 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     finalizeJob(job, finalStatus, failed > 0 && saved === 0 ? 'JOB_FAILED' : null);
   }
 
-  function ensurePump() {
-    if (pumpPromise || disposed || paused || queuedJobs.length === 0) return;
-    pumpPromise = (async () => {
-      try {
-        while (!disposed && !paused && queuedJobs.length > 0) {
-          const next = queuedJobs.shift();
-          if (!next || TERMINAL_STATUSES.has(next.status)) continue;
-          await runSingleJob(next);
-        }
-      } finally {
-        pumpPromise = null;
-        if (!disposed && !paused && queuedJobs.length > 0) {
-          ensurePump();
-        }
+  function activePendingSlotCount(maxConcurrency) {
+    let total = 0;
+    for (const j of activeJobs) {
+      if (Array.isArray(j.items) && j.items.length > 0) {
+        total += j.items.filter((it) => !it.outcome || it.outcome === 'pending').length;
+      } else if (j.source?.kind === 'video') {
+        total += 1;
+      } else if (Number(j.total) > 0) {
+        total += Number(j.total);
+      } else {
+        total += maxConcurrency;
       }
-    })();
+    }
+    return total;
+  }
+
+  function ensurePump() {
+    if (disposed || paused || queuedJobs.length === 0) return;
+    const { maxConcurrency } = resolveConcurrency();
+    while (
+      !disposed
+      && !paused
+      && queuedJobs.length > 0
+      && activeJobs.length < maxConcurrency
+      && activePendingSlotCount(maxConcurrency) < maxConcurrency
+    ) {
+      const next = queuedJobs.shift();
+      if (!next || TERMINAL_STATUSES.has(next.status)) continue;
+      let promise;
+      promise = (async () => {
+        try {
+          await runSingleJob(next);
+        } finally {
+          runningJobPromises.delete(promise);
+          if (!disposed && !paused && queuedJobs.length > 0) {
+            ensurePump();
+          }
+        }
+      })();
+      runningJobPromises.add(promise);
+    }
+  }
+
+  function syncConcurrency() {
+    itemSlots.kick();
+    downloadSlots.kick();
+    ensurePump();
   }
 
   async function inspectWithCache(source, { force = false } = {}) {
+    if (!toolsStatus?.ok) {
+      await ensureToolsReady();
+    }
     if (!toolsStatus?.ok) {
       throw createServiceError(toolsStatus?.errorCode || 'TOOLS_MISSING', 'YouTube tools missing');
     }
@@ -749,14 +996,22 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
       }
     }
     const raw = await engine.inspect(source);
-    const videos = Array.isArray(raw?.videos) ? raw.videos : [];
-    const info = {
-      kind: source.kind,
-      id: source.id,
-      title: raw?.title || (source.kind === 'playlist' ? source.id : 'YouTube Video'),
-      thumbnailUrl: raw?.thumbnailUrl || videos[0]?.thumbnailUrl || null,
-      videos,
-    };
+    const info = source.kind === 'channel_playlists'
+      ? {
+          kind: 'channel_playlists',
+          id: source.id,
+          title: raw?.title || source.id,
+          thumbnailUrl: raw?.thumbnailUrl || null,
+          playlists: Array.isArray(raw?.playlists) ? raw.playlists : [],
+          videos: [],
+        }
+      : {
+          kind: source.kind,
+          id: source.id,
+          title: raw?.title || (source.kind === 'playlist' ? source.id : 'YouTube Video'),
+          thumbnailUrl: raw?.thumbnailUrl || (Array.isArray(raw?.videos) ? raw.videos[0]?.thumbnailUrl : null) || null,
+          videos: Array.isArray(raw?.videos) ? raw.videos : [],
+        };
     if (inspectCache.size >= INSPECT_CACHE_MAX) {
       const oldestKey = inspectCache.keys().next().value;
       if (oldestKey) inspectCache.delete(oldestKey);
@@ -787,12 +1042,36 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     switch (command.type) {
       case 'inspect': {
         const src = command.source;
-        if (!src || (src.kind !== 'video' && src.kind !== 'playlist') || !src.id) {
+        if (
+          !src
+          || (src.kind !== 'video' && src.kind !== 'playlist' && src.kind !== 'channel_playlists')
+          || !src.id
+        ) {
           throw createServiceError('INVALID_SOURCE', 'Invalid source');
         }
         const info = await inspectWithCache(src);
         if (disposed || disposing) {
           throw createServiceError('SESSION_DISPOSED', 'Session is disposed');
+        }
+        if (src.kind === 'channel_playlists') {
+          const annotatedPlaylists = (Array.isArray(info.playlists) ? info.playlists : []).map((pl) => {
+            const savedPl = playlists.find((p) => p.id === pl.id);
+            const alreadyQueued = Boolean(findLockingJobForPlaylist(pl.id));
+            const savedStatus = savedPl ? playlistLiveStatus(savedPl) : null;
+            const alreadyCompleted = Boolean(savedPl && savedStatus === 'completed');
+            return {
+              ...pl,
+              savedStatus,
+              alreadyQueued,
+              alreadyCompleted,
+            };
+          });
+          return {
+            info: {
+              ...info,
+              playlists: annotatedPlaylists,
+            },
+          };
         }
         const savedPl = src.kind === 'playlist' ? playlists.find((p) => p.id === src.id) : null;
         const targetChatId = savedPl?.config?.chatId || command.chatId || prefs.chatId || '';
@@ -804,6 +1083,7 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
           const existingSet = await getExistingIdsForConfig(
             { chatId: targetChatId, folder: targetFolder },
             info.videos.map((v) => v.id),
+            { acrossVault: prefs.dedupeAcrossPlaylists !== false },
           );
           annotatedVideos = info.videos.map((v) => {
             const exists = existingSet.has(v.id);
@@ -931,6 +1211,9 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
           throw createServiceError('INVALID_SOURCE', 'Invalid source');
         }
         if (!toolsStatus?.ok) {
+          await ensureToolsReady();
+        }
+        if (!toolsStatus?.ok) {
           throw createServiceError(toolsStatus?.errorCode || 'TOOLS_MISSING', 'YouTube tools missing');
         }
         const cfg = normalizeConfig(command.config);
@@ -1028,6 +1311,160 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
         return { jobId: job.id };
       }
 
+      case 'enqueueBatch': {
+        if (!toolsStatus?.ok) {
+          await ensureToolsReady();
+        }
+        if (!toolsStatus?.ok) {
+          throw createServiceError(toolsStatus?.errorCode || 'TOOLS_MISSING', 'YouTube tools missing');
+        }
+        const baseCfg = normalizeConfig(command.config);
+        await adapter.check(baseCfg);
+
+        const rawSources = Array.isArray(command.sources) ? command.sources : [];
+        const uniqueSources = [];
+        const seenKeys = new Set();
+        const jobIds = [];
+        let skipped = 0;
+        const failed = [];
+
+        const batchId = `batch_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+        const hasChannelSource = rawSources.some((s) => s?.kind === 'channel_playlists');
+        const batchEntry = {
+          total: 0,
+          processed: 0,
+          added: 0,
+          skipped: 0,
+          failed: 0,
+          expanding: hasChannelSource,
+        };
+        activeBatchProgress.set(batchId, batchEntry);
+        if (hasChannelSource) publish();
+
+        try {
+          for (const s of rawSources) {
+            if (!s || !s.id) continue;
+            if (s.kind === 'channel_playlists') {
+              const channelId = String(s.id).trim();
+              if (!channelId) continue;
+              try {
+                const info = await inspectWithCache({ kind: 'channel_playlists', id: channelId });
+                for (const pl of Array.isArray(info.playlists) ? info.playlists : []) {
+                  const pid = String(pl?.id || '').trim();
+                  if (!pid) continue;
+                  const key = `playlist:${pid}`;
+                  if (seenKeys.has(key)) continue;
+                  const savedPl = playlists.find((p) => p.id === pid);
+                  const isLocked = Boolean(findLockingJobForPlaylist(pid));
+                  const isCompleted = Boolean(savedPl && playlistLiveStatus(savedPl) === 'completed');
+                  if (isLocked || isCompleted) {
+                    seenKeys.add(key);
+                    skipped += 1;
+                    batchEntry.skipped += 1;
+                    batchEntry.processed += 1;
+                    batchEntry.total += 1;
+                    continue;
+                  }
+                  seenKeys.add(key);
+                  uniqueSources.push({ kind: 'playlist', id: pid });
+                }
+                publish();
+              } catch (err) {
+                failed.push({ source: { kind: 'channel_playlists', id: channelId }, errorCode: err?.code || 'INSPECT_FAILED' });
+                batchEntry.failed += 1;
+                batchEntry.processed += 1;
+                batchEntry.total += 1;
+                publish();
+              }
+              continue;
+            }
+            if (s.kind !== 'video' && s.kind !== 'playlist') continue;
+            const id = String(s.id).trim();
+            const key = `${s.kind}:${id}`;
+            if (!id || seenKeys.has(key)) continue;
+            seenKeys.add(key);
+            uniqueSources.push({ kind: s.kind, id });
+          }
+
+          batchEntry.expanding = false;
+          batchEntry.total = batchEntry.processed + uniqueSources.length;
+          publish();
+
+          let cursor = 0;
+          const BATCH_CONCURRENCY = Math.min(3, Math.max(1, uniqueSources.length));
+
+          async function runWorker() {
+            while (!disposed && !disposing) {
+              const idx = cursor;
+              cursor += 1;
+              if (idx >= uniqueSources.length) break;
+              const src = uniqueSources[idx];
+              try {
+                if (src.kind === 'playlist') {
+                  if (findLockingJobForPlaylist(src.id)) {
+                    skipped += 1;
+                    batchEntry.skipped += 1;
+                    batchEntry.processed += 1;
+                    publish();
+                    continue;
+                  }
+                  const savedPl = playlists.find((p) => p.id === src.id);
+                  if (savedPl) {
+                    const res = await dispatch({
+                      type: 'enqueue',
+                      source: { kind: 'playlist', id: savedPl.id },
+                      title: savedPl.title,
+                      config: savedPl.config,
+                    });
+                    if (res?.jobId) jobIds.push(res.jobId);
+                    batchEntry.added += 1;
+                    batchEntry.processed += 1;
+                    publish();
+                    continue;
+                  }
+                }
+
+                const res = await dispatch({
+                  type: 'enqueue',
+                  source: src,
+                  config: {
+                    chatId: baseCfg.chatId,
+                    folder: '',
+                    quality: baseCfg.quality,
+                    encrypt: baseCfg.encrypt,
+                  },
+                });
+                if (res?.jobId) jobIds.push(res.jobId);
+                batchEntry.added += 1;
+                batchEntry.processed += 1;
+                publish();
+              } catch (err) {
+                if (err?.code === 'DUPLICATE_JOB') {
+                  skipped += 1;
+                  batchEntry.skipped += 1;
+                } else {
+                  failed.push({ source: src, errorCode: err?.code || 'COMMAND_FAILED' });
+                  batchEntry.failed += 1;
+                }
+                batchEntry.processed += 1;
+                publish();
+              }
+            }
+          }
+
+          await Promise.all(Array.from({ length: BATCH_CONCURRENCY }, () => runWorker()));
+        } finally {
+          activeBatchProgress.delete(batchId);
+          publish();
+        }
+        return {
+          added: jobIds.length,
+          skipped,
+          failed,
+          jobIds,
+        };
+      }
+
       case 'syncPlaylist': {
         const pid = String(command.playlistId || '').trim();
         const pl = playlists.find((p) => p.id === pid);
@@ -1084,9 +1521,9 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
 
       case 'cancel': {
         const targetId = String(command.jobId || '').trim();
-        if (activeJob && activeJob.id === targetId) {
-          pauseRequested = false;
-          activeAbort?.abort();
+        const activeTarget = activeJobs.find((j) => j.id === targetId);
+        if (activeTarget) {
+          activeAborts.get(targetId)?.abort();
           return { jobId: targetId };
         }
         const idx = queuedJobs.findIndex((j) => j.id === targetId);
@@ -1123,18 +1560,36 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
       case 'pause': {
         pauseRequested = true;
         paused = true;
-        if (activeJob && (activeJob.status === 'running' || activeJob.status === 'scanning' || activeJob.status === 'pausing')) {
-          activeJob.status = 'paused';
-          persistJob(activeJob);
-          publish();
-          activeAbort?.abort();
-          return {};
+        let hadRunning = false;
+        for (const job of activeJobs) {
+          if (job.status === 'running' || job.status === 'scanning' || job.status === 'pausing') {
+            job.status = 'pausing';
+            persistJob(job);
+            hadRunning = true;
+          }
         }
         publish();
+        if (hadRunning) {
+          for (const controller of activeAborts.values()) {
+            controller.abort();
+          }
+        }
         return {};
       }
 
       case 'resume': {
+        if (!toolsStatus?.ok) {
+          await ensureToolsReady();
+        }
+        if (toolsStatus?.ok) {
+          for (const qJob of queuedJobs) {
+            if (qJob.status === 'blocked' && String(qJob.errorCode || '').startsWith('TOOLS_')) {
+              qJob.status = 'queued';
+              qJob.errorCode = null;
+              persistJob(qJob);
+            }
+          }
+        }
         pauseRequested = false;
         paused = false;
         publish();
@@ -1151,9 +1606,15 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     if (disposed) return;
     disposing = true;
     pauseRequested = true;
-    activeAbort?.abort();
-    if (pumpPromise) {
-      await pumpPromise.catch(() => {});
+    if (progressPublishTimer) {
+      clearTimeout(progressPublishTimer);
+      progressPublishTimer = null;
+    }
+    for (const controller of activeAborts.values()) {
+      controller.abort();
+    }
+    if (runningJobPromises.size > 0) {
+      await Promise.allSettled([...runningJobPromises]);
     }
     disposed = true;
     try {
@@ -1174,6 +1635,7 @@ function createYoutubeService({ store, engine, adapter, emit, sessionId, probeTo
     init,
     snapshot: buildSnapshot,
     dispatch,
+    syncConcurrency,
     getDownloadFolder,
     dispose,
   };

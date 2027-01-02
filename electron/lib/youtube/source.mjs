@@ -2,6 +2,8 @@ export const YOUTUBE_DEFAULT_ROOT_FOLDER = '/YouTube/';
 export const YOUTUBE_SINGLE_VIDEOS_FOLDER = '/YouTube/Single Videos/';
 
 const VALID_ID_RE = /^[A-Za-z0-9_-]+$/;
+const VALID_CHANNEL_HANDLE_RE = /^@[A-Za-z0-9._-]+$/;
+const VALID_CHANNEL_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const INVALID_NAME_CHARS_RE = /[/\\:*?"<>|\x00-\x1F]/g;
 const WHITESPACE_RE = /\s+/g;
 const VIDEO_ID_SUFFIX_RE = /\[([A-Za-z0-9_-]+)\]$/;
@@ -72,6 +74,29 @@ export function inspectSourceUrl(raw) {
   const rawListId = parsed.searchParams.get('list');
   const listId = rawListId != null ? rawListId.trim() : '';
 
+  // Recognize channel /playlists URLs on youtube.com (never youtu.be).
+  if (host !== 'youtu.be' && !listId) {
+    if (segments.length === 2 && segments[1].toLowerCase() === 'playlists' && segments[0].startsWith('@')) {
+      const handle = segments[0];
+      if (handle === '@' || handle.includes('..') || !VALID_CHANNEL_HANDLE_RE.test(handle)) {
+        throw createSourceError('INVALID_URL', 'Invalid YouTube channel handle');
+      }
+      return { kind: 'channel_playlists', channelId: handle };
+    }
+    if (
+      segments.length === 3
+      && segments[2].toLowerCase() === 'playlists'
+      && ['channel', 'c', 'user'].includes(segments[0].toLowerCase())
+    ) {
+      const prefix = segments[0].toLowerCase();
+      const seg = segments[1];
+      if (!seg || seg === '.' || seg === '..' || seg.includes('..') || !VALID_CHANNEL_SEGMENT_RE.test(seg)) {
+        throw createSourceError('INVALID_URL', 'Invalid YouTube channel identifier');
+      }
+      return { kind: 'channel_playlists', channelId: `${prefix}/${seg}` };
+    }
+  }
+
   let rawVideoId = '';
   if (host === 'youtu.be') {
     if (segments.length >= 1) {
@@ -114,6 +139,9 @@ export function inspectSourceUrl(raw) {
  */
 export function parseSource(raw, scope = 'video') {
   const inspected = inspectSourceUrl(raw);
+  if (inspected.kind === 'channel_playlists') {
+    return { kind: 'channel_playlists', id: inspected.channelId };
+  }
   if (inspected.kind === 'mixed') {
     if (scope === 'playlist') {
       return { kind: 'playlist', id: inspected.playlistId };
@@ -127,11 +155,73 @@ export function parseSource(raw, scope = 'video') {
 }
 
 /**
+ * Extracts and deduplicates YouTube video/playlist sources from free-form text.
+ * Supports newlines, spaces, commas, prose, markdown parentheses, and bare YouTube URLs.
+ * @param {string} rawText
+ * @param {{ defaultMixedScope?: 'video' | 'playlist' }} [options]
+ * @returns {{ sources: Array<{ kind: 'video' | 'playlist', id: string }>, ignoredCount: number }}
+ */
+export function extractSourcesFromText(rawText, { defaultMixedScope = 'playlist' } = {}) {
+  const text = String(rawText ?? '');
+  if (!text.trim()) {
+    return { sources: [], ignoredCount: 0 };
+  }
+
+  const scope = defaultMixedScope === 'video' ? 'video' : 'playlist';
+  const tokenRe = /https?:\/\/[^\s"'<>)\],]+|(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\/[^\s"'<>)\],]+/gi;
+  const seen = new Set();
+  const sources = [];
+  let ignoredCount = 0;
+
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    const cleaned = match[0].replace(/[.,;:!?)'"\]]+$/g, '');
+    if (!cleaned) continue;
+    try {
+      // Ensure strict URL validation via inspectSourceUrl + parseSource.
+      inspectSourceUrl(cleaned);
+      const source = parseSource(cleaned, scope);
+      const key = `${source.kind}:${source.id}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        sources.push(source);
+      }
+    } catch {
+      ignoredCount += 1;
+    }
+  }
+
+  return { sources, ignoredCount };
+}
+
+/**
  * Rebuilds a clean canonical HTTPS YouTube URL strictly from validated source kind and ID.
  * @param {{ kind: 'video' | 'playlist', id: string }} source
  * @returns {string}
  */
 export function canonical(source) {
+  if (source?.kind === 'channel_playlists') {
+    const rawId = String(source.id || '').trim();
+    if (rawId.startsWith('@')) {
+      if (rawId === '@' || rawId.includes('..') || !VALID_CHANNEL_HANDLE_RE.test(rawId)) {
+        throw createSourceError('INVALID_URL', 'Invalid YouTube channel handle');
+      }
+      return `https://www.youtube.com/${rawId}/playlists`;
+    }
+    const parts = rawId.split('/');
+    if (
+      parts.length === 2
+      && ['channel', 'c', 'user'].includes(parts[0])
+      && parts[1]
+      && parts[1] !== '.'
+      && parts[1] !== '..'
+      && !parts[1].includes('..')
+      && VALID_CHANNEL_SEGMENT_RE.test(parts[1])
+    ) {
+      return `https://www.youtube.com/${parts[0]}/${parts[1]}/playlists`;
+    }
+    throw createSourceError('INVALID_URL', 'Invalid YouTube channel ID');
+  }
   if (!source || (source.kind !== 'video' && source.kind !== 'playlist')) {
     throw createSourceError('INVALID_URL', 'Invalid YouTube source object');
   }

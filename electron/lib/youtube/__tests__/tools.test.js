@@ -225,4 +225,57 @@ describe('youtube/tools', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('probeTools retries transient TOOLS_TIMEOUT when maxRetries is enabled', async () => {
+    const { probeTools } = require('../tools');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-tools-retry-'));
+    const dlPath = path.join(dir, 'yt-dlp');
+    const ffPath = path.join(dir, 'ffmpeg');
+    fs.writeFileSync(dlPath, '#!/bin/sh\necho 1\n');
+    fs.writeFileSync(ffPath, '#!/bin/sh\necho 1\n');
+    if (process.platform !== 'win32') {
+      fs.chmodSync(dlPath, 0o755);
+      fs.chmodSync(ffPath, 0o755);
+    }
+
+    let dlCalls = 0;
+    const mockSpawn = (cmd) => {
+      const listeners = {};
+      const stdoutListeners = [];
+      const proc = {
+        stdout: { on: (ev, cb) => { if (ev === 'data') stdoutListeners.push(cb); } },
+        on: (ev, cb) => { listeners[ev] = cb; },
+        kill: () => {},
+      };
+      if (cmd === dlPath) {
+        dlCalls += 1;
+        if (dlCalls === 1) {
+          // Hang first attempt so it hits TOOLS_TIMEOUT
+          return proc;
+        }
+        setImmediate(() => {
+          stdoutListeners.forEach((cb) => cb(Buffer.from('2026.12.12\n')));
+          listeners.close?.(0);
+        });
+      } else {
+        setImmediate(() => {
+          stdoutListeners.forEach((cb) => cb(Buffer.from('ffmpeg version 6.0\n')));
+          listeners.close?.(0);
+        });
+      }
+      return proc;
+    };
+
+    try {
+      const res = await probeTools(
+        { downloader: dlPath, ffmpeg: ffPath },
+        { spawn: mockSpawn, timeoutMs: 40, maxRetries: 1 },
+      );
+      assert.equal(res.ok, true);
+      assert.equal(dlCalls, 2);
+      assert.equal(res.versions?.downloader, '2026.12.12');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

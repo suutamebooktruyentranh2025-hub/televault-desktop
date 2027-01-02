@@ -95,4 +95,86 @@ describe('youtube/source.mjs', () => {
     assert.equal(extractVideoIdFromName('Title [ZyXw_12-345].MP4.TVENC'), 'ZyXw_12-345');
     assert.equal(extractVideoIdFromName('No id here.mp4'), null);
   });
+
+  test('extractSourcesFromText parses multiple URLs, prose, bare links, mixed scope, and deduplicates', async () => {
+    const { extractSourcesFromText } = await loadSource();
+
+    const text = [
+      'Check out https://www.youtube.com/playlist?list=PL_ONE-123,',
+      'also (https://youtu.be/AbCd1234567) and www.youtube.com/playlist?list=PL_TWO_456.',
+      'Duplicate: https://www.youtube.com/playlist?list=PL_ONE-123&si=track',
+      'Mixed: https://www.youtube.com/watch?v=MixedVid123&list=PL_MIXED_789&index=2',
+      'Ignore: https://example.com/playlist?list=NOTYT and https://youtube.com.evil/playlist?list=BAD',
+      'Shorts: https://youtube.com/shorts/ShortVid_12?feature=share',
+      'Plain words without links',
+    ].join('\n');
+
+    const resPlaylistDefault = extractSourcesFromText(text);
+    assert.deepEqual(resPlaylistDefault.sources, [
+      { kind: 'playlist', id: 'PL_ONE-123' },
+      { kind: 'video', id: 'AbCd1234567' },
+      { kind: 'playlist', id: 'PL_TWO_456' },
+      { kind: 'playlist', id: 'PL_MIXED_789' },
+      { kind: 'video', id: 'ShortVid_12' },
+    ]);
+    assert.equal(resPlaylistDefault.ignoredCount, 2);
+
+    const resVideoDefault = extractSourcesFromText(
+      'https://www.youtube.com/watch?v=MixedVid123&list=PL_MIXED_789',
+      { defaultMixedScope: 'video' },
+    );
+    assert.deepEqual(resVideoDefault.sources, [{ kind: 'video', id: 'MixedVid123' }]);
+    assert.equal(resVideoDefault.ignoredCount, 0);
+
+    assert.deepEqual(extractSourcesFromText(''), { sources: [], ignoredCount: 0 });
+    assert.deepEqual(extractSourcesFromText(null), { sources: [], ignoredCount: 0 });
+    assert.deepEqual(extractSourcesFromText('just some random text'), { sources: [], ignoredCount: 0 });
+
+    const commaSeparated = extractSourcesFromText(
+      'https://www.youtube.com/playlist?list=PL1,https://www.youtube.com/playlist?list=PL2',
+    );
+    assert.deepEqual(commaSeparated.sources, [
+      { kind: 'playlist', id: 'PL1' },
+      { kind: 'playlist', id: 'PL2' },
+    ]);
+  });
+
+  test('supports channel /playlists URLs, canonicalization, extraction, and rejects invalid channel paths', async () => {
+    const { inspectSourceUrl, parseSource, canonical, extractSourcesFromText } = await loadSource();
+
+    const validCases = [
+      ['https://www.youtube.com/@Truyenhinhhomnay/playlists', { kind: 'channel_playlists', id: '@Truyenhinhhomnay' }, 'https://www.youtube.com/@Truyenhinhhomnay/playlists'],
+      ['https://m.youtube.com/@handle.name-1/playlists?view=1', { kind: 'channel_playlists', id: '@handle.name-1' }, 'https://www.youtube.com/@handle.name-1/playlists'],
+      ['https://www.youtube.com/channel/UC123_abc-XYZ/playlists', { kind: 'channel_playlists', id: 'channel/UC123_abc-XYZ' }, 'https://www.youtube.com/channel/UC123_abc-XYZ/playlists'],
+      ['https://www.youtube.com/c/MyChannel/playlists', { kind: 'channel_playlists', id: 'c/MyChannel' }, 'https://www.youtube.com/c/MyChannel/playlists'],
+      ['https://www.youtube.com/user/LegacyUser/playlists', { kind: 'channel_playlists', id: 'user/LegacyUser' }, 'https://www.youtube.com/user/LegacyUser/playlists'],
+    ];
+
+    for (const [url, expected, expectedCanonical] of validCases) {
+      assert.deepEqual(inspectSourceUrl(url), { kind: 'channel_playlists', channelId: expected.id }, `inspect: ${url}`);
+      assert.deepEqual(parseSource(url), expected, `parse: ${url}`);
+      assert.equal(canonical(expected), expectedCanonical, `canonical: ${url}`);
+    }
+
+    const badCases = [
+      'https://www.youtube.com/@handle/videos',
+      'https://www.youtube.com/@../playlists',
+      'https://www.youtube.com/@bad$char/playlists',
+      'https://www.youtube.com/channel/../playlists',
+      'https://youtu.be/@Truyenhinhhomnay/playlists',
+      'https://user:pass@www.youtube.com/@Truyenhinhhomnay/playlists',
+      'https://youtube.com.evil/@Truyenhinhhomnay/playlists',
+    ];
+    for (const bad of badCases) {
+      assert.throws(() => parseSource(bad), `expected throw for: ${bad}`);
+    }
+
+    const extracted = extractSourcesFromText(
+      'https://www.youtube.com/@Truyenhinhhomnay/playlists\nhttps://www.youtube.com/@Truyenhinhhomnay/playlists?sort=dd\nhttps://www.youtube.com/playlist?list=PL_ONE',
+    );
+    assert.deepEqual(extracted.sources, [
+      { kind: 'channel_playlists', id: '@Truyenhinhhomnay' },
+      { kind: 'playlist', id: 'PL_ONE' },
+    ]);
+  });
 });

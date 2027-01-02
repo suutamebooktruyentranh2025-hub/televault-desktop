@@ -205,4 +205,42 @@ describe('youtube/store', () => {
       cleanup();
     }
   });
+
+  test('prefs.dedupeAcrossPlaylists defaults to true and persists across reopen', () => {
+    const { openStore } = require('../store');
+    const { dirA, cleanup } = fixture();
+    try {
+      const s1 = openStore(dirA);
+      assert.equal(s1.read().prefs.dedupeAcrossPlaylists, true);
+      s1.savePrefs({
+        chatId: '-1001',
+        quality: 1080,
+        encrypt: false,
+        customVideoFolder: null,
+        customPlaylistFolder: null,
+        tempDir: null,
+        dedupeAcrossPlaylists: false,
+      });
+      s1.close();
+
+      const s2 = openStore(dirA);
+      assert.equal(s2.read().prefs.dedupeAcrossPlaylists, false);
+      s2.savePrefs({
+        chatId: '-1001',
+        quality: 1080,
+        encrypt: false,
+        customVideoFolder: null,
+        customPlaylistFolder: null,
+        tempDir: null,
+        dedupeAcrossPlaylists: true,
+      });
+      s2.close();
+
+      const s3 = openStore(dirA);
+      assert.equal(s3.read().prefs.dedupeAcrossPlaylists, true);
+      s3.close();
+    } finally {
+      cleanup();
+    }
+  });
 });

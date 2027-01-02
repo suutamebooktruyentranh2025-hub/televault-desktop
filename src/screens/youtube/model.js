@@ -1,13 +1,45 @@
 import {
   inspectSourceUrl,
   parseSource,
+  extractSourcesFromText,
   canonical,
   destination,
   normalizeFolder,
   YOUTUBE_SINGLE_VIDEOS_FOLDER,
 } from '../../../electron/lib/youtube/source.mjs';
 
-export { inspectSourceUrl, parseSource, canonical, destination, normalizeFolder, YOUTUBE_SINGLE_VIDEOS_FOLDER };
+export {
+  inspectSourceUrl,
+  parseSource,
+  extractSourcesFromText,
+  canonical,
+  destination,
+  normalizeFolder,
+  YOUTUBE_SINGLE_VIDEOS_FOLDER,
+};
+
+/**
+ * Deduplicates extracted YouTube sources and omits any keys already in flight.
+ * @param {Array<{ kind: 'video' | 'playlist', id: string }>} sources
+ * @param {Set<string>} [inFlightKeys]
+ * @returns {Array<{ kind: 'video' | 'playlist', id: string }>}
+ */
+export function filterNewAutoQueueSources(sources, inFlightKeys = null) {
+  const list = Array.isArray(sources) ? sources : [];
+  const seen = new Set();
+  const result = [];
+  for (const s of list) {
+    if (!s || (s.kind !== 'video' && s.kind !== 'playlist')) continue;
+    const id = String(s.id || '').trim();
+    if (!id) continue;
+    const key = `${s.kind}:${id}`;
+    if (seen.has(key)) continue;
+    if (inFlightKeys && typeof inFlightKeys.has === 'function' && inFlightKeys.has(key)) continue;
+    seen.add(key);
+    result.push({ kind: s.kind, id });
+  }
+  return result;
+}
 
 /**
  * Accepts only snapshots from the same session with a strictly newer revision,
@@ -33,6 +65,59 @@ export function progressSummary(items, total) {
   }
   const percent = Math.max(0, Math.min(100, Math.round((processed / denom) * 100)));
   return { processed, percent };
+}
+
+/**
+ * Computes live overall progress % across active jobs by blending finished items (1.0)
+ * with fractional progress of currently active videos from `progressByVideoId`.
+ */
+export function computeLiveActivityPercent(jobs, progressByVideoId = null) {
+  const list = Array.isArray(jobs) ? jobs.filter(Boolean) : [];
+  if (list.length === 0) return null;
+  const pMap = progressByVideoId && typeof progressByVideoId === 'object' ? progressByVideoId : {};
+
+  let totalWeight = 0;
+  let doneWeight = 0;
+  let hasActiveBytes = false;
+
+  for (const job of list) {
+    const items = Array.isArray(job.items) ? job.items : [];
+    const jobTotal = job.total != null && Number.isFinite(Number(job.total)) && Number(job.total) > 0
+      ? Number(job.total)
+      : items.length;
+    if (jobTotal <= 0) continue;
+    totalWeight += jobTotal;
+
+    for (const it of items) {
+      if (!it) continue;
+      if (it.outcome && it.outcome !== 'pending') {
+        doneWeight += 1;
+        continue;
+      }
+      const p = it.videoId ? pMap[it.videoId] : null;
+      if (!p) continue;
+      const bytes = Number(p.bytes) || 0;
+      const totalBytes = Number(p.totalBytes) || 0;
+      const frac = totalBytes > 0 ? Math.max(0, Math.min(1, bytes / totalBytes)) : 0;
+      if (bytes > 0) hasActiveBytes = true;
+      if (p.stage === 'download') {
+        doneWeight += frac * 0.5;
+      } else if (p.stage === 'merge') {
+        doneWeight += 0.55;
+      } else if (p.stage === 'encrypt') {
+        doneWeight += 0.6;
+      } else if (p.stage === 'upload') {
+        doneWeight += 0.6 + frac * 0.4;
+      } else if (p.stage === 'verify') {
+        doneWeight += 0.98;
+      }
+    }
+  }
+
+  if (totalWeight <= 0) return null;
+  const raw = Math.round((doneWeight / totalWeight) * 100);
+  if (raw === 0 && (hasActiveBytes || doneWeight > 0)) return 1;
+  return Math.max(0, Math.min(100, raw));
 }
 
 /**
@@ -295,9 +380,10 @@ export function filterYoutubeActivityItems(
  */
 export function classifyYoutubeQueueRowStage(row, progress) {
   if (!row) return 'waiting';
+  const effectiveProgress = row.progress || progress;
   const isScanningFallback = Boolean(row.isJobActive && !row.item && row.jobStatus === 'scanning');
   if (!row.isActiveVideo && !isScanningFallback) return 'waiting';
-  const stage = progress?.stage || row.stage || 'download';
+  const stage = effectiveProgress?.stage || row.stage || 'download';
   if (stage === 'upload' || stage === 'encrypt' || stage === 'verify') {
     return 'telegram';
   }
@@ -305,7 +391,7 @@ export function classifyYoutubeQueueRowStage(row, progress) {
 }
 
 /**
- * Flattens YouTube snapshot jobs (active, queued, recent) into per-video rows
+ * Flattens YouTube snapshot jobs (activeJobs/active, queued, recent) into per-video rows
  * across Queue, Errors, and History tabs so each video appears independently.
  */
 export function flattenYoutubeActivity(snapshot) {
@@ -318,9 +404,20 @@ export function flattenYoutubeActivity(snapshot) {
   }
 
   const progress = snapshot.progress || null;
-  const activeJob = snapshot.active || null;
+  const progressMap = snapshot.progressByVideoId && typeof snapshot.progressByVideoId === 'object'
+    ? snapshot.progressByVideoId
+    : {};
+  const activeJobs = Array.isArray(snapshot.activeJobs) && snapshot.activeJobs.length > 0
+    ? snapshot.activeJobs
+    : (snapshot.active ? [snapshot.active] : []);
   const queued = Array.isArray(snapshot.queued) ? snapshot.queued : [];
   const recent = Array.isArray(snapshot.recent) ? snapshot.recent : [];
+
+  const getVideoProgress = (videoId) => {
+    if (videoId && progressMap[videoId]) return progressMap[videoId];
+    if (videoId && progress?.videoId === videoId) return progress;
+    return null;
+  };
 
   const processJob = (job, { isActive = false, isQueued = false } = {}) => {
     if (!job) return;
@@ -331,7 +428,8 @@ export function flattenYoutubeActivity(snapshot) {
     if (items.length > 0) {
       for (const item of items) {
         if (!item) continue;
-        const isActiveVideo = Boolean(isActive && progress?.videoId && progress.videoId === item.videoId);
+        const itemProgress = isActive ? getVideoProgress(item.videoId) : null;
+        const isActiveVideo = Boolean(isActive && itemProgress);
         const row = {
           key: `${job.id}:${item.videoId}`,
           jobId: job.id,
@@ -339,11 +437,12 @@ export function flattenYoutubeActivity(snapshot) {
           title: item.title || job.title || item.videoId,
           playlistTitle,
           config: job.config,
-          stage: item.stage || 'scan',
+          stage: itemProgress?.stage || item.stage || 'scan',
           outcome: item.outcome || 'pending',
           errorCode: item.errorCode || job.errorCode || null,
           errorDetail: item.errorDetail || null,
           destPath: item.destPath || null,
+          progress: itemProgress,
           isActiveVideo,
           isJobActive: Boolean(isActive),
           isTerminal,
@@ -397,7 +496,7 @@ export function flattenYoutubeActivity(snapshot) {
     }
   };
 
-  if (activeJob) processJob(activeJob, { isActive: true });
+  for (const job of activeJobs) processJob(job, { isActive: true });
   for (const job of queued) processJob(job, { isQueued: true });
   for (const job of recent) processJob(job, { isActive: false, isQueued: false });
 

@@ -10,6 +10,7 @@ import { formatSize, formatSpeed, formatEta } from '../../utils/format';
 import { paginateItems } from '../../utils/pagination';
 import {
   inspectSourceUrl,
+  extractSourcesFromText,
   buildRequest,
   resolveVideoSizeForQuality,
   summarizeSelectedVideos,
@@ -94,6 +95,11 @@ export function SyncTab({
   onOpenVaultFolder,
   onInspectPlaylistJob,
   onCancelJob,
+  autoQueueEnabled = false,
+  setAutoQueueEnabled,
+  autoQueuePendingCount = 0,
+  onEnqueueBatch,
+  markClipboardHandled,
   send,
   error,
   onNotify,
@@ -105,6 +111,7 @@ export function SyncTab({
   const [inspectState, setInspectState] = useState({ status: 'idle', key: null, info: null, errorCode: null });
   const [inspectAttempt, setInspectAttempt] = useState(0);
   const [selectedVideoIds, setSelectedVideoIds] = useState(() => new Set());
+  const [selectedPlaylistIds, setSelectedPlaylistIds] = useState(() => new Set());
   const [previewQuality, setPreviewQuality] = useState(1080);
 
   // Activity Workspace states (flat per-video, matching GDrive Activity)
@@ -149,6 +156,7 @@ export function SyncTab({
   const activeJob = snapshot?.active || null;
   const queued = snapshot?.queued || [];
   const progress = snapshot?.progress || null;
+  const batchProgress = snapshot?.batchProgress || null;
   const isBusy = Boolean(activeJob || queued.length > 0);
   const toolsMissing = snapshot && snapshot.toolsStatus && !snapshot.toolsStatus.ok;
 
@@ -216,18 +224,37 @@ export function SyncTab({
     }
   }
 
+  const batchSources = useMemo(() => {
+    if (!draftUrl.trim()) return [];
+    const { sources } = extractSourcesFromText(draftUrl, { defaultMixedScope: 'playlist' });
+    return sources.length > 1 ? sources : [];
+  }, [draftUrl]);
+
+  const batchCounts = useMemo(() => {
+    let playlists = 0;
+    let videos = 0;
+    for (const s of batchSources) {
+      if (s.kind === 'playlist') playlists += 1;
+      else videos += 1;
+    }
+    return { total: batchSources.length, playlists, videos };
+  }, [batchSources]);
+
   const inspected = useMemo(() => {
-    if (!draftUrl.trim()) return null;
+    if (!draftUrl.trim() || batchSources.length > 1) return null;
     try {
       return { ok: true, data: inspectSourceUrl(draftUrl) };
     } catch {
       return { ok: false };
     }
-  }, [draftUrl]);
+  }, [draftUrl, batchSources.length]);
 
   const resolvedSource = useMemo(() => {
     if (!inspected?.ok) return null;
     const d = inspected.data;
+    if (d.kind === 'channel_playlists') {
+      return { kind: 'channel_playlists', id: d.channelId };
+    }
     if (d.kind === 'mixed') {
       return mixedScope === 'playlist'
         ? { kind: 'playlist', id: d.playlistId }
@@ -308,6 +335,15 @@ export function SyncTab({
   }, [prefs.quality]);
 
   useEffect(() => {
+    if (previewInfo?.kind === 'channel_playlists') {
+      setSelectedVideoIds(new Set());
+      const defaultSelected = (previewInfo.playlists || [])
+        .filter((pl) => !pl.alreadyQueued && !pl.alreadyCompleted)
+        .map((pl) => pl.id);
+      setSelectedPlaylistIds(new Set(defaultSelected));
+      return;
+    }
+    setSelectedPlaylistIds(new Set());
     if (!previewInfo?.videos?.length) {
       setSelectedVideoIds(new Set());
       return;
@@ -317,6 +353,36 @@ export function SyncTab({
       .map((v) => v.id);
     setSelectedVideoIds(new Set(selectable));
   }, [previewInfo]);
+
+  const isChannelPreview = previewInfo?.kind === 'channel_playlists';
+  const channelPlaylists = useMemo(
+    () => (isChannelPreview && Array.isArray(previewInfo?.playlists) ? previewInfo.playlists : []),
+    [isChannelPreview, previewInfo],
+  );
+  const selectableChannelPlaylistIds = useMemo(
+    () => channelPlaylists.filter((pl) => !pl.alreadyQueued).map((pl) => pl.id),
+    [channelPlaylists],
+  );
+  const allChannelSelected = selectableChannelPlaylistIds.length > 0
+    && selectableChannelPlaylistIds.every((id) => selectedPlaylistIds.has(id));
+  const selectedChannelCount = useMemo(
+    () => selectableChannelPlaylistIds.filter((id) => selectedPlaylistIds.has(id)).length,
+    [selectableChannelPlaylistIds, selectedPlaylistIds],
+  );
+
+  function toggleSelectAllChannelPlaylists() {
+    if (allChannelSelected) setSelectedPlaylistIds(new Set());
+    else setSelectedPlaylistIds(new Set(selectableChannelPlaylistIds));
+  }
+
+  function toggleChannelPlaylistSelection(playlistId) {
+    setSelectedPlaylistIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(playlistId)) next.delete(playlistId);
+      else next.add(playlistId);
+      return next;
+    });
+  }
 
   const selectableVideoIds = useMemo(
     () => (previewInfo?.videos || [])
@@ -333,7 +399,12 @@ export function SyncTab({
     () => summarizeSelectedVideos(previewInfo?.videos || [], selectedVideoIds, previewQuality),
     [previewInfo, selectedVideoIds, previewQuality],
   );
-  const canSubmitInspected = Boolean(previewInfo && !toolsMissing && !submitting && selectionSummary.selectedCount > 0);
+  const canSubmitInspected = Boolean(
+    previewInfo
+    && !toolsMissing
+    && !submitting
+    && (isChannelPreview ? selectedChannelCount > 0 : selectionSummary.selectedCount > 0),
+  );
 
   function toggleSelectAllPreview() {
     if (allSelected) setSelectedVideoIds(new Set());
@@ -391,6 +462,9 @@ export function SyncTab({
 
   useEffect(() => {
     setPage(1);
+    if (activityMode !== 'queue') {
+      rowRefs.current.clear();
+    }
   }, [activityMode, activitySearch, stageFilter]);
 
   const currentList = activityMode === 'queue'
@@ -462,11 +536,63 @@ export function SyncTab({
     return () => clearTimeout(timer);
   }, [highlightJobId, activityMode, onClearHighlight]);
 
+  async function handlePaste(e) {
+    const pasted = e.clipboardData?.getData('text') || '';
+    if (!pasted.trim()) return;
+    const { sources } = extractSourcesFromText(pasted, { defaultMixedScope: 'playlist' });
+    if (sources.length === 0) return;
+
+    if (autoQueueEnabled) {
+      e.preventDefault();
+      markClipboardHandled?.(pasted);
+      setDraftUrl('');
+      setInlineError(null);
+      await onEnqueueBatch?.(sources, { origin: 'paste' });
+      return;
+    }
+
+    if (sources.length > 1) {
+      e.preventDefault();
+      setDraftUrl(pasted.replace(/\s+/g, ' ').trim());
+      setInlineError(null);
+    }
+  }
+
   async function handleAdd(e) {
     e.preventDefault();
     setInlineError(null);
     if (toolsMissing) {
       setInlineError(translateYoutubeError(snapshot.toolsStatus.errorCode || 'TOOLS_MISSING', t));
+      return;
+    }
+    if (batchSources.length > 1) {
+      setSubmitting(true);
+      try {
+        const res = await onEnqueueBatch?.(batchSources, { origin: 'batch' });
+        if (res?.ok) {
+          setDraftUrl('');
+          setActivityMode('queue');
+        }
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+    if (isChannelPreview) {
+      const picked = selectableChannelPlaylistIds
+        .filter((id) => selectedPlaylistIds.has(id))
+        .map((id) => ({ kind: 'playlist', id }));
+      if (picked.length === 0) return;
+      setSubmitting(true);
+      try {
+        const res = await onEnqueueBatch?.(picked, { origin: 'channel' });
+        if (res?.ok) {
+          setDraftUrl('');
+          setActivityMode('queue');
+        }
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
     if (!canSubmitInspected) return;
@@ -783,10 +909,7 @@ export function SyncTab({
                     ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                     : 'border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)]'
                 }`}
-                onMouseEnter={(e) => {
-                  const el = e.currentTarget;
-                  el.title = el.scrollWidth > el.clientWidth ? uploaderLabel : '';
-                }}
+                title={uploaderLabel}
               >
                 {uploaderLabel}
               </span>
@@ -803,12 +926,12 @@ export function SyncTab({
             <div className={`h-full rounded-full tv-indeterminate-bar ${toneStyles.bar}`} />
           ) : (
             <div
-              className={`h-full rounded-full transition-[width] duration-300 ${toneStyles.bar}`}
-              style={{ width: `${pipeline.percent}%` }}
+              className={`h-full w-full origin-left rounded-full transition-transform duration-200 will-change-transform ${toneStyles.bar}`}
+              style={{ transform: `scaleX(${Math.max(0, Math.min(1, (Number(pipeline.percent) || 0) / 100))})` }}
             />
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]">
+        <div className="flex flex-nowrap items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-[11px]">
           {pipeline.steps.map((step) => {
             if (step.status === 'done') {
               return (
@@ -861,7 +984,8 @@ export function SyncTab({
                 setDraftUrl(e.target.value);
                 setInlineError(null);
               }}
-              placeholder={t('ytUrlPlaceholder')}
+              placeholder={autoQueueEnabled ? t('ytUrlPlaceholderAutoQueue') : t('ytUrlPlaceholder')}
+              onPaste={handlePaste}
               className="w-full bg-transparent text-xs text-[var(--gd-text)] placeholder:text-[var(--gd-text-secondary)]/70 outline-none"
             />
             {draftUrl && (
@@ -892,15 +1016,87 @@ export function SyncTab({
 
           <button
             type="submit"
-            disabled={!canSubmitInspected}
+            disabled={batchSources.length > 1 ? Boolean(toolsMissing || submitting) : !canSubmitInspected}
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--gd-primary)] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--gd-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
             </svg>
-            <span>{isInspecting ? t('ytInspectingShort') : (isBusy ? t('ytAddToQueue') : t('ytSyncNow'))}</span>
+            <span>
+              {batchSources.length > 1
+                ? t('ytBatchAddAction', { count: batchCounts.total })
+                : isChannelPreview
+                  ? t('ytChannelAddSelectedAction', { count: selectedChannelCount })
+                  : (isInspecting ? t('ytInspectingShort') : (isBusy ? t('ytAddToQueue') : t('ytSyncNow')))}
+            </span>
           </button>
         </form>
+
+        {batchSources.length > 1 && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--gd-primary)]/25 bg-[var(--gd-primary-light)] px-3 py-2 text-xs text-[var(--gd-primary)]">
+            <span className="font-medium">
+              {t('ytBatchDetectedSummary', {
+                count: batchCounts.total,
+                playlists: batchCounts.playlists,
+                videos: batchCounts.videos,
+              })}
+            </span>
+          </div>
+        )}
+
+        {(batchProgress || autoQueuePendingCount > 0) && (() => {
+          const total = batchProgress?.total || 0;
+          const processed = batchProgress?.processed || 0;
+          const hasDeterminate = total > 0 && !batchProgress?.expanding;
+          const percent = hasDeterminate ? Math.max(0, Math.min(100, Math.round((processed / total) * 100))) : null;
+          const showMeta = Boolean(batchProgress && ((batchProgress.skipped || 0) > 0 || (batchProgress.failed || 0) > 0));
+          const label = batchProgress?.expanding && total === 0
+            ? t('ytAutoQueueExpandingChannel')
+            : total > 0
+              ? t('ytAutoQueueProgress', { processed, total })
+              : t('ytAutoQueueProcessing', { count: autoQueuePendingCount });
+          return (
+            <div className="mt-2.5 space-y-1.5 rounded-xl border border-[var(--gd-primary)]/25 bg-[var(--gd-primary-light)] px-3 py-2 text-xs text-[var(--gd-primary)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2 font-medium">
+                  <span className="inline-block h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[var(--gd-primary)] border-t-transparent" />
+                  <span className="truncate">{label}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                  {showMeta && (
+                    <span className="text-[11px] font-normal text-[var(--gd-text-secondary)]">
+                      {t('ytAutoQueueProgressMeta', {
+                        added: batchProgress.added || 0,
+                        skipped: batchProgress.skipped || 0,
+                        failed: batchProgress.failed || 0,
+                      })}
+                    </span>
+                  )}
+                  {percent != null && (
+                    <span className="font-semibold">{percent}%</span>
+                  )}
+                </div>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--gd-primary)]/15">
+                {percent != null ? (
+                  <div
+                    className="h-full rounded-full bg-[var(--gd-primary)] transition-[width] duration-200"
+                    style={{ width: `${percent}%` }}
+                  />
+                ) : (
+                  <div className="h-full rounded-full bg-[var(--gd-primary)] tv-indeterminate-bar" />
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        {autoQueueEnabled && !batchProgress && autoQueuePendingCount === 0 && (
+          <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-[var(--gd-primary)]">
+            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--gd-primary)]" />
+            <span>{t('ytAutoQueueActiveHint')}</span>
+          </div>
+        )}
 
         {inspected?.ok && inspected.data.kind === 'mixed' && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
@@ -961,7 +1157,96 @@ export function SyncTab({
                 </button>
               </div>
             )}
-            {previewInfo && (
+            {previewInfo && isChannelPreview && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-semibold text-[var(--gd-text)]">
+                      {previewInfo.title}
+                    </div>
+                    <div className="mt-0.5 text-[var(--gd-text-secondary)]">
+                      {t('ytChannelPlaylistCount', { count: channelPlaylists.length })}
+                    </div>
+                  </div>
+                </div>
+
+                {channelPlaylists.length === 0 ? (
+                  <p className="text-xs text-[var(--gd-text-secondary)]">{t('ytChannelPlaylistsEmpty')}</p>
+                ) : (
+                  <>
+                    <label className="flex w-fit cursor-pointer select-none items-center gap-2 text-xs font-medium text-[var(--gd-text)]">
+                      <input
+                        type="checkbox"
+                        checked={allChannelSelected}
+                        onChange={toggleSelectAllChannelPlaylists}
+                        className="h-3.5 w-3.5 accent-[var(--gd-primary)]"
+                      />
+                      <span>
+                        {t('ytChannelSelectedSummary', {
+                          selected: selectedChannelCount,
+                          total: channelPlaylists.length,
+                        })}
+                      </span>
+                    </label>
+
+                    <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                      {channelPlaylists.map((pl, idx) => {
+                        const disabled = Boolean(pl.alreadyQueued);
+                        const checked = selectedPlaylistIds.has(pl.id);
+                        return (
+                          <label
+                            key={pl.id}
+                            className={`flex items-center gap-3 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface)] p-2 transition-colors ${
+                              disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer hover:bg-[var(--gd-surface-hover)]/70'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={disabled}
+                              onChange={() => toggleChannelPlaylistSelection(pl.id)}
+                              className="h-4 w-4 shrink-0 accent-[var(--gd-primary)]"
+                            />
+                            <YoutubeThumbnail
+                              url={pl.thumbnailUrl}
+                              alt={pl.title}
+                              size="sm"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="line-clamp-2 text-xs font-medium leading-snug text-[var(--gd-text)]">
+                                <span className="mr-1.5 font-normal text-[var(--gd-text-secondary)]">{idx + 1}.</span>
+                                {pl.title}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--gd-text-secondary)]">
+                                {pl.videoCount != null && (
+                                  <span className="tabular-nums">
+                                    {t('ytChannelPlaylistVideoCount', { count: pl.videoCount })}
+                                  </span>
+                                )}
+                                {pl.alreadyQueued ? (
+                                  <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                    {t('ytChannelPlaylistQueuedBadge')}
+                                  </span>
+                                ) : pl.alreadyCompleted ? (
+                                  <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                    {t('ytChannelPlaylistCompletedBadge')}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center rounded-full bg-[var(--gd-primary-light)] px-2 py-0.5 text-[11px] font-medium text-[var(--gd-primary)]">
+                                    {t('ytChannelPlaylistNewBadge')}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+            {previewInfo && !isChannelPreview && (
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -1081,13 +1366,34 @@ export function SyncTab({
               {prefs.encrypt ? t('ytEncryptOn') : t('ytEncryptOff')}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={onOpenPrefsDrawer}
-            className="h-7 cursor-pointer rounded-lg px-2.5 text-xs font-medium text-[var(--gd-primary)] transition-colors hover:bg-[var(--gd-primary-light)]"
-          >
-            {t('ytDefaultConfigBtn')}
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <TooltipButton
+              type="button"
+              onClick={() => setAutoQueueEnabled?.((v) => !v)}
+              tooltip={t('ytAutoQueueTooltip')}
+              aria-pressed={autoQueueEnabled}
+              className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                autoQueueEnabled
+                  ? 'border-[var(--gd-primary)]/35 bg-[var(--gd-primary-light)] font-semibold text-[var(--gd-primary)]'
+                  : 'border-[var(--gd-border)] bg-[var(--gd-surface)] text-[var(--gd-text-secondary)] hover:bg-[var(--gd-surface-hover)] hover:text-[var(--gd-text)]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  autoQueueEnabled ? 'animate-pulse bg-[var(--gd-primary)]' : 'bg-[var(--gd-text-secondary)]/50'
+                }`}
+              />
+              <span>{t('ytAutoQueueToggle')}</span>
+            </TooltipButton>
+
+            <button
+              type="button"
+              onClick={onOpenPrefsDrawer}
+              className="h-7 cursor-pointer rounded-lg px-2.5 text-xs font-medium text-[var(--gd-primary)] transition-colors hover:bg-[var(--gd-primary-light)]"
+            >
+              {t('ytDefaultConfigBtn')}
+            </button>
+          </div>
         </div>
       </article>
 
@@ -1233,8 +1539,8 @@ export function SyncTab({
             </div>
           ) : (
             <>
-              <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
-                <table className="w-full min-w-[760px] table-fixed border-collapse text-left text-xs">
+              <div key="queue-table" ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-auto [overflow-anchor:none]">
+                <table key="queue" className="w-full min-w-[760px] table-fixed border-collapse text-left text-xs">
                   <thead className="sticky top-0 z-10 bg-[var(--gd-surface)]">
                     <tr className="border-b border-[var(--gd-border)] font-semibold text-[var(--gd-text-secondary)]">
                       <th className="w-10 px-3 py-2 text-center">
@@ -1258,25 +1564,28 @@ export function SyncTab({
                   <tbody>
                     {pagination.pageItems.map((row) => {
                       const selected = currentSelectedSet.has(row.key);
-                      const phaseKind = classifyYoutubeQueueRowStage(row, progress);
+                      const rowProgress = row.progress || (row.isActiveVideo ? progress : null);
+                      const phaseKind = classifyYoutubeQueueRowStage(row, rowProgress);
                       const isScanningFallback = Boolean(row.jobStatus === 'scanning' && row.isJobActive && !row.isActiveVideo);
                       const pipeline = resolveYoutubePipelineState({
-                        stage: row.isActiveVideo
-                          ? (progress?.stage || row.stage)
+                        stage: rowProgress
+                          ? (rowProgress.stage || row.stage)
                           : (isScanningFallback ? 'scan' : row.stage),
                         encrypt: Boolean(row.config?.encrypt),
-                        bytes: row.isActiveVideo ? progress?.bytes : 0,
-                        totalBytes: row.isActiveVideo ? progress?.totalBytes : null,
+                        bytes: rowProgress?.bytes || 0,
+                        totalBytes: rowProgress?.totalBytes ?? null,
                         isScanning: isScanningFallback,
                       });
-                      const speedText = row.isActiveVideo && progress?.speedBps > 0 ? formatSpeed(progress.speedBps) : '';
+                      const speedText = rowProgress?.speedBps > 0 ? formatSpeed(rowProgress.speedBps) : '';
 
                       return (
                         <tr
-                          key={row.key}
+                          key={`queue-${row.key}`}
                           ref={(el) => {
                             if (el && !rowRefs.current.has(row.jobId)) {
                               rowRefs.current.set(row.jobId, el);
+                            } else if (!el && rowRefs.current.get(row.jobId)) {
+                              rowRefs.current.delete(row.jobId);
                             }
                           }}
                           className={`border-b border-[var(--gd-border)] transition-colors ${
@@ -1324,8 +1633,8 @@ export function SyncTab({
                             ) : renderPipelineBar(
                               pipeline,
                               speedText,
-                              row.isActiveVideo ? progress?.uploaderLabel : null,
-                              row.isActiveVideo ? progress?.uploaderType : null,
+                              rowProgress?.uploaderLabel || null,
+                              rowProgress?.uploaderType || null,
                             )}
                           </td>
                           <td className="w-24 px-3 py-2.5 align-middle text-right">
@@ -1400,8 +1709,8 @@ export function SyncTab({
             </div>
           ) : (
             <>
-              <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
-                <table className="w-full min-w-[760px] table-fixed border-collapse text-left text-xs">
+              <div key="errors-table" ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
+                <table key="errors" className="w-full min-w-[760px] table-fixed border-collapse text-left text-xs">
                   <thead className="sticky top-0 z-10 bg-[var(--gd-surface)]">
                     <tr className="border-b border-[var(--gd-border)] font-semibold text-[var(--gd-text-secondary)]">
                       <th className="w-10 px-3 py-2 text-center">
@@ -1537,8 +1846,8 @@ export function SyncTab({
           </div>
         ) : (
           <>
-            <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
-              <table className="w-full min-w-[760px] table-fixed border-collapse text-left text-xs">
+            <div key="history-table" ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
+              <table key="history" className="w-full min-w-[760px] table-fixed border-collapse text-left text-xs">
                 <thead className="sticky top-0 z-10 bg-[var(--gd-surface)]">
                   <tr className="border-b border-[var(--gd-border)] font-semibold text-[var(--gd-text-secondary)]">
                     <th className="w-10 px-3 py-2 text-center">

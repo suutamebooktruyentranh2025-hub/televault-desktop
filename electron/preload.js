@@ -335,6 +335,7 @@ contextBridge.exposeInMainWorld('televault', {
     openExternal: (url) => ipcRenderer.invoke('shell:openExternal', { url }),
     pickDirectory: () => ipcRenderer.invoke('shell:pickDirectory'),
     showItemInFolder: (targetPath) => ipcRenderer.invoke('shell:showItemInFolder', { path: targetPath }),
+    readClipboardText: () => ipcRenderer.invoke('shell:readClipboardText'),
   },
   updater: {
     getVersion: () => ipcRenderer.invoke('update:getVersion'),

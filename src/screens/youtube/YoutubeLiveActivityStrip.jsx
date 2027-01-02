@@ -1,6 +1,6 @@
 import { useI18n } from '../../context/I18nContext';
 import { formatEta, formatSpeed } from '../../utils/format';
-import { progressSummary, resolveYoutubePipelineState } from './model.js';
+import { computeLiveActivityPercent, resolveYoutubePipelineState } from './model.js';
 
 /**
  * Compact live activity strip displayed below WorkspaceSubHeader when a YouTube job
@@ -8,28 +8,42 @@ import { progressSummary, resolveYoutubePipelineState } from './model.js';
  */
 export function YoutubeLiveActivityStrip({
   job,
+  activeJobs = null,
   progress,
+  progressByVideoId = null,
   isPaused = false,
   onCancel,
 }) {
   const { t } = useI18n();
   if (!job) return null;
 
-  const summary = progressSummary(job.items, job.total);
-  const pct = summary.percent ?? (job.status === 'scanning' ? 12 : 0);
-  const isUploadPhase = progress?.stage === 'upload' || progress?.stage === 'encrypt' || progress?.stage === 'verify';
-  const speedText = progress?.speedBps > 0 ? formatSpeed(progress.speedBps) : '';
-  const etaText = progress?.etaSec != null && progress.etaSec > 0 ? formatEta(progress.etaSec) : '';
-  const currentItem = job.items?.find((it) => it.videoId === progress?.videoId);
+  const jobsForPercent = Array.isArray(activeJobs) && activeJobs.length > 0 ? activeJobs : [job];
+  const livePercent = computeLiveActivityPercent(jobsForPercent, progressByVideoId);
+  const pct = livePercent ?? (job.status === 'scanning' ? 12 : 0);
+  const activeProgressList = progressByVideoId && typeof progressByVideoId === 'object'
+    ? Object.values(progressByVideoId).filter(Boolean)
+    : (progress ? [progress] : []);
+  const isMultiActive = activeProgressList.length > 1;
+  const primaryProgress = progress || activeProgressList[0] || null;
+  const isUploadPhase = primaryProgress?.stage === 'upload' || primaryProgress?.stage === 'encrypt' || primaryProgress?.stage === 'verify';
+  const totalDownloadSpeedBps = activeProgressList.reduce((sum, p) => (
+    p.stage === 'download' ? sum + (Number(p.speedBps) || 0) : sum
+  ), 0);
+  const totalUploadSpeedBps = activeProgressList.reduce((sum, p) => (
+    p.stage === 'upload' ? sum + (Number(p.speedBps) || 0) : sum
+  ), 0);
+  const speedText = primaryProgress?.speedBps > 0 ? formatSpeed(primaryProgress.speedBps) : '';
+  const etaText = primaryProgress?.etaSec != null && primaryProgress.etaSec > 0 ? formatEta(primaryProgress.etaSec) : '';
+  const currentItem = job.items?.find((it) => it.videoId === primaryProgress?.videoId);
   const displayTitle = currentItem?.title || job.title || job.source?.id || '';
   const showPaused = Boolean(isPaused || ['paused', 'interrupted', 'blocked'].includes(job.status));
-  const pipeline = showPaused
+  const pipeline = showPaused || isMultiActive
     ? null
     : resolveYoutubePipelineState({
-        stage: progress?.stage || (job.status === 'scanning' ? 'scan' : 'download'),
+        stage: primaryProgress?.stage || (job.status === 'scanning' ? 'scan' : 'download'),
         encrypt: Boolean(job.config?.encrypt),
-        bytes: progress?.bytes,
-        totalBytes: progress?.totalBytes,
+        bytes: primaryProgress?.bytes,
+        totalBytes: primaryProgress?.totalBytes,
         isScanning: job.status === 'scanning',
       });
   const stageBadgeClass = pipeline?.tone === 'warning'
@@ -66,19 +80,40 @@ export function YoutubeLiveActivityStrip({
           {t(showPaused ? 'ytLivePausedLabel' : 'ytLiveSyncingLabel')}
         </span>
 
+        {!showPaused && isMultiActive && (
+          <span className="shrink-0 rounded-full border border-[var(--gd-primary)]/35 bg-[var(--gd-primary-light)]/50 px-2 py-0.5 text-[11px] font-medium leading-none text-[var(--gd-primary)]">
+            {t('ytLiveActiveCount', { n: activeProgressList.length })}
+          </span>
+        )}
+
         {pipeline && (
           <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none ${stageBadgeClass}`}>
             {t(pipeline.labelKey)}
           </span>
         )}
 
-        {displayTitle && (
+        {!isMultiActive && displayTitle && (
           <span className="hidden max-w-md truncate text-[var(--gd-text-secondary)] sm:inline" title={displayTitle}>
             · {displayTitle}
           </span>
         )}
 
-        {!showPaused && speedText ? (
+        {!showPaused && isMultiActive ? (
+          <>
+            {totalDownloadSpeedBps > 0 && (
+              <span className="hidden shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums text-[var(--gd-primary)] md:inline-flex">
+                <span aria-hidden="true" className="text-[var(--gd-text-secondary)]">·</span>
+                <span>↓ {formatSpeed(totalDownloadSpeedBps)}</span>
+              </span>
+            )}
+            {totalUploadSpeedBps > 0 && (
+              <span className="hidden shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums text-emerald-600 dark:text-emerald-400 md:inline-flex">
+                <span aria-hidden="true" className="text-[var(--gd-text-secondary)]">·</span>
+                <span>↑ {formatSpeed(totalUploadSpeedBps)}</span>
+              </span>
+            )}
+          </>
+        ) : !showPaused && speedText ? (
           <span className="hidden shrink-0 items-center gap-2 font-mono text-xs tabular-nums md:inline-flex">
             <span aria-hidden="true" className="text-[var(--gd-text-secondary)]">·</span>
             <span className={isUploadPhase ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--gd-primary)]'}>
@@ -93,15 +128,15 @@ export function YoutubeLiveActivityStrip({
           </span>
         ))}
 
-        {isUploadPhase && !showPaused && progress?.uploaderLabel && (
+        {!isMultiActive && isUploadPhase && !showPaused && primaryProgress?.uploaderLabel && (
           <span
             className={`hidden max-w-[140px] shrink-0 truncate rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none lg:inline-flex ${
-              progress.uploaderType === 'bot'
+              primaryProgress.uploaderType === 'bot'
                 ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                 : 'border-[var(--gd-border)] bg-[var(--gd-surface-elevated)] text-[var(--gd-text-secondary)]'
             }`}
           >
-            {progress.uploaderLabel}
+            {primaryProgress.uploaderLabel}
           </span>
         )}
       </div>
@@ -121,7 +156,7 @@ export function YoutubeLiveActivityStrip({
               showPaused ? 'text-amber-600 dark:text-amber-400' : 'text-[var(--gd-primary)]'
             }`}
           >
-            {summary.percent == null ? t('ytScanningUnknownTotal') : `${pct}%`}
+            {livePercent == null ? t('ytScanningUnknownTotal') : `${pct}%`}
           </span>
         </div>
 

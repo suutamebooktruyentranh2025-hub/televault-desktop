@@ -24,9 +24,14 @@ export function useYoutube({ activeAccountId } = {}) {
       return undefined;
     }
 
-    // Subscribe BEFORE fetching initial snapshot so no intermediate revision is missed.
-    const unsubscribe = api.onChanged?.((next) => {
-      if (!alive || !next) return;
+    // Coalesce burst IPC snapshots to at most one React state flush per animation frame.
+    let rafId = null;
+    let pendingSnapshot = null;
+    const flushPending = () => {
+      rafId = null;
+      if (!alive || !pendingSnapshot) return;
+      const next = pendingSnapshot;
+      pendingSnapshot = null;
       if (!sessionIdRef.current) {
         sessionIdRef.current = next.sessionId;
       }
@@ -37,6 +42,19 @@ export function useYoutube({ activeAccountId } = {}) {
         }
         return acceptSnapshot(curr, next);
       });
+    };
+
+    // Subscribe BEFORE fetching initial snapshot so no intermediate revision is missed.
+    const unsubscribe = api.onChanged?.((next) => {
+      if (!alive || !next) return;
+      pendingSnapshot = pendingSnapshot
+        ? acceptSnapshot(pendingSnapshot, next)
+        : next;
+      if (rafId == null) {
+        rafId = typeof requestAnimationFrame === 'function'
+          ? requestAnimationFrame(flushPending)
+          : setTimeout(flushPending, 16);
+      }
     });
 
     Promise.resolve(api.getSnapshot?.())
@@ -60,6 +78,12 @@ export function useYoutube({ activeAccountId } = {}) {
 
     return () => {
       alive = false;
+      if (rafId != null) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+        else clearTimeout(rafId);
+        rafId = null;
+      }
+      pendingSnapshot = null;
       unsubscribe?.();
     };
   }, [activeAccountId]);

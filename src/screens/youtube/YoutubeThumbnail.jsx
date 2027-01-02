@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { resolveYoutubeThumbnailUrl } from './model.js';
 
 const SIZE_CLASSES = {
@@ -10,7 +10,7 @@ const SIZE_CLASSES = {
  * 16:9 YouTube video thumbnail with safe HTTPS host validation,
  * offline/error placeholder fallback, and optional duration overlay badge.
  */
-export function YoutubeThumbnail({ url = null, videoId = null, alt = '', size = 'md', duration = null }) {
+export const YoutubeThumbnail = memo(function YoutubeThumbnail({ url = null, videoId = null, alt = '', size = 'md', duration = null }) {
   const resolved = resolveYoutubeThumbnailUrl(url, videoId);
   const [failed, setFailed] = useState(false);
 
@@ -49,4 +49,4 @@ export function YoutubeThumbnail({ url = null, videoId = null, alt = '', size = 
       ) : null}
     </div>
   );
-}
+});

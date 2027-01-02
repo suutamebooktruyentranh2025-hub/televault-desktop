@@ -87,16 +87,30 @@ function extractFfmpegVersion(output) {
   return match ? match[1] : String(output || '').split('\n')[0]?.trim() || null;
 }
 
+async function runProbeWithRetry(spawnFn, cmd, args, timeoutMs, retries) {
+  let res;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    res = await runProbeCommand(spawnFn, cmd, args, timeoutMs);
+    if (res.ok || res.errorCode !== 'TOOLS_TIMEOUT') {
+      return res;
+    }
+  }
+  return res;
+}
+
 /**
  * Probes YouTube helper executables with timeout and optional expected version checks.
  * @param {{ downloader: string, ffmpeg: string, runtime?: string }} tools
- * @param {{ spawn?: typeof defaultSpawn, timeoutMs?: number, platform?: string, expectedVersions?: { downloader?: string, ffmpeg?: string } }} [opts]
+ * @param {{ spawn?: typeof defaultSpawn, timeoutMs?: number, maxRetries?: number, platform?: string, expectedVersions?: { downloader?: string, ffmpeg?: string } }} [opts]
  * @returns {Promise<{ ok: boolean, errorCode?: string, versions?: { downloader: string | null, ffmpeg: string | null } }>}
  */
 async function probeTools(tools, opts = {}) {
   const platform = opts.platform || process.platform;
   const spawnFn = opts.spawn || defaultSpawn;
-  const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 25000;
+  const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 45000;
+  const maxRetries = Number.isFinite(opts.maxRetries)
+    ? Math.max(0, Math.floor(opts.maxRetries))
+    : (timeoutMs >= 1000 ? 1 : 0);
   const expected = opts.expectedVersions || {};
 
   if (!tools?.downloader || !tools?.ffmpeg) {
@@ -109,8 +123,8 @@ async function probeTools(tools, opts = {}) {
   }
 
   const [dlRes, ffRes] = await Promise.all([
-    runProbeCommand(spawnFn, tools.downloader, ['--version'], timeoutMs),
-    runProbeCommand(spawnFn, tools.ffmpeg, ['-version'], timeoutMs),
+    runProbeWithRetry(spawnFn, tools.downloader, ['--version'], timeoutMs, maxRetries),
+    runProbeWithRetry(spawnFn, tools.ffmpeg, ['-version'], timeoutMs, maxRetries),
   ]);
   if (!dlRes.ok) return { ok: false, errorCode: dlRes.errorCode };
   if (!ffRes.ok) return { ok: false, errorCode: ffRes.errorCode };

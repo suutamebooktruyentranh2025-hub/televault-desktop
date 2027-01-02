@@ -33,18 +33,38 @@ function FloatingTooltip({ id, label, anchor, className }) {
 export function TooltipButton({ tooltip, tooltipClassName = '', tooltipWhenTruncated = false, 'aria-label': ariaLabel, onClick, type = 'button', ...buttonProps }) {
   const id = useId();
   const [anchor, setAnchor] = useState(null);
+  const hoverTimerRef = useRef(null);
+
+  const clearHoverTimer = () => {
+    if (hoverTimerRef.current != null) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearHoverTimer(), []);
+
+  useEffect(() => {
+    const cancelOnScroll = () => {
+      clearHoverTimer();
+      setAnchor(null);
+    };
+    window.addEventListener('scroll', cancelOnScroll, true);
+    return () => window.removeEventListener('scroll', cancelOnScroll, true);
+  }, []);
 
   useEffect(() => {
     if (!anchor) return;
-    const hide = () => setAnchor(null);
+    const hide = () => {
+      clearHoverTimer();
+      setAnchor(null);
+    };
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') hide();
     };
-    window.addEventListener('scroll', hide, true);
     window.addEventListener('resize', hide);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      window.removeEventListener('scroll', hide, true);
       window.removeEventListener('resize', hide);
       window.removeEventListener('keydown', handleKeyDown);
     };
@@ -52,9 +72,19 @@ export function TooltipButton({ tooltip, tooltipClassName = '', tooltipWhenTrunc
 
   const name = ariaLabel || tooltip;
   const showTooltip = (button) => {
-    if (tooltip && (!tooltipWhenTruncated || button.scrollWidth > button.clientWidth)) {
+    if (!button || !tooltip) return;
+    if (!tooltipWhenTruncated || button.scrollWidth > button.clientWidth) {
       setAnchor(button.getBoundingClientRect());
     }
+  };
+
+  const scheduleHoverTooltip = (button) => {
+    clearHoverTimer();
+    if (!tooltip || !button) return;
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null;
+      if (button.isConnected) showTooltip(button);
+    }, 120);
   };
 
   return (
@@ -66,14 +96,22 @@ export function TooltipButton({ tooltip, tooltipClassName = '', tooltipWhenTrunc
         aria-label={name}
         aria-describedby={anchor && tooltip && tooltip !== name ? id : undefined}
         onPointerEnter={(event) => {
-          if (event.pointerType !== 'touch') showTooltip(event.currentTarget);
+          if (event.pointerType !== 'touch') scheduleHoverTooltip(event.currentTarget);
         }}
-        onPointerLeave={() => setAnchor(null)}
+        onPointerLeave={() => {
+          clearHoverTimer();
+          setAnchor(null);
+        }}
         onFocus={(event) => {
+          clearHoverTimer();
           if (event.currentTarget.matches(':focus-visible')) showTooltip(event.currentTarget);
         }}
-        onBlur={() => setAnchor(null)}
+        onBlur={() => {
+          clearHoverTimer();
+          setAnchor(null);
+        }}
         onClick={(event) => {
+          clearHoverTimer();
           setAnchor(null);
           onClick?.(event);
         }}

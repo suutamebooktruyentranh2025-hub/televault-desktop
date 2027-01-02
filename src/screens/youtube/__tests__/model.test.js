@@ -15,6 +15,9 @@ import {
   flattenYoutubeActivity,
   filterYoutubeActivityItems,
   resolveYoutubePipelineState,
+  extractSourcesFromText,
+  filterNewAutoQueueSources,
+  computeLiveActivityPercent,
 } from '../model.js';
 
 describe('youtube/model', () => {
@@ -320,5 +323,126 @@ describe('youtube/model', () => {
       ['merge', 'done'],
       ['upload', 'done'],
     ]);
+  });
+
+  test('flattenYoutubeActivity supports concurrent activeJobs and progressByVideoId', () => {
+    const snap = {
+      progress: { videoId: 'v1', stage: 'download', bytes: 20, totalBytes: 100, speedBps: 50 },
+      progressByVideoId: {
+        v1: { videoId: 'v1', stage: 'download', bytes: 20, totalBytes: 100, speedBps: 50 },
+        v2: { videoId: 'v2', stage: 'upload', bytes: 60, totalBytes: 100, speedBps: 90, uploaderLabel: 'Bot #1', uploaderType: 'bot' },
+        v3: { videoId: 'v3', stage: 'merge', bytes: 0, totalBytes: 200, speedBps: 0 },
+      },
+      active: null,
+      activeJobs: [
+        {
+          id: 'job-pl',
+          source: { kind: 'playlist', id: 'PL1' },
+          title: 'PL1',
+          config: { chatId: '-1001', folder: '/YouTube/PL1/', quality: 1080, encrypt: false },
+          status: 'running',
+          items: [
+            { videoId: 'v1', title: 'V1', stage: 'download', outcome: 'pending' },
+            { videoId: 'v2', title: 'V2', stage: 'upload', outcome: 'pending' },
+            { videoId: 'v4', title: 'V4', stage: 'scan', outcome: 'pending' },
+          ],
+        },
+        {
+          id: 'job-single',
+          source: { kind: 'video', id: 'v3' },
+          title: 'V3',
+          config: { chatId: '-1001', folder: '/YouTube/V3/', quality: 720, encrypt: false },
+          status: 'running',
+          items: [
+            { videoId: 'v3', title: 'V3', stage: 'merge', outcome: 'pending' },
+          ],
+        },
+      ],
+      queued: [],
+      recent: [],
+    };
+
+    const { queueRows } = flattenYoutubeActivity(snap);
+    const byId = Object.fromEntries(queueRows.map((r) => [r.videoId, r]));
+    assert.equal(byId.v1.isActiveVideo, true);
+    assert.equal(byId.v2.isActiveVideo, true);
+    assert.equal(byId.v3.isActiveVideo, true);
+    assert.equal(byId.v4.isActiveVideo, false);
+    assert.equal(byId.v2.progress?.uploaderLabel, 'Bot #1');
+    assert.equal(classifyYoutubeQueueRowStage(byId.v1, snap.progress), 'youtube');
+    assert.equal(classifyYoutubeQueueRowStage(byId.v2, snap.progress), 'telegram');
+    assert.equal(classifyYoutubeQueueRowStage(byId.v3, snap.progress), 'youtube');
+    assert.equal(classifyYoutubeQueueRowStage(byId.v4, snap.progress), 'waiting');
+  });
+
+  test('filterNewAutoQueueSources deduplicates sources and skips in-flight keys', () => {
+    const extracted = extractSourcesFromText(
+      'https://www.youtube.com/playlist?list=PL1 https://youtu.be/V1 https://www.youtube.com/playlist?list=PL2',
+    );
+    const inFlight = new Set(['playlist:PL1']);
+    const next = filterNewAutoQueueSources(extracted.sources, inFlight);
+    assert.deepEqual(next, [
+      { kind: 'video', id: 'V1' },
+      { kind: 'playlist', id: 'PL2' },
+    ]);
+
+    const withDupes = filterNewAutoQueueSources(
+      [
+        { kind: 'playlist', id: 'PL2' },
+        { kind: 'playlist', id: 'PL2' },
+        null,
+        { kind: 'playlist', id: '' },
+      ],
+      inFlight,
+    );
+    assert.deepEqual(withDupes, [{ kind: 'playlist', id: 'PL2' }]);
+  });
+
+  test('computeLiveActivityPercent blends completed and in-flight item progress across active jobs', () => {
+    const bigPlaylist = {
+      id: 'job-big',
+      total: 100,
+      items: [
+        { videoId: 'v1', outcome: 'pending', stage: 'download' },
+        { videoId: 'v2', outcome: 'pending', stage: 'download' },
+        ...Array.from({ length: 98 }, (_, i) => ({ videoId: `rest_${i}`, outcome: 'pending', stage: 'scan' })),
+      ],
+    };
+    const progressMap = {
+      v1: { videoId: 'v1', stage: 'download', bytes: 80, totalBytes: 100 },
+      v2: { videoId: 'v2', stage: 'upload', bytes: 50, totalBytes: 100 },
+    };
+    // 0 completed, yet active bytes > 0 -> must show >= 1% (not stuck at 0%)
+    const pct = computeLiveActivityPercent([bigPlaylist], progressMap);
+    assert.ok(pct >= 1, `expected >= 1, got ${pct}`);
+
+    const mixedJobs = [
+      {
+        id: 'j1',
+        total: 4,
+        items: [
+          { videoId: 'a1', outcome: 'saved' },
+          { videoId: 'a2', outcome: 'skipped' },
+          { videoId: 'a3', outcome: 'pending' },
+          { videoId: 'a4', outcome: 'pending' },
+        ],
+      },
+      {
+        id: 'j2',
+        total: 2,
+        items: [
+          { videoId: 'b1', outcome: 'saved' },
+          { videoId: 'b2', outcome: 'pending' },
+        ],
+      },
+    ];
+    // (1 + 1 + 0.55 + 0 + 1 + 0) / 6 = 3.55 / 6 = 59%
+    assert.equal(
+      computeLiveActivityPercent(mixedJobs, { a3: { videoId: 'a3', stage: 'merge', bytes: 0, totalBytes: null } }),
+      59,
+    );
+
+    assert.equal(computeLiveActivityPercent([], {}), null);
+    assert.equal(computeLiveActivityPercent([{ id: 'u', total: null, items: [] }], {}), null);
   });
 });

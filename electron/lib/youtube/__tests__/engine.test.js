@@ -302,4 +302,361 @@ describe('youtube/engine', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test('parseProgressLine handles bare NA/None tokens from yt-dlp progress template', () => {
+    const { parseProgressLine } = require('../engine');
+    const parsed = parseProgressLine(
+      '{"status":"downloading","downloaded_bytes":10037780,"total_bytes":1727759078,"speed":NA,"eta":NA}',
+    );
+    assert.deepEqual(parsed, {
+      bytes: 10037780,
+      totalBytes: 1727759078,
+      speedBps: 0,
+      etaSec: null,
+    });
+
+    const withNone = parseProgressLine(
+      '{"status":"downloading","downloaded_bytes":512,"total_bytes":None,"speed":None,"eta":nan}',
+    );
+    assert.deepEqual(withNone, {
+      bytes: 512,
+      totalBytes: null,
+      speedBps: 0,
+      etaSec: null,
+    });
+  });
+
+  test('surfaces sanitized stderr ERROR line and redacts local paths', async () => {
+    const { createEngine } = require('../engine');
+    const root = makeTempRoot();
+    try {
+      const metadata = {
+        id: 'AbCd1234567',
+        title: 'Clip',
+        formats: [{ format_id: 'm720', height: 720, ext: 'mp4', vcodec: 'avc1.4d401f', acodec: 'mp4a.40.2', filesize: 1000 }],
+      };
+      const engine = createEngine({
+        tools: { downloader: '/bin/yt-dlp', ffmpeg: '/bin/ffmpeg' },
+        jsRuntime: null,
+        maxDownloadRetries: 0,
+        spawn: makeSpawn((_cmd, args, _opts, proc) => {
+          if (args.includes('--dump-single-json')) {
+            proc.stdout.emit('data', Buffer.from(JSON.stringify(metadata)));
+            proc.emit('close', 0);
+          } else {
+            proc.stderr.emit('data', Buffer.from('WARNING: ignore me\nERROR: unable to download /Users/alice/tmp/video.mp4: HTTP Error 403: Forbidden\n'));
+            proc.emit('close', 1);
+          }
+        }).spawn,
+        checkSpace: () => ({ ok: true }),
+        root,
+      });
+
+      await assert.rejects(
+        () => engine.prepare({ id: 'AbCd1234567', title: 'Clip' }, { quality: 720, encrypt: false }, 'job-err'),
+        (err) => {
+          assert.equal(err.code, 'DOWNLOAD_FAILED');
+          assert.match(err.message, /HTTP Error 403: Forbidden/);
+          assert.ok(!err.message.includes('/Users/alice/'));
+          return true;
+        },
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('retries transient download failure preserving .part file and skips retry on permanent errors', async () => {
+    const { createEngine } = require('../engine');
+    const root = makeTempRoot();
+    try {
+      const metadata = {
+        id: 'AbCd1234567',
+        title: 'Clip',
+        formats: [{ format_id: 'm720', height: 720, ext: 'mp4', vcodec: 'avc1.4d401f', acodec: 'mp4a.40.2', filesize: 1000 }],
+      };
+      let downloadAttempts = 0;
+      let sawPartOnRetry = false;
+      const engine = createEngine({
+        tools: { downloader: '/bin/yt-dlp', ffmpeg: '/bin/ffmpeg' },
+        jsRuntime: null,
+        maxDownloadRetries: 2,
+        retryDelayMs: 5,
+        spawn: makeSpawn((_cmd, args, _opts, proc) => {
+          if (args.includes('--dump-single-json')) {
+            proc.stdout.emit('data', Buffer.from(JSON.stringify(metadata)));
+            proc.emit('close', 0);
+            return;
+          }
+          downloadAttempts += 1;
+          const outPath = args[args.indexOf('-o') + 1];
+          const partPath = `${outPath}.part`;
+          if (downloadAttempts === 1) {
+            fs.writeFileSync(partPath, Buffer.alloc(32, 7));
+            proc.stderr.emit('data', Buffer.from('ERROR: HTTP Error 403: Forbidden\n'));
+            proc.emit('close', 1);
+            return;
+          }
+          assert.ok(args.includes('--continue'));
+          sawPartOnRetry = fs.existsSync(partPath);
+          if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+          fs.writeFileSync(outPath, Buffer.alloc(64, 8));
+          proc.emit('close', 0);
+        }).spawn,
+        checkSpace: () => ({ ok: true }),
+        root,
+      });
+
+      const res = await engine.prepare({ id: 'AbCd1234567', title: 'Clip' }, { quality: 720, encrypt: false }, 'job-retry');
+      assert.equal(downloadAttempts, 2);
+      assert.equal(sawPartOnRetry, true);
+      assert.equal(res.size, 64);
+
+      // Permanent error must NOT retry
+      let permAttempts = 0;
+      const permEngine = createEngine({
+        tools: { downloader: '/bin/yt-dlp', ffmpeg: '/bin/ffmpeg' },
+        jsRuntime: null,
+        maxDownloadRetries: 2,
+        retryDelayMs: 5,
+        spawn: makeSpawn((_cmd, args, _opts, proc) => {
+          if (args.includes('--dump-single-json')) {
+            proc.stdout.emit('data', Buffer.from(JSON.stringify(metadata)));
+            proc.emit('close', 0);
+            return;
+          }
+          permAttempts += 1;
+          proc.stderr.emit('data', Buffer.from('ERROR: Private video\n'));
+          proc.emit('close', 1);
+        }).spawn,
+        checkSpace: () => ({ ok: true }),
+        root,
+      });
+      await assert.rejects(
+        () => permEngine.prepare({ id: 'AbCd1234567', title: 'Clip' }, { quality: 720, encrypt: false }, 'job-perm'),
+        (err) => err.code === 'VIDEO_PRIVATE',
+      );
+      assert.equal(permAttempts, 1);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('download timeout resets on progress and fires when stalled', async () => {
+    const { createEngine } = require('../engine');
+    const root = makeTempRoot();
+    try {
+      const metadata = {
+        id: 'AbCd1234567',
+        title: 'Clip',
+        formats: [{ format_id: 'm720', height: 720, ext: 'mp4', vcodec: 'avc1.4d401f', acodec: 'mp4a.40.2', filesize: 1000 }],
+      };
+
+      const steadyEngine = createEngine({
+        tools: { downloader: '/bin/yt-dlp', ffmpeg: '/bin/ffmpeg' },
+        jsRuntime: null,
+        timeoutMs: 80,
+        maxDownloadRetries: 0,
+        spawn: makeSpawn((_cmd, args, _opts, proc) => {
+          if (args.includes('--dump-single-json')) {
+            proc.stdout.emit('data', Buffer.from(JSON.stringify(metadata)));
+            proc.emit('close', 0);
+            return;
+          }
+          const outPath = args[args.indexOf('-o') + 1];
+          let count = 0;
+          const iv = setInterval(() => {
+            count += 1;
+            proc.stdout.emit('data', Buffer.from(`{"status":"downloading","downloaded_bytes":${count * 10},"total_bytes":50,"speed":100,"eta":1}\n`));
+            if (count >= 5) {
+              clearInterval(iv);
+              fs.writeFileSync(outPath, Buffer.alloc(50, 1));
+              proc.emit('close', 0);
+            }
+          }, 30);
+        }).spawn,
+        checkSpace: () => ({ ok: true }),
+        root,
+      });
+      const res = await steadyEngine.prepare({ id: 'AbCd1234567', title: 'Clip' }, { quality: 720, encrypt: false }, 'job-steady');
+      assert.equal(res.size, 50);
+
+      const stalledEngine = createEngine({
+        tools: { downloader: '/bin/yt-dlp', ffmpeg: '/bin/ffmpeg' },
+        jsRuntime: null,
+        timeoutMs: 80,
+        maxDownloadRetries: 0,
+        spawn: makeSpawn((_cmd, args, _opts, proc) => {
+          if (args.includes('--dump-single-json')) {
+            proc.stdout.emit('data', Buffer.from(JSON.stringify(metadata)));
+            proc.emit('close', 0);
+          }
+          // Stall without emitting progress
+        }).spawn,
+        checkSpace: () => ({ ok: true }),
+        root,
+      });
+      await assert.rejects(
+        () => stalledEngine.prepare({ id: 'AbCd1234567', title: 'Clip' }, { quality: 720, encrypt: false }, 'job-stall'),
+        (err) => err.code === 'TIMEOUT',
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('forwards --js-runtimes when provided and omits it when null', async () => {
+    const { createEngine } = require('../engine');
+    const root = makeTempRoot();
+    try {
+      const metadata = {
+        id: 'AbCd1234567',
+        title: 'Clip',
+        formats: [{ format_id: 'm720', height: 720, ext: 'mp4', vcodec: 'avc1.4d401f', acodec: 'mp4a.40.2', filesize: 1000 }],
+      };
+      const withRt = makeSpawn((_cmd, args, _opts, proc) => {
+        if (args.includes('--dump-single-json')) {
+          proc.stdout.emit('data', Buffer.from(JSON.stringify(metadata)));
+          proc.emit('close', 0);
+        } else {
+          fs.writeFileSync(args[args.indexOf('-o') + 1], Buffer.alloc(16, 1));
+          proc.emit('close', 0);
+        }
+      });
+      const engineWithRt = createEngine({
+        tools: { downloader: '/bin/yt-dlp', ffmpeg: '/bin/ffmpeg' },
+        jsRuntime: 'node:/usr/local/bin/node',
+        spawn: withRt.spawn,
+        checkSpace: () => ({ ok: true }),
+        root,
+      });
+      await engineWithRt.inspect({ kind: 'video', id: 'AbCd1234567' });
+      await engineWithRt.prepare({ id: 'AbCd1234567', title: 'Clip' }, { quality: 720, encrypt: false }, 'job-rt');
+      assert.ok(withRt.calls.length >= 3);
+      for (const call of withRt.calls) {
+        const idx = call.args.indexOf('--js-runtimes');
+        assert.ok(idx >= 0, 'Expected --js-runtimes flag');
+        assert.equal(call.args[idx + 1], 'node:/usr/local/bin/node');
+      }
+
+      const withoutRt = makeSpawn((_cmd, args, _opts, proc) => {
+        proc.stdout.emit('data', Buffer.from(JSON.stringify(metadata)));
+        proc.emit('close', 0);
+      });
+      const engineWithoutRt = createEngine({
+        tools: { downloader: '/bin/yt-dlp', ffmpeg: '/bin/ffmpeg' },
+        jsRuntime: null,
+        spawn: withoutRt.spawn,
+        checkSpace: () => ({ ok: true }),
+        root,
+      });
+      await engineWithoutRt.inspect({ kind: 'video', id: 'AbCd1234567' });
+      assert.equal(withoutRt.calls[0].args.includes('--js-runtimes'), false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('releaseVideo removes only target video staging files and keeps sibling videos', () => {
+    const { createEngine } = require('../engine');
+    const root = makeTempRoot();
+    try {
+      const engine = createEngine({
+        tools: { downloader: '/bin/yt-dlp', ffmpeg: '/bin/ffmpeg' },
+        jsRuntime: null,
+        root,
+      });
+      const jobDir = path.join(root, 'job-multi');
+      fs.mkdirSync(jobDir, { recursive: true });
+      const v1Files = [
+        'vid1_1080p.out.mp4',
+        'vid1_1080p.video.mp4',
+        'vid1_1080p.video.mp4.part',
+        'vid1_1080p.audio.m4a',
+        'vid1_1080p.audio.m4a.part',
+        'vid1_1080p.merging.mp4',
+      ].map((f) => path.join(jobDir, f));
+      const v2Out = path.join(jobDir, 'vid2_1080p.out.mp4');
+      for (const f of [...v1Files, v2Out]) fs.writeFileSync(f, 'x');
+
+      engine.releaseVideo('job-multi', 'vid1', 1080);
+
+      for (const f of v1Files) assert.equal(fs.existsSync(f), false, `expected ${f} removed`);
+      assert.equal(fs.existsSync(v2Out), true, 'expected sibling video kept');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('inspect handles channel_playlists using --flat-playlist and deduplicates playlists', async () => {
+    const { createEngine } = require('../engine');
+    const root = makeTempRoot();
+    try {
+      const metadata = {
+        title: 'Truyen hinh hom nay - Playlists',
+        thumbnails: [{ url: 'https://yt3.ggpht.com/ch-thumb.jpg', width: 320 }],
+        entries: [
+          {
+            id: 'PL_AAA_1',
+            title: 'Playlist One',
+            playlist_count: 12,
+            thumbnails: [{ url: 'https://i.ytimg.com/vi/abc/mqdefault.jpg', width: 320 }],
+          },
+          {
+            id: 'PL_AAA_1',
+            title: 'Playlist One Duplicate',
+          },
+          {
+            id: 'UC_BAD_NOT_PLAYLIST',
+            url: 'https://www.youtube.com/playlist?list=PL_BBB_2',
+            title: 'Playlist Two From URL',
+          },
+          {
+            id: '',
+            webpage_url: 'https://www.youtube.com/playlist?list=PL_CCC_3',
+            title: 'Playlist Three From Webpage URL',
+          },
+          {
+            id: '',
+            url: 'https://www.youtube.com/watch?v=NOT_A_PLAYLIST',
+            title: 'Ignored Entry',
+          },
+        ],
+      };
+
+      const { spawn, calls } = makeSpawn((_cmd, _args, _opts, proc) => {
+        proc.stdout.emit('data', Buffer.from(JSON.stringify(metadata)));
+        proc.emit('close', 0);
+      });
+
+      const engine = createEngine({
+        tools: { downloader: '/bin/yt-dlp', ffmpeg: '/bin/ffmpeg' },
+        jsRuntime: null,
+        spawn,
+        checkSpace: () => ({ ok: true }),
+        root,
+      });
+
+      const info = await engine.inspect({ kind: 'channel_playlists', id: '@Truyenhinhhomnay' });
+      assert.ok(calls[0].args.includes('--flat-playlist'));
+      assert.ok(calls[0].args.includes('--dump-single-json'));
+      assert.ok(calls[0].args.includes('https://www.youtube.com/@Truyenhinhhomnay/playlists'));
+      assert.equal(info.kind, 'channel_playlists');
+      assert.equal(info.id, '@Truyenhinhhomnay');
+      assert.equal(info.title, 'Truyen hinh hom nay - Playlists');
+      assert.equal(info.thumbnailUrl, 'https://yt3.ggpht.com/ch-thumb.jpg');
+      assert.deepEqual(
+        info.playlists.map((p) => ({ id: p.id, title: p.title, videoCount: p.videoCount })),
+        [
+          { id: 'PL_AAA_1', title: 'Playlist One', videoCount: 12 },
+          { id: 'PL_BBB_2', title: 'Playlist Two From URL', videoCount: null },
+          { id: 'PL_CCC_3', title: 'Playlist Three From Webpage URL', videoCount: null },
+        ],
+      );
+      assert.equal(info.playlists[0].thumbnailUrl, 'https://i.ytimg.com/vi/abc/mqdefault.jpg');
+      assert.equal(info.playlists[1].thumbnailUrl, null);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

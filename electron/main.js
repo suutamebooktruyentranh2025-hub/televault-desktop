@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, protocol, net, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, protocol, net, nativeImage, clipboard } = require('electron');
 const os = require('os');
 const path = require('path');
 const { resolveTvLocalFilePath } = require('./lib/protocol/tvLocalProtocol');
@@ -144,6 +144,8 @@ app.whenReady().then(async () => {
     if (result.canceled || !result.filePaths[0]) return { ok: false };
     return { ok: true, path: result.filePaths[0] };
   });
+
+  ipcMain.handle('shell:readClipboardText', () => String(clipboard.readText() || ''));
 
   ipcMain.handle('shell:showItemInFolder', async (_evt, { path: targetPath } = {}) => {
     const fs = require('fs');

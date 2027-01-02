@@ -237,4 +237,24 @@ describe('youtube/vaultAdapter', () => {
     assert.equal(progressEvents[1].fraction, 0.5);
     assert.equal(progressEvents[1].uploaderLabel, '@yt_uploader_bot');
   });
+
+  test('has and existingIds support acrossVault option while excluding Trash', async () => {
+    const { adapter, config } = fixture({
+      entries: [
+        '/A/One [vidAAA111].mp4',
+        '/YouTube/Other Playlist/Two [vidBBB222].mp4.tvenc',
+        '/Rác/Three [vidCCC333].mp4',
+      ],
+    });
+
+    assert.equal(await adapter.has(config, 'vidBBB222'), false);
+    assert.equal(await adapter.has(config, 'vidBBB222', { acrossVault: true }), true);
+    assert.equal(await adapter.has(config, 'vidCCC333', { acrossVault: true }), false);
+
+    const exactIds = await adapter.existingIds(config);
+    assert.deepEqual([...exactIds].sort(), ['vidAAA111']);
+
+    const vaultIds = await adapter.existingIds(config, { acrossVault: true });
+    assert.deepEqual([...vaultIds].sort(), ['vidAAA111', 'vidBBB222']);
+  });
 });

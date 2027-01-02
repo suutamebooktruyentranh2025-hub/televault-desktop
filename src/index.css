@@ -1246,12 +1246,14 @@ body,
 }
 
 @keyframes tv-indeterminate-bar {
-  0% { transform: translateX(-110%); width: 42%; }
-  50% { transform: translateX(90%); width: 48%; }
-  100% { transform: translateX(260%); width: 42%; }
+  0% { transform: translateX(-110%); }
+  50% { transform: translateX(90%); }
+  100% { transform: translateX(250%); }
 }
 
 .tv-indeterminate-bar {
+  width: 44%;
+  will-change: transform;
   animation: tv-indeterminate-bar 1.35s ease-in-out infinite;
 }
 

@@ -26,6 +26,7 @@ export function YoutubeSettingsDrawer({
   const [tempDir, setTempDir] = useState('');
   const [quality, setQuality] = useState(1080);
   const [encrypt, setEncrypt] = useState(false);
+  const [dedupeAcrossPlaylists, setDedupeAcrossPlaylists] = useState(true);
   const [folderError, setFolderError] = useState(null);
   const [saving, setSaving] = useState(false);
 
@@ -37,6 +38,7 @@ export function YoutubeSettingsDrawer({
     setTempDir(String(initialConfig?.tempDir || ''));
     setQuality(QUALITIES.includes(Number(initialConfig?.quality)) ? Number(initialConfig.quality) : 1080);
     setEncrypt(Boolean(initialConfig?.encrypt));
+    setDedupeAcrossPlaylists(initialConfig?.dedupeAcrossPlaylists !== false);
     setFolderError(null);
     setSaving(false);
   }, [isOpen, initialConfig, vaultOptions]);
@@ -76,6 +78,7 @@ export function YoutubeSettingsDrawer({
         customVideoFolder: cleanVideoFolder,
         customPlaylistFolder: cleanPlaylistFolder,
         tempDir: cleanTempDir,
+        dedupeAcrossPlaylists: Boolean(dedupeAcrossPlaylists),
       });
       if (ok !== false) onClose?.();
     } catch {
@@ -236,6 +239,20 @@ export function YoutubeSettingsDrawer({
               checked={encrypt}
               onChange={setEncrypt}
               label={t('ytEncryptLabel')}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--gd-border)] bg-[var(--gd-surface-elevated)]/65 p-3.5">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[var(--gd-text)]">{t('ytDedupeAcrossPlaylistsLabel')}</div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--gd-text-secondary)]">
+                {t('ytDedupeAcrossPlaylistsHint')}
+              </p>
+            </div>
+            <SettingsToggle
+              checked={dedupeAcrossPlaylists}
+              onChange={setDedupeAcrossPlaylists}
+              label={t('ytDedupeAcrossPlaylistsLabel')}
             />
           </div>
 

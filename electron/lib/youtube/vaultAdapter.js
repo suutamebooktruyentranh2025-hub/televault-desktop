@@ -42,6 +42,16 @@ function getFolderEntriesFromDb(vaultDb, folder) {
   });
 }
 
+function getVaultEntriesFromDb(vaultDb) {
+  if (!vaultDb) return null;
+  const all = typeof vaultDb.getAll === 'function' ? vaultDb.getAll() : null;
+  if (!Array.isArray(all)) return null;
+  return all.filter((entry) => {
+    if (!entry?.path || String(entry.path).endsWith('/')) return false;
+    return !isInTrash(entry.path);
+  });
+}
+
 /**
  * Creates an adapter that checks Vault permissions/encryption, verifies existing YouTube video IDs
  * in the exact target folder (including TVENC files from mobile/desktop), and hands off uploads
@@ -109,7 +119,7 @@ function createVaultAdapter({ resolveVault, guardUpload, getTvencKeyService }) {
     }
   }
 
-  async function has(config, videoId) {
+  async function has(config, videoId, { acrossVault = false } = {}) {
     const { normalizeFolder, extractVideoIdFromName } = await loadSource();
     const folder = normalizeFolder(config?.folder);
     const targetId = String(videoId || '').trim();
@@ -119,7 +129,7 @@ function createVaultAdapter({ resolveVault, guardUpload, getTvencKeyService }) {
     const vault = await resolveVault(chatId);
     if (!vault || !vault.db) return false;
 
-    const entries = getFolderEntriesFromDb(vault.db, folder);
+    const entries = acrossVault ? getVaultEntriesFromDb(vault.db) : getFolderEntriesFromDb(vault.db, folder);
     if (!entries) return false;
 
     for (const entry of entries) {
@@ -129,7 +139,7 @@ function createVaultAdapter({ resolveVault, guardUpload, getTvencKeyService }) {
     return false;
   }
 
-  async function existingIds(config) {
+  async function existingIds(config, { acrossVault = false } = {}) {
     const { normalizeFolder, extractVideoIdFromName } = await loadSource();
     const folder = normalizeFolder(config?.folder);
     const out = new Set();
@@ -143,7 +153,7 @@ function createVaultAdapter({ resolveVault, guardUpload, getTvencKeyService }) {
     const vault = await resolveVault(chatId);
     if (!vault || !vault.db) return out;
 
-    const entries = getFolderEntriesFromDb(vault.db, folder);
+    const entries = acrossVault ? getVaultEntriesFromDb(vault.db) : getFolderEntriesFromDb(vault.db, folder);
     if (!entries) return out;
 
     for (const entry of entries) {

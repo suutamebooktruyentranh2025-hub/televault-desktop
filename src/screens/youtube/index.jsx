@@ -6,6 +6,7 @@ import { WorkspaceSubHeader } from '../../components/WorkspaceSubHeader';
 import { TooltipButton } from '../../components/TooltipButton';
 import { getSubTabButtonClass } from '../../utils/workspaceUi';
 import { useYoutube } from './useYoutube.js';
+import { useYoutubeAutoQueue } from './useYoutubeAutoQueue.js';
 import { flattenYoutubeActivity, itemOutcomeCounts } from './model.js';
 import { SyncTab, translateYoutubeError } from './SyncTab.jsx';
 import { PlaylistTab } from './PlaylistTab.jsx';
@@ -35,6 +36,8 @@ export function YoutubeScreen({
   const [highlightJobId, setHighlightJobId] = useState(null);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
   const [editingPlaylist, setEditingPlaylist] = useState(null);
+  const [autoQueueEnabled, setAutoQueueEnabled] = useState(false);
+  const [autoQueuePendingCount, setAutoQueuePendingCount] = useState(0);
   const urlInputRef = useRef(null);
 
   // Reset local draft & filters cleanly when switching Telegram accounts.
@@ -47,6 +50,8 @@ export function YoutubeScreen({
     setHighlightJobId(null);
     setSettingsDrawerOpen(false);
     setEditingPlaylist(null);
+    setAutoQueueEnabled(false);
+    setAutoQueuePendingCount(0);
   }, [activeAccountId]);
 
   const vaultOptions = useMemo(() => {
@@ -80,6 +85,86 @@ export function YoutubeScreen({
   const notify = useCallback((msg, variant = 'info') => {
     if (showToast) showToast(msg, variant === 'error' ? { variant: 'error' } : undefined);
   }, [showToast]);
+
+  const toolsMissing = Boolean(snapshot && snapshot.toolsStatus && !snapshot.toolsStatus.ok);
+
+  const enqueueBatchSources = useCallback(async (sources) => {
+    const list = Array.isArray(sources) ? sources : [];
+    if (list.length === 0) return { ok: false };
+    if (toolsMissing) {
+      notify(translateYoutubeError(snapshot?.toolsStatus?.errorCode || 'TOOLS_MISSING', t), 'error');
+      return { ok: false };
+    }
+    const prefs = snapshot?.prefs || {};
+    const chatId = String(prefs.chatId || vaultOptions[0]?.chatId || '').trim();
+    if (!chatId) {
+      notify(t('ytErrorMissingVault'), 'error');
+      return { ok: false };
+    }
+
+    setAutoQueuePendingCount((c) => c + list.length);
+    try {
+      const MAX_BATCH_SIZE = 100;
+      let added = 0;
+      let skipped = 0;
+      const failed = [];
+      let lastRes = null;
+
+      for (let i = 0; i < list.length; i += MAX_BATCH_SIZE) {
+        const chunk = list.slice(i, i + MAX_BATCH_SIZE);
+        const res = await send({
+          type: 'enqueueBatch',
+          sources: chunk,
+          config: {
+            chatId,
+            folder: '',
+            quality: Number(prefs.quality) || 1080,
+            encrypt: Boolean(prefs.encrypt),
+          },
+        });
+        if (!res?.ok) {
+          if (added === 0 && skipped === 0 && failed.length === 0) {
+            notify(translateYoutubeError(res?.errorCode, t), 'error');
+            return { ok: false };
+          }
+          for (const src of chunk) {
+            failed.push({ source: src, errorCode: res?.errorCode || 'COMMAND_FAILED' });
+          }
+          continue;
+        }
+        lastRes = res;
+        added += Number(res.added) || 0;
+        skipped += Number(res.skipped) || 0;
+        if (Array.isArray(res.failed)) failed.push(...res.failed);
+      }
+
+      const failedCount = failed.length;
+      if (added > 0) {
+        setActivityMode('queue');
+        if (skipped > 0 || failedCount > 0) {
+          notify(t('ytAutoQueueToastAddedPartial', { added, skipped, failed: failedCount }));
+        } else {
+          notify(t('ytAutoQueueToastAdded', { count: added }));
+        }
+      } else if (skipped > 0 && failedCount === 0) {
+        notify(t('ytAutoQueueToastAllDuplicate', { count: skipped }));
+      } else if (failedCount > 0) {
+        notify(t('ytAutoQueueToastAllFailed', { count: failedCount }), 'error');
+      }
+      return lastRes ? { ...lastRes, ok: true, added, skipped, failed } : { ok: false };
+    } finally {
+      setAutoQueuePendingCount((c) => Math.max(0, c - list.length));
+    }
+  }, [notify, send, snapshot?.prefs, snapshot?.toolsStatus?.errorCode, t, toolsMissing, vaultOptions]);
+
+  const { markClipboardHandled } = useYoutubeAutoQueue({
+    enabled: autoQueueEnabled,
+    activeAccountId,
+    sessionId: snapshot?.sessionId || null,
+    toolsMissing,
+    hasWritableVault: vaultOptions.length > 0,
+    onEnqueueSources: enqueueBatchSources,
+  });
 
   const handleInspectJob = useCallback((jobId) => {
     setTab('sync');
@@ -274,7 +359,9 @@ export function YoutubeScreen({
       {/* Live Activity Strip */}
       <YoutubeLiveActivityStrip
         job={displayJob}
+        activeJobs={snapshot?.activeJobs || null}
         progress={snapshot?.progress || null}
+        progressByVideoId={snapshot?.progressByVideoId || null}
         isPaused={isPausedState}
         onCancel={handleCancelJob}
       />
@@ -298,6 +385,11 @@ export function YoutubeScreen({
             onOpenVaultFolder={onOpenVaultFolder}
             onInspectPlaylistJob={handleInspectJob}
             onCancelJob={handleCancelJob}
+            autoQueueEnabled={autoQueueEnabled}
+            setAutoQueueEnabled={setAutoQueueEnabled}
+            autoQueuePendingCount={autoQueuePendingCount}
+            onEnqueueBatch={enqueueBatchSources}
+            markClipboardHandled={markClipboardHandled}
             send={send}
             error={error}
             onNotify={notify}
