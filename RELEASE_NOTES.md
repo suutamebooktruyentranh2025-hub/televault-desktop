@@ -1,3 +1,17 @@
+# Release Notes - TeleVault Desktop v2.6.2
+
+**Ngày phát hành / Release Date** 2027-01-02
+
+Khắc phục lỗi thiếu bộ công cụ `yt-dlp` / `FFmpeg` đóng gói (`TOOLS_MISSING`) trên các bản cài đặt macOS và Windows.
+
+## Cải tiến và sửa lỗi
+
+- **Đóng gói đúng bộ công cụ YouTube (`yt-dlp` / `FFmpeg`).** Tách `extraResources` theo từng nền tảng (`build/youtube-tools/darwin-${arch}` cho macOS và `build/youtube-tools/win32-${arch}` cho Windows) thay vì dùng macro `${os}` của `electron-builder` (vốn bung thành `mac`/`win` nên bị bỏ qua khi đóng gói), kèm unit test chặn tái phát.
+
+[Toàn bộ thay đổi từ v2.6.1 đến v2.6.2](https://github.com/suutamebooktruyentranh2025-hub/televault-desktop/compare/v2.6.1...v2.6.2)
+
+---
+
 # Release Notes - TeleVault Desktop v2.6.1
 
 **Ngày phát hành / Release Date** 2027-01-02

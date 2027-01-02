@@ -1,6 +1,6 @@
 {
   "name": "televault-desktop",
-  "version": "2.6.1",
+  "version": "2.6.2",
   "description": "TeleVault — kho file cá nhân trên Telegram (desktop)",
   "license": "MIT",
   "repository": {
@@ -47,6 +47,15 @@
       "category": "public.app-category.productivity",
       "target": [
         "dmg"
+      ],
+      "extraResources": [
+        {
+          "from": "build/youtube-tools/darwin-${arch}",
+          "to": "youtube",
+          "filter": [
+            "**/*"
+          ]
+        }
       ]
     },
     "win": {
@@ -56,6 +65,15 @@
           "target": "nsis",
           "arch": [
             "x64"
+          ]
+        }
+      ],
+      "extraResources": [
+        {
+          "from": "build/youtube-tools/win32-${arch}",
+          "to": "youtube",
+          "filter": [
+            "**/*"
           ]
         }
       ]
@@ -73,15 +91,6 @@
       "node_modules/@prebuilt-tdlib/**/*",
       "node_modules/tdl/**/*",
       "node_modules/better-sqlite3/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "build/youtube-tools/${os}-${arch}",
-        "to": "youtube",
-        "filter": [
-          "**/*"
-        ]
-      }
     ]
   },
   "optionalDependencies": {

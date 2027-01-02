@@ -279,4 +279,29 @@ describe('youtube/tools', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('package.json extraResources map to manifest targets without ${os} macro', () => {
+    const pkgPath = path.resolve(__dirname, '../../../../package.json');
+    const manifestPath = path.resolve(__dirname, '../../../../scripts/youtube-tools.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+    assert.equal(pkg.build?.extraResources, undefined, 'top-level extraResources must not use ${os}');
+
+    const macRes = pkg.build?.mac?.extraResources || [];
+    const winRes = pkg.build?.win?.extraResources || [];
+    const macYt = macRes.find((r) => r.to === 'youtube');
+    const winYt = winRes.find((r) => r.to === 'youtube');
+
+    assert.ok(macYt, 'build.mac.extraResources must include to: "youtube"');
+    assert.ok(winYt, 'build.win.extraResources must include to: "youtube"');
+    assert.equal(macYt.from, 'build/youtube-tools/darwin-${arch}');
+    assert.equal(winYt.from, 'build/youtube-tools/win32-${arch}');
+    assert.ok(!macYt.from.includes('${os}'));
+    assert.ok(!winYt.from.includes('${os}'));
+
+    assert.ok(manifest.targets?.['darwin-arm64']);
+    assert.ok(manifest.targets?.['darwin-x64']);
+    assert.ok(manifest.targets?.['win32-x64']);
+  });
 });
